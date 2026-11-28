@@ -18,12 +18,10 @@ public interface CatalogMapper {
     @Select("SELECT COUNT(*) FROM service_qualification WHERE player_id=#{id} AND service_type=#{type} AND game_id=#{game}") int qualified(String id,String type,String game);
     @Insert("INSERT INTO service_qualification(player_id,service_type,game_id,granted_at) VALUES(#{playerId},#{serviceType},#{gameId},#{grantedAt})") void grant(Qualification q);
     @Delete("DELETE FROM service_qualification WHERE player_id=#{id}") void revoke(String id);
-    @Select("SELECT * FROM product WHERE id=#{id}") Product product(String id);
-    @Select("SELECT * FROM product WHERE id=#{id} FOR UPDATE") Product lockProduct(String id);
-    @Select("SELECT * FROM product WHERE active=TRUE ORDER BY CASE WHEN seller_type='club' THEN 0 ELSE 1 END,created_at DESC,id LIMIT 500") List<Product> publicProducts();
-    @Select("SELECT * FROM product WHERE user_id=#{id} ORDER BY created_at DESC LIMIT 500") List<Product> ownProducts(String id);
-    @Insert("INSERT INTO product(id,user_id,player_id,seller_type,seller_name,game_id,service_type,title,description,price,task,active,created_at) VALUES(#{id},#{userId},#{playerId},#{sellerType},#{sellerName},#{gameId},#{serviceType},#{title},#{description},#{price},#{task},#{active},#{createdAt})") void insertProduct(Product p);
-    @Update("UPDATE product SET active=#{active} WHERE id=#{id}") void productActive(String id,boolean active);
+    @Select("SELECT * FROM product WHERE id=#{id} AND seller_type='club'") Product product(String id);
+    @Select("SELECT * FROM product WHERE id=#{id} AND seller_type='club' FOR UPDATE") Product lockProduct(String id);
+    @Select("SELECT * FROM product WHERE seller_type='club' AND active=TRUE ORDER BY created_at DESC,id LIMIT 500") List<Product> publicProducts();
+    @Insert("INSERT INTO product(id,seller_type,seller_name,game_id,service_type,title,description,price,task,active,created_at) VALUES(#{id},'club',#{sellerName},#{gameId},#{serviceType},#{title},#{description},#{price},#{task},#{active},#{createdAt})") void insertProduct(Product p);
     @Select("<script>SELECT * FROM qualification_application <if test='!staff'>WHERE user_id=#{userId}</if> ORDER BY created_at DESC LIMIT 500</script>") List<Application> applications(boolean staff,String userId);
     @Select("SELECT * FROM qualification_application WHERE id=#{id} FOR UPDATE") Application lockApplication(String id);
     @Insert("INSERT INTO qualification_application(id,user_id,player_id,name,service_type,game_ids,introduction,status,active_key,created_at) VALUES(#{id},#{userId},#{playerId},#{name},#{serviceType},#{gameIds},#{introduction},#{status},#{activeKey},#{createdAt})") void insertApplication(Application a);

@@ -1,10 +1,10 @@
-# Norman Club 服务端
+# 君茂电竞服务端
 
 当前 **1.0.1 未正式发布**的完整接口、权限和能力清单见[后端维护手册](maintenance/BACKEND.md)，逐表字段见[数据库维护手册](maintenance/DATABASE.md)。本文继续保留启动、配置与部署指引。
 
 管理后台使用账号密码登录，当前最高权限账号为 `norman_app_manager`。账号初始化仅在服务器本地读取私有 BCrypt 哈希文件，源码不包含默认密码。用户端仍可使用免登录体验身份，短信及支付继续保留接口。后台已经移除员工演示身份和切换入口。
 
-服务端已按此前的低成本方案实现：**Java 21、Spring Boot 4.1.2、Spring Security、MyBatis 4.1.0、MySQL 8.4、Flyway**。一个应用处理用户端和员工后台，会话、验证码、限流与后台任务使用同一个 MySQL；不需要 Redis 或消息队列。
+服务端使用 **Java 21、Spring Boot 4.1.2、Spring Security、MyBatis 4.1.0、MySQL 8.4、Flyway**。一个应用处理用户端和员工后台。会话、验证码、限流与后台任务使用 MySQL。Redis 可选，用于共享公共接单候选索引。
 
 代码在 `server/`，所有 `v1` 接口均来自真实数据库。前端 `mock` 模式保留独立的浏览器演示；`http` 模式使用真实认证和数据库，禁止演示身份切换、模拟支付、模拟走满时长及重置数据库接口。浏览器 Demo 记录不会自动导入真实库。
 
@@ -25,7 +25,7 @@ npm run preview:http        # 用户端和后台：http://127.0.0.1:4180/
 - 当前云端管理账号：`norman_app_manager`；管理员密码不在公开仓库中。登录只需要账号和密码，无身份验证器步骤。
 - 本地短信收件箱在 `.local/sms-outbox.jsonl`，权限 600。`delivery=development-outbox` **不发送真实短信**；填写测试手机号、点击获取验证码后读取此文件，再填写六位码登录。
 - 新手机号自动创建普通用户，无组队／护航资格。先从“我的”提交申请，再由后台客户管理审核和录入考核成绩。
-- 新真实库不灌入 Demo 的虚构订单或付费记录；初始商品目录为空。发布商品需要先取得对应资格。
+- 新数据库会初始化平台商品目录。虚构订单和付款记录仅用于演示环境。
 
 这些链接是本机联调地址，无法直接供外地访问。此交付没有改变阿里云公网开放、域名或备案状态。
 
@@ -105,6 +105,50 @@ RDS 普通应用账号没有 `ALTER` 权限时，先由数据库管理入口在�
 ALTER TABLE club_order ADD COLUMN copies INT NOT NULL DEFAULT 1;
 ALTER TABLE club_order ADD CONSTRAINT ck_order_copies CHECK(copies BETWEEN 1 AND 99);
 ```
+
+## 接入 Redis
+
+默认使用进程内接单缓存。使用独立的 Redis 内网实例时，只需给服务端配置以下变量。小程序继续使用本地 Mock，备案后再配置 HTTPS API。
+
+| 变量 | 含义 |
+|---|---|
+| `CLUB_REDIS_ENABLED` | 默认 `false`，设为 `true` 启用共享候选索引 |
+| `CLUB_REDIS_URL` | 服务端可达的私有 Redis 地址。使用 TLS 时填 `rediss://` 地址，认证信息通过服务端私有环境注入 |
+| `CLUB_REDIS_KEY_PREFIX` | 启用时必填。长度 1–64，允许 ASCII 字母、数字、冒号、下划线和连字符，首字符为字母或数字。验收和生产使用不同值 |
+
+本机 Redis 如果已经启动，可以用 `redis://127.0.0.1:6379`。用 Docker Compose 部署应用时，`127.0.0.1` 指容器自身，需填 API 容器能访问的内网地址。
+
+Redis 保存公共招募候选订单 ID，缓存有效期为 5 秒。缓存命中后仍通过 MySQL 按编号读取并检查订单资格及状态，抢单仍由数据库事务和行锁处理。Redis 连接或命令失败时会暂停使用 Redis 5 秒，期间走进程缓存和 MySQL。应用健康检查以服务自身状态为准，Redis 故障可从应用日志查看。
+
+## 手机号登录配置
+
+用户端先读取 `GET /v1/auth/phone/channels`。电话归属验证成功后，服务端按手机号查找或创建平台账号。H5 使用会话 Cookie，小程序使用 Bearer。首次建号无需设置登录密码；有资金操作需求的成员仍可在「我的 → 账号安全」通过短信设置密码。
+
+- 小程序手机号认证使用 `WECHAT_PHONE_MINI_ENABLED=true`、`WECHAT_LOGIN_MINI_APP_ID` 和 `WECHAT_LOGIN_MINI_APP_SECRET_FILE`。授权码由微信原生按钮发出，服务端调用微信取号。启用前需开通小程序手机号能力并配置合法 HTTPS API 域名。
+- H5 本机号码登录使用 `ALIYUN_PHONE_H5_ENABLED=true`、`ALIYUN_PHONE_H5_ORIGIN`（精确站点 HTTPS origin）和 `ALIYUN_PHONE_H5_SCENE_CODE`（阿里云 H5 一键登录方案号）。服务端使用 RAM 凭据，仅授权号码认证接口 `dypns:GetAuthToken` 与 `dypns:GetPhoneWithToken`，并把站点 origin 加入 `ALLOWED_ORIGINS`。运营商授权页会要求补充手机号中间四位。见[阿里云 H5 一键登录](https://help.aliyun.com/zh/pnvs/developer-reference/h5-client-access)。
+- H5 首版使用短信验证码，小程序使用微信手机号授权并保留短信备用。真实短信配置使用登录类模板；本机隔离后端使用 `CLUB_DEVELOPMENT=true` 与 `SMS_PROVIDER=outbox`，验证码仅写入私有收件箱。
+- 微信 OpenID 绑定仍可在「账号安全」管理，单独使用下文配置。外部认证凭据与商户密钥仅由后端保存。
+
+## 微信登录配置
+
+当前环境默认关闭两端微信登录。启用前部署 V11。RDS 应用账号若只有数据读写权限，由 DBA 先在目标库执行 [V11 建表 SQL](../server/src/main/resources/db/schema/wechat-login-v11.sql)，再启动应用登记迁移。
+
+| 环境变量 | 配置 |
+|---|---|
+| `WECHAT_LOGIN_MINI_ENABLED` | 默认 `false`。小程序 HTTPS API 和 request 合法域名配置后设为 `true` |
+| `WECHAT_LOGIN_MINI_APP_ID` | 与构建一致，当前为 `wxf997d50cf839e66d` |
+| `WECHAT_LOGIN_MINI_APP_SECRET_FILE` | 小程序 AppSecret 的服务端私有文件路径 |
+| `WECHAT_LOGIN_H5_ENABLED` | 默认 `false`。服务号网页授权就绪后启用 |
+| `WECHAT_LOGIN_H5_APP_ID` / `WECHAT_LOGIN_H5_APP_SECRET_FILE` | 服务号 AppID 与 AppSecret 文件路径 |
+| `WECHAT_LOGIN_H5_ORIGIN` | 用户平台的固定 HTTPS 来源，与 `ALLOWED_ORIGINS` 中的值一致 |
+
+服务号的网页授权域名应与 H5 域名一致。对外回调为 `/api/v1/auth/wechat/h5/callback`，经 Nginx 转发到 `/v1/auth/wechat/h5/callback`。开启前核对代理访问日志使用 `$uri` 等无查询参数的格式，避免记录授权 code 和 state。若使用 Docker，AppSecret 文件须通过部署覆盖配置只读挂载给 API 容器。
+
+### 虚拟支付沙箱配置
+
+仅在独立测试库和 `CLUB_DEVELOPMENT=true` 环境启用，且要求小程序微信登录和账号绑定可用。配置 `WECHAT_VIRTUAL_SANDBOX_ENABLED=true`、`WECHAT_VIRTUAL_SANDBOX_OFFER_ID`、`WECHAT_VIRTUAL_SANDBOX_APP_KEY_FILE` 和 `WECHAT_VIRTUAL_SANDBOX_GOODS`。商品映射格式为 `平台商品ID=沙箱道具ID`，多项以逗号分隔。道具沙箱单价必须与平台订单快照一致。
+
+服务端固定签发 `env=1`，金额、数量和归属来自本人订单服务端快照。同一个请求编号可恢复签名或重查。服务端仅通过微信官方查询接口确认沙箱结果。沙箱不提交发货或退款，不写入业务订单、正式支付尝试和钱包。
 
 ## 短信配置
 

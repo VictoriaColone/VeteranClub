@@ -1,13 +1,29 @@
-# 诺曼部落 · 数据库维护手册与字段字典
+# 君茂电竞 · 数据库维护手册与字段字典
+
+2026-11-26 本地品牌改名由应用展示层处理。Flyway V9 及之前的迁移、官方商品原始字段和历史订单快照均沿用原记录，新订单按当前官方商品展示标题生成快照。
 
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | **Flyway V9**，2026-11-02云端已核验，和产品版本独立 |
+| 结构版本 | **本地 Flyway V11**，云端上次核验为 V9（2026-11-02），和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-11-02，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；云端私有验收业务库 `norman_acceptance` |
 | 覆盖范围 | **31张业务表** + **1张Flyway迁移历史表**；逐项字段、主键、唯一约束、外键、索引和用途 |
 | 配套手册 | [前端](FRONTEND.md) · [后端](BACKEND.md) |
+
+## V11 微信登录状态（本地）
+
+小程序和公众号授权身份复用 `login_identity`，以 `wechat-mini`、`wechat-h5` 和各自 AppID 分域。OpenID 加密存储并按当前渠道计算 HMAC。首次绑定通过注册手机号短信验证，验证码用途 `bind-wechat`。旧账号无需回填，注销时删除登录身份及待完成的绑定状态。付款授权身份继续保存在独立的 `wechat_payment_identity`。
+
+`wechat_login_state` 以 `state_hash` 为主键，同时保存非空的 `browser_hash`、可空的 `account_id` 和 `session_hash`，以及 `expires_at`。按过期时间和账号建索引。授权状态五分钟后失效，定时清理过期记录。沙箱只查微信侧测试记录，无业务账务迁移。
+
+RDS 由 DBA 先执行 [V11 建表文件](../../server/src/main/resources/db/schema/wechat-login-v11.sql)，再让普通应用账号登记 Flyway V11。本地 H2 已验证常规迁移及 DBA 预建后的最小权限路径。
+
+## V10 清理个人商品（本地）
+
+迁移删除 `product.seller_type='member'` 的记录，保留所有平台商品及其当前价格和上下架设置。新增 `ck_product_official_only` 约束，目录只能存平台商品，`seller_type` 的默认值改为 `club`。历史 `club_order` 中的商品 ID、名称、指定成员和原金额是独立快照，支付、钱包、提现等数据照常保留。
+
+RDS 上线顺序是备份目标库、停止旧应用写入、由数据库管理员在目标库执行 [V10 清理脚本](../../deploy/rds/remove-member-products-v10.sql)，然后部署新版后端登记 Flyway V10，再发布配套前端。已预建正确约束时普通应用账号可继续使用原 DML 权限。单独回退应用代码不会恢复个人商品。迁移脚本尚未在云端执行。
 
 ## 2026-11-02 V9 钱包与公众号支付身份（已云端部署）
 
@@ -29,7 +45,7 @@
 
 未正式发布前，数据库对应的产品功能版本保持 **1.0.1**。数据库结构每次变更使用新的 Flyway 迁移编号，不能修改已执行迁移的历史含义，也不能把V5理解为产品5.0。新增字段或约束时在本文更新表结构，并在文末记录“日期、迁移编号、业务意义、历史数据处理、发布顺序”。正式发布时和前后端手册一起冻结到 `docs/releases/1.0.1/`；下一产品版本由所有者指定。
 
-本文结构来自仓库 V1～V9 迁移、Mapper 与 Service。文档初建时云端为V5；2026-10-27已核验云端迁移到V7；V6增加联系方式密文，V7增加成员抽佣及订单快照标志。旧订单不重算，旧成员快照不回填。文档不导出业务数据或保存账号口令。行数、用户名称和某笔订单是否存在是运行数据，不作为产品版本快照。
+本文结构来自仓库 V1～V11 迁移、Mapper 与 Service。文档初建时云端为V5；2026-10-27已核验云端迁移到V7；V6增加联系方式密文，V7增加成员抽佣及订单快照标志。旧订单不重算，旧成员快照不回填。文档不导出业务数据或保存账号口令。行数、用户名称和某笔订单是否存在是运行数据，不作为产品版本快照。
 
 ## 2026-10-31 V8 身份登记与账号安全
 
@@ -65,7 +81,7 @@ V8为club_user增加7个可空字段，为sms_code增加purpose，不新增业�
 | `norman_app` | 数据库管理账号，不供网页业务登录，也不供应用日常连接 |
 | `norman_app_manager` | `staff_account.username`，网页登录最高权限管理员，和前两者完全不同 |
 
-当前未使用Redis；旧应用服务器上的MySQL和Adminer已移除。公共池只是内存查询缓存，完整订单仍在club_order；登录、限流和任务也在RDS，不靠缓存保存唯一副本。
+旧应用服务器上的 MySQL 和 Adminer 已移除。公共接单池默认使用进程缓存，本地代码也支持 Redis 保存候选订单 ID。完整订单保存在 `club_order`；会话、限流和任务也在 RDS。接入缓存没有改变数据库结构。
 
 ## 迁移来源
 
@@ -79,6 +95,8 @@ V8为club_user增加7个可空字段，为sms_code增加purpose，不新增业�
 | V6 `V6__Order_contacts.java` | 订单新增两个可空的加密联系方式字段，支持管理员预建DDL | 历史订单留空，不改金额/数量；先DDL、后服务端、再前端 |
 | V7 `V7__Member_commission.java` | 成员默认抽佣、订单新旧模式标志、入队费率快照及范围约束 | 旧单FALSE、旧成员NULL；先管理员预建DDL，应用再登记V7；旧金额及结算不变 |
 | V8 `V8__User_identity.java` | club_user身份密文/Hash/提交与同意/密码Hash/注销字段；sms_code用途 | 旧用户全部NULL，无默认成年/默认密码；证件HMAC唯一，先管理员DDL后应用登记；旧验证码需重发 |
+| V10 `V10__Remove_member_products.java` | 删除个人商品，平台商品设为默认及唯一支持类型 | 保留商品订单快照和钱包等账务数据，RDS 管理员先执行 V10 脚本 |
+| V11 `V11__Wechat_login.java` | 创建公众号登录与绑定的一次性授权状态表 | RDS 管理员先执行 `db/schema/wechat-login-v11.sql`，应用核对并登记 |
 
 SQL迁移位于 [resources/db/migration](../../server/src/main/resources/db/migration/)，Java迁移位于 [java/db/migration](../../server/src/main/java/db/migration/)。
 
@@ -421,10 +439,10 @@ flowchart LR
 
 | 字段 | 类型 | 可空 / 默认 | 键 | 业务意义 |
 |---|---|---|---|---|
-| `id` | `VARCHAR(48)` | 非空；未设默认 | PK | 商品 ID；官方为固定 club-类型-游戏，个人新建为 SP_ 前缀。 |
-| `user_id` | `VARCHAR(48)` | 可空；未设默认 | FK | 个人商品所属用户；V3起官方商品必须NULL。 |
-| `player_id` | `VARCHAR(48)` | 可空；未设默认 | FK | 个人商品服务提供者；V3起官方商品必须NULL。 |
-| `seller_name` | `VARCHAR(60)` | 非空；未设默认 | — | 发布者名称快照；官方为诺曼部落。 |
+| `id` | `VARCHAR(48)` | 非空；未设默认 | PK | 平台商品 ID。预置商品使用 club-类型-游戏格式。 |
+| `user_id` | `VARCHAR(48)` | 可空；未设默认 | FK | 兼容历史结构，平台商品固定为 NULL。 |
+| `player_id` | `VARCHAR(48)` | 可空；未设默认 | FK | 兼容历史结构，平台商品固定为 NULL。 |
+| `seller_name` | `VARCHAR(60)` | 非空；未设默认 | — | 发布者名称快照。V3 写入的官方原始值为「诺曼部落」。官方目录读取时展示当前品牌「君茂电竞」。 |
 | `game_id` | `VARCHAR(24)` | 非空；未设默认 | — | 商品游戏。 |
 | `service_type` | `VARCHAR(12)` | 非空；未设默认 | — | hourly组队 / escort护航。 |
 | `title` | `VARCHAR(40)` | 非空；未设默认 | — | 商品业务标题，2～40字；当前卡片主标题显示发布者，不等于不保存此字段。 |
@@ -433,7 +451,7 @@ flowchart LR
 | `task` | `VARCHAR(200)` | 非空；未设默认 | — | 护航任务，1～200字；组队固定空字符串。 |
 | `active` | `BOOLEAN` | 非空；未设默认 | — | 是否在售；下架禁止新下单和未支付商品订单付款。 |
 | `created_at` | `BIGINT` | 非空；未设默认 | — | 发布时间；V3预置官方商品为0。 |
-| `seller_type` | `VARCHAR(12)` | 非空；默认`'member'` | — | V3新增；member个人 / club官方，默认member；决定公共或指定订单路径。 |
+| `seller_type` | `VARCHAR(12)` | 非空；默认`'club'` | — | V10 起仅支持平台商品类型 `club`。 |
 
 数据库约束与索引：
 
@@ -442,6 +460,7 @@ flowchart LR
 - `CONSTRAINT ck_product_price CHECK(price BETWEEN 100 AND 100000)`。
 - `CONSTRAINT ck_product_type CHECK(service_type IN ('hourly','escort'))`。
 - `CONSTRAINT ck_product_seller CHECK ((seller_type='club' AND user_id IS NULL AND player_id IS NULL) OR (seller_type='member' AND user_id IS NOT NULL AND player_id IS NOT NULL))`。
+- `CONSTRAINT ck_product_official_only CHECK (seller_type='club')`。
 - 普通索引 `ix_product_catalog(active,game_id,service_type,created_at)`。
 - 主键已单独列出；外键实现可能隐式建立支撑索引，实际索引名以 `SHOW INDEX` 为准。
 
@@ -836,7 +855,7 @@ flowchart LR
 | `settlementStatus` | 聚合成员收入状态；不是club_order的持久化列 |
 | 游戏目录/区服 | CatalogService.GAMES代码常量；没有game、region表 |
 | 默认20%、10分钟、名称公告 | ClubController当前返回固定规则；没有club_settings表 |
-| 公共池 | PublicOrderPool内存索引 + club_order真实行；没有单独public_order表 |
+| 公共池 | `PublicOrderPool` 进程缓存或可选 Redis ID 索引，订单以 `club_order` 为准 |
 | 随机分配 | 官方卡片文案；付款后入公共池，不是数据库随机选人功能 |
 | 电话明文、登录原始token、验证码 | 不在库中明文保存；文档也不保存真实值 |
 | UI使用“1.0.1” | 功能/产品维护版本，不是数据库业务记录，不等于FlywayV5 |
@@ -940,3 +959,15 @@ V7交付验证：2026-10-27通过DMS预建三列及两个范围约束，部署�
 - 回归沿用同一已验证构建：前端113项、普通后端79项、验收后端9项通过，另6项H2可重复读连接池钱包用例通过。云端验收未伪造真实可提现资金；真实提现状态流转以隔离集成测试验证，未做银行实付联调。
 - 验收截图：`artifacts/wallet-cloud-mobile.jpg`、`artifacts/wallet-cloud-admin.jpg`、`artifacts/wallet-cloud-schema.jpg`；部署与验证元数据见 `artifacts/wallet-validation.json`。
 - 用户端 `http://127.0.0.1:4190/mobile/`、后台 `http://127.0.0.1:4190/admin/`；私下HTTPS预览仍使用已配置设备的SSH转发，不代表公网正式发布。两端维护文档与表字段字典已同步。
+
+### 2026-11-27 公共接单池缓存
+
+服务端可以在 Redis 缓存候选订单 ID。缓存命中后仍由 MySQL 查询 `club_order` 并按当前状态筛选。已用本地 H2 和 Redis 7.4.12 验证订单筛选与并发抢单，无新增迁移。
+
+### 2026-11-27 V10 清理个人商品
+
+V10 已在 H2 与隔离的 MySQL 8.4.11 验证。直接迁移和管理员预执行后由 DML 账户登记两条路径均通过。验证了个人商品清除、数据库拒绝新增私人记录，以及平台商品、订单、付款、钱包和提现记录完整保留。
+
+### 2026-11-28 品牌显示
+
+「君茂电竞」由应用展示层处理。旧官方商品字段和既有订单标题快照保留，新订单按当前官方商品展示标题创建快照。品牌更名无需新增 Flyway 迁移。

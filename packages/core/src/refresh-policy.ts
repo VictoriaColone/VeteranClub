@@ -1,14 +1,13 @@
 export const CATALOG_TTL_MS = 5 * 60_000;
 
-export type MobileResource = 'players' | 'orders' | 'wallet' | 'applications' | 'products' | 'myProducts' | 'hall';
+export type MobileResource = 'players' | 'orders' | 'wallet' | 'applications' | 'products' | 'hall';
 export function mobileRefreshResources(tab: string, sheet: string | null, canReceive: boolean, full = false): MobileResource[] {
   const resources = new Set<MobileResource>(['players', 'orders']);
-  if (full) ['wallet', 'applications', 'products', 'myProducts'].forEach(key => resources.add(key as MobileResource));
+  if (full) { resources.add('wallet'); resources.add('applications'); resources.add('products'); }
   if (tab === 'home') resources.add('products');
-  if (tab === 'me') ['wallet', 'applications', 'myProducts'].forEach(key => resources.add(key as MobileResource));
+  if (tab === 'me') { resources.add('wallet'); resources.add('applications'); }
   if (tab === 'orders' || ['order', 'pay', 'refund', 'finish', 'assistants'].includes(sheet || '')) resources.add('wallet');
   if (['apply', 'onboarding'].includes(sheet || '')) resources.add('applications');
-  if (tab === 'my-products' && canReceive) resources.add('myProducts');
   if (canReceive && (full || tab === 'hall')) resources.add('hall');
   return [...resources];
 }

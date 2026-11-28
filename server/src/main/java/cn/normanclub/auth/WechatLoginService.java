@@ -1,0 +1,235 @@
+package cn.normanclub.auth;
+
+import cn.normanclub.business.AuditService;
+import cn.normanclub.business.CatalogMapper;
+import cn.normanclub.common.ApiException;
+import cn.normanclub.config.ClubConfig;
+import cn.normanclub.security.AbuseService;
+import cn.normanclub.security.Actor;
+import cn.normanclub.security.Crypto;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.util.Map;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import static cn.normanclub.business.Rows.map;
+import static cn.normanclub.common.ApiException.require;
+
+@Service
+public class WechatLoginService {
+    static final String BROWSER_COOKIE = "__Host-norman-wechat-login";
+    static final long STATE_SECONDS = 300;
+    private static final String MINI_PROVIDER = "wechat-mini";
+    private static final String H5_PROVIDER = "wechat-h5";
+    private static final String ALREADY_BOUND = "当前账号或此微信已存在其他绑定";
+
+    record Authorization(String url, String browserToken) {}
+    record Callback(String location, AuthService.Login login, boolean consumed) {}
+    public record MiniPaymentIdentity(String openId, String sessionKey) {
+        @Override public String toString() { return "MiniPaymentIdentity"; }
+    }
+
+    private final AuthMapper users;
+    private final CatalogMapper catalog;
+    private final AuthService auth;
+    private final WechatLoginConfig config;
+    private final ClubConfig club;
+    private final WechatLoginProvider provider;
+    private final WechatLoginStateMapper states;
+    private final AuditService audit;
+    private final Clock clock;
+    private final Crypto crypto;
+    private final AbuseService abuse;
+    private final TransactionTemplate tx;
+
+    WechatLoginService(AuthMapper users, CatalogMapper catalog, AuthService auth, WechatLoginConfig config,
+            ClubConfig club, WechatLoginProvider provider, WechatLoginStateMapper states, AuditService audit,
+            Clock clock, Crypto crypto, AbuseService abuse, PlatformTransactionManager manager) {
+        this.users = users;
+        this.catalog = catalog;
+        this.auth = auth;
+        this.config = config;
+        this.club = club;
+        this.provider = provider;
+        this.states = states;
+        this.audit = audit;
+        this.clock = clock;
+        this.crypto = crypto;
+        this.abuse = abuse;
+        tx = new TransactionTemplate(manager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    Map<String, Object> channels() {
+        return map("miniProgram", config.mini.enabled(), "h5", config.h5.enabled());
+    }
+
+    boolean enabled() {
+        return config.mini.enabled() || config.h5.enabled();
+    }
+
+    Map<String, Object> bindings(Actor actor) {
+        actor.user();
+        return map("miniProgram", config.mini.enabled() && users.wechatByUser(actor.id(), MINI_PROVIDER, config.mini.id()) != null,
+            "h5", config.h5.enabled() && users.wechatByUser(actor.id(), H5_PROVIDER, config.h5.id()) != null);
+    }
+
+    AuthService.Login miniLogin(String code, String ip) {
+        miniEnabled(ip);
+        return login(MINI_PROVIDER, config.mini.id(), provider.miniProgram(code).openId(), true);
+    }
+
+    void miniBind(Actor actor, String code, String smsCode, String ip) {
+        actor.user();
+        require(actor.bearer(), 403, "请在微信小程序中绑定");
+        miniEnabled(ip);
+        abuse.limit("wechat-bind-user", actor.id(), 10, 300_000);
+        String openId = provider.miniProgram(code).openId();
+        auth.verifyWechatBindCode(actor, smsCode, ip);
+        bind(MINI_PROVIDER, config.mini.id(), openId, actor.id(), actor.tokenHash(), true);
+    }
+
+    private void miniEnabled(String ip) {
+        require(config.mini.enabled(), 503, "小程序微信登录尚未开放");
+        abuse.limit("wechat-mini-ip", ip, 30, 60_000);
+    }
+
+    public String miniAppId() {
+        return config.mini.id();
+    }
+
+    public String miniOpenId(Actor actor) {
+        actor.user();
+        require(actor.bearer(), 403, "请使用微信小程序");
+        require(config.mini.enabled(), 503, "小程序微信登录尚未开放");
+        var identity = users.wechatByUser(actor.id(), MINI_PROVIDER, miniAppId());
+        require(identity != null, 409, "请先绑定微信小程序账号");
+        String openId = crypto.decrypt(identity.subjectCipher);
+        require(Crypto.equal(identity.subjectHash, subject(MINI_PROVIDER, miniAppId(), openId)), 403, "微信账号绑定无效");
+        return openId;
+    }
+
+    public MiniPaymentIdentity verifyMiniPaymentCode(Actor actor, String code) {
+        String expected = miniOpenId(actor);
+        abuse.limit("wechat-mini-payment-code", actor.id(), 15, 60_000);
+        var verified = provider.miniProgram(code);
+        require(Crypto.equal(expected, verified.openId()), 403, "请使用与平台账号绑定的微信付款");
+        return new MiniPaymentIdentity(verified.openId(), verified.sessionKey());
+    }
+
+    Authorization h5Authorize(Actor bindingActor, String smsCode, String ip, String origin) {
+        require(config.h5.enabled(), 503, "微信网页登录尚未开放");
+        require(config.h5Origin.equals(origin), 403, "请在用户平台发起微信授权");
+        abuse.limit("wechat-h5-ip", ip, 20, 60_000);
+        if (bindingActor != null) {
+            bindingActor.user();
+            require(!bindingActor.bearer(), 403, "请在微信内打开用户平台绑定");
+            abuse.limit("wechat-bind-user", bindingActor.id(), 10, 300_000);
+            auth.verifyWechatBindCode(bindingActor, smsCode, ip);
+        }
+        String stateToken = Crypto.token();
+        String browserToken = Crypto.token();
+        var state = new WechatLoginStateMapper.State();
+        state.stateHash = Crypto.sha256(stateToken);
+        state.browserHash = Crypto.sha256(browserToken);
+        state.accountId = bindingActor == null ? null : bindingActor.id();
+        state.sessionHash = bindingActor == null ? null : bindingActor.tokenHash();
+        state.expiresAt = clock.millis() + STATE_SECONDS * 1000;
+        states.insert(state);
+        String callback = config.h5Origin + WechatLoginConfig.PUBLIC_CALLBACK_PATH;
+        String url = "https://open.weixin.qq.com/connect/oauth2/authorize?appid=" + config.h5.id()
+            + "&redirect_uri=" + URLEncoder.encode(callback, StandardCharsets.UTF_8)
+            + "&response_type=code&scope=snsapi_base&state=" + stateToken + "#wechat_redirect";
+        return new Authorization(url, browserToken);
+    }
+
+    Callback h5Callback(String stateToken, String browserToken, String code, String ip) {
+        require(config.h5.enabled(), 503, "微信网页登录尚未开放");
+        abuse.limit("wechat-h5-callback-ip", ip, 30, 60_000);
+        if (!token(stateToken) || !token(browserToken)) return callback(false, "error", null, false);
+        String stateHash = Crypto.sha256(stateToken);
+        String browserHash = Crypto.sha256(browserToken);
+        long now = clock.millis();
+        var state = states.active(stateHash, browserHash, now);
+        if (state == null || states.consume(stateHash, browserHash, clock.millis()) != 1) return callback(false, "error", null, false);
+        boolean binding = state.accountId != null;
+        try {
+            String openId = provider.h5(code);
+            if (binding) {
+                bind(H5_PROVIDER, config.h5.id(), openId, state.accountId, state.sessionHash, false);
+                return callback(true, "success", null, true);
+            }
+            return callback(false, "success", login(H5_PROVIDER, config.h5.id(), openId, false), true);
+        } catch (ApiException e) {
+            String result = e.status == 409 ? (binding ? "conflict" : "unbound") : "error";
+            return callback(binding, result, null, true);
+        }
+    }
+
+    @Scheduled(fixedDelay = 3_600_000)
+    public void purgeExpiredStates() {
+        if (club.jobsEnabled && config.h5.enabled()) states.purge(clock.millis());
+    }
+
+    private boolean token(String value) {
+        return value != null && value.matches("[A-Za-z0-9_-]{43}");
+    }
+
+    private Callback callback(boolean binding, String result, AuthService.Login login, boolean consumed) {
+        return new Callback(config.h5Origin + "/mobile/?" + (binding ? "wechatBind" : "wechatLogin") + "=" + result + "#/", login, consumed);
+    }
+
+    private String subject(String channel, String appId, String openId) {
+        return crypto.digest(channel + ":" + appId + ":" + openId);
+    }
+
+    private AuthService.Login login(String channel, String appId, String openId, boolean bearer) {
+        return tx.execute(status -> {
+            var identity = users.wechatIdentity(channel, appId, subject(channel, appId, openId));
+            require(identity != null, 409, "此微信尚未绑定，请先用手机号注册或登录，再到账号安全绑定");
+            var user = users.lockUser(identity.userId);
+            require(user != null && !user.disabled, 403, "当前账号暂不可用，请联系管理员");
+            var profile = catalog.byUser(user.id);
+            audit.record(user.name, "用户登录", user.id, bearer ? "微信小程序验证成功" : "微信网页验证成功");
+            return auth.issue(user.id, user.name, "user", profile.id, bearer);
+        });
+    }
+
+    private void bind(String channel, String appId, String openId, String userId, String sessionHash, boolean bearer) {
+        try {
+            tx.executeWithoutResult(status -> {
+                var user = users.lockUser(userId);
+                var session = users.lockSession(sessionHash);
+                require(user != null && !user.disabled && session != null && "user".equals(session.audience)
+                    && user.id.equals(session.accountId) && session.bearer == bearer && session.expiresAt > clock.millis(),
+                    403, "登录状态已失效，请重新登录");
+                String hash = subject(channel, appId, openId);
+                var previous = users.wechatByUser(userId, channel, appId);
+                if (previous != null) {
+                    require(Crypto.equal(previous.subjectHash, hash), 409, ALREADY_BOUND);
+                    return;
+                }
+                var other = users.wechatIdentity(channel, appId, hash);
+                require(other == null, 409, ALREADY_BOUND);
+                var identity = new AuthMapper.Identity();
+                identity.id = Crypto.id("id_");
+                identity.userId = userId;
+                identity.provider = channel;
+                identity.appId = appId;
+                identity.subjectHash = hash;
+                identity.subjectCipher = crypto.encrypt(openId);
+                identity.maskedValue = "微信";
+                identity.createdAt = clock.millis();
+                users.insertIdentity(identity);
+                audit.record(user.name, "绑定微信", userId, bearer ? "微信小程序" : "微信网页");
+            });
+        } catch (DuplicateKeyException e) {
+            throw new ApiException(409, ALREADY_BOUND);
+        }
+    }
+}

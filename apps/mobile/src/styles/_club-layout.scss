@@ -1,0 +1,234 @@
+.club-shell {
+  background: var(--club-bg);
+}
+
+.club-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  height: 58px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--club-border);
+  background: var(--club-bg);
+}
+
+.club-nav-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--club-text);
+  font-size: 17px;
+  font-weight: 680;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.club-nav-control,
+.club-nav-spacer {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 38px;
+}
+
+.club-nav-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--club-radius-sm);
+}
+
+.club-bottom-nav {
+  display: flex;
+  flex-shrink: 0;
+  padding: 6px 18px calc(6px + var(--club-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  border-top: 1px solid var(--club-border);
+  background: var(--club-surface);
+}
+
+.club-bottom-nav > button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 49px;
+  overflow: visible;
+  border-radius: var(--club-radius-sm);
+  color: var(--club-secondary);
+  font-size: 11px;
+}
+
+.club-bottom-nav > .active {
+  color: var(--club-primary);
+  font-weight: 620;
+}
+
+.club-page-content {
+  padding: 18px 18px 22px;
+}
+
+.club-page-standalone,
+.club-flow {
+  padding: 18px 18px calc(24px + var(--club-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+.club-flow-checkout {
+  padding-bottom: 20px;
+}
+
+.club-flow .flow-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0;
+}
+
+.club-flow .flow-section > .full {
+  margin: 0;
+}
+
+.flow-card {
+  padding: 16px;
+  border: 1px solid var(--club-border);
+  border-radius: 16px;
+  background: var(--club-surface);
+}
+
+.flow-card-title {
+  margin-bottom: 7px;
+  color: var(--club-text);
+  font-size: 15px;
+  font-weight: 680;
+}
+
+.flow-headline,
+.flow-service-row,
+.flow-duration {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.flow-service-row {
+  justify-content: flex-start;
+  padding-top: 6px;
+}
+
+.flow-service-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.flow-service-name {
+  overflow-wrap: anywhere;
+  color: var(--club-text);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.flow-service-copy > text,
+.flow-meta,
+.flow-id {
+  display: block;
+  margin-top: 5px;
+  color: var(--club-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.flow-id {
+  overflow-wrap: anywhere;
+}
+
+.flow-status {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--club-purple-bg);
+  color: var(--club-purple);
+  font-size: 11px;
+}
+
+.flow-amount {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--club-primary);
+  font-size: 24px;
+  font-weight: 670;
+}
+
+.flow-amount > text {
+  color: var(--club-secondary);
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.flow-card > .detail-row + .detail-row {
+  border-top: 1px solid var(--club-border);
+}
+
+.flow-card .detail-row > text:last-child {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.flow-card > .flow-duration {
+  padding-top: 12px;
+  color: var(--club-primary);
+  font-size: 12px;
+}
+
+.flow-card > .secondary.full,
+.flow-card > .primary.full {
+  margin-top: 14px;
+}
+
+.flow-payment-card {
+  text-align: center;
+}
+
+.flow-payment-card .pay-icon {
+  margin: 4px auto 12px;
+}
+
+.club-flow .checkout-field-row:last-child,
+.club-flow .checkout-option-row:last-child,
+.club-flow .checkout-note-row:last-child {
+  border-bottom: 0;
+}
+
+.club-flow .checkout-note-row {
+  padding-bottom: 0;
+}
+
+.club-flow .checkout-agreement {
+  align-self: flex-start;
+  margin: 0;
+}
+
+.club-flow-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px calc(12px + var(--club-safe-bottom, env(safe-area-inset-bottom, 0px)));
+  border-top: 1px solid var(--club-border);
+  background: var(--club-surface);
+}
+
+.club-flow-footer > .primary {
+  min-width: 136px;
+}
+
+.club-shell .toast {
+  bottom: calc(73px + var(--club-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}

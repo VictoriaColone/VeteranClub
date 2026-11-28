@@ -2,10 +2,15 @@ package cn.normanclub.auth;
 
 import java.time.Clock;
 import java.util.*;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import cn.normanclub.business.*;
+import cn.normanclub.common.ClubBrand;
 import cn.normanclub.config.ClubConfig;
 import cn.normanclub.security.*;
 import static cn.normanclub.common.ApiException.require;
@@ -13,13 +18,18 @@ import static cn.normanclub.business.Rows.map;
 
 @Service
 public class AuthService {
+    static final String WECHAT_BIND_PURPOSE = "bind-wechat";
     public record Login(Map<String,Object> session,String token,String csrf,String audience,boolean bearer,long seconds) { }
     private final AuthMapper db;private final CatalogMapper catalog;private final Crypto crypto;private final Clock clock;
     private final SmsSender smsSender;private final AbuseService abuse;private final PasswordEncoder passwords;private final AuditService audit;private final ClubConfig config;
     private final String dummyHash;
-    public AuthService(AuthMapper db,CatalogMapper catalog,Crypto crypto,Clock clock,SmsSender smsSender,AbuseService abuse,PasswordEncoder passwords,AuditService audit,ClubConfig config) {
+    private final TransactionTemplate phoneTransactions;
+    public AuthService(AuthMapper db,CatalogMapper catalog,Crypto crypto,Clock clock,SmsSender smsSender,AbuseService abuse,PasswordEncoder passwords,AuditService audit,ClubConfig config,PlatformTransactionManager manager) {
         this.db=db;this.catalog=catalog;this.crypto=crypto;this.clock=clock;this.smsSender=smsSender;this.abuse=abuse;this.passwords=passwords;this.audit=audit;this.config=config;
         dummyHash=passwords.encode(Crypto.token());
+        phoneTransactions=new TransactionTemplate(manager);
+        phoneTransactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        phoneTransactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
     public static String phone(String input) {require(input!=null&&input.matches("1[3-9][0-9]{9}"),400,"请输入有效的中国内地手机号");return input;}
     @Transactional
@@ -28,13 +38,30 @@ public class AuthService {
     }
     @Transactional
     public Map<String,Object> sendCode(String input,String ip,String purpose) {
-        require(Set.of("login","register","reset","close").contains(purpose),400,"验证码用途不正确");
+        require(Set.of("login","register","reset","close",WECHAT_BIND_PURPOSE).contains(purpose),400,"验证码用途不正确");
         String phone=phone(input),hash=crypto.digest("phone:"+phone);
         abuse.limit("sms-interval",hash,1,60_000);abuse.limit("sms-phone-hour",hash,5,3_600_000);abuse.limit("sms-phone-day",hash,10,86_400_000);
         abuse.limit("sms-ip-hour",ip,30,3_600_000);abuse.limit("sms-global-day","global",config.smsDailyLimit,86_400_000);
         String code=Crypto.otp();smsSender.send(phone,code);
         AuthMapper.Sms value=new AuthMapper.Sms();value.phoneHash=hash;value.purpose=purpose;value.codeHash=crypto.digest("otp:"+hash+":"+purpose+":"+code);value.sentAt=clock.millis();value.expiresAt=value.sentAt+300_000;db.putSms(value);
         return map("expiresIn",300,"retryAfter",60,"delivery",config.smsProvider.equals("outbox")?"development-outbox":"sms");
+    }
+    @Transactional
+    public Map<String,Object> sendWechatBindCode(Actor actor,String input,String ip) {
+        String phone=wechatBindPhone(actor);
+        require(Crypto.equal(phone,phone(input)),403,"请使用当前账号的注册手机号");
+        return sendCode(phone,ip,WECHAT_BIND_PURPOSE);
+    }
+    @Transactional(noRollbackFor=cn.normanclub.common.ApiException.class)
+    public void verifyWechatBindCode(Actor actor,String code,String ip) {
+        consumeCode(wechatBindPhone(actor),code,ip,WECHAT_BIND_PURPOSE);
+    }
+    private String wechatBindPhone(Actor actor) {
+        require(actor!=null,401,"请先登录");
+        actor.user();
+        AuthMapper.Identity identity=db.phoneByUser(actor.id());
+        require(identity!=null,403,"绑定微信需要已验证的注册手机号");
+        return crypto.decrypt(identity.subjectCipher);
     }
     @Transactional(noRollbackFor=cn.normanclub.common.ApiException.class)
     public Login smsLogin(String input,String code,String ip,boolean bearer) {
@@ -43,6 +70,29 @@ public class AuthService {
     @Transactional(noRollbackFor=cn.normanclub.common.ApiException.class)
     public Login smsRegister(String input,String code,String password,String ip,boolean bearer) {
         validateUserPassword(password);return phoneSession(input,code,ip,bearer,true,password);
+    }
+    @Transactional(noRollbackFor=cn.normanclub.common.ApiException.class)
+    public String verifyPhoneLoginSms(String phone,String code,String ip) {
+        return consumeCode(phone,code,ip,"login");
+    }
+    public boolean phoneLoginSmsEnabled() {
+        return (config.development&&config.smsProvider.equals("outbox"))
+            ||(config.smsProvider.equals("aliyun")&&!config.smsSign.isBlank()&&!config.smsTemplate.isBlank());
+    }
+    /** Only for callers that have verified ownership of the phone with a trusted provider. */
+    public Login verifiedPhoneLogin(String verifiedPhone,boolean bearer) {
+        String phone=phone(verifiedPhone),hash=crypto.digest("phone:"+phone);
+        try {
+            return phoneTransactions.execute(status->verifiedAccountSession(phone,hash,bearer));
+        } catch(DuplicateKeyException e) {
+            // The phone identity's unique key rolls back the losing provision transaction in full.
+            return phoneTransactions.execute(status->verifiedAccountSession(phone,hash,bearer));
+        }
+    }
+    private Login verifiedAccountSession(String phone,String hash,boolean bearer) {
+        AuthMapper.Identity identity=db.phone(hash);
+        AuthMapper.User user=identity==null?createPhoneUser(phone,hash,null):db.lockUser(identity.userId);
+        return phoneLoginSession(user,identity==null,bearer,"手机号验证成功");
     }
     String consumeCode(String input,String code,String ip,String purpose) {
         String phone=phone(input);require(code!=null&&code.matches("[0-9]{6}"),400,"请输入六位验证码");
@@ -57,17 +107,23 @@ public class AuthService {
     }
     private Login phoneSession(String input,String code,String ip,boolean bearer,boolean register,String password) {
         String phone=consumeCode(input,code,ip,register?"register":"login"),hash=crypto.digest("phone:"+phone);
-        AuthMapper.Identity identity=db.phone(hash);AuthMapper.User user;
+        AuthMapper.Identity identity=db.phone(hash);
         require(!register||identity==null,409,"该手机号已注册，请直接短信登录；重新注册需先注销原账号");
         require(register||identity!=null,404,"该手机号尚未注册，请切换到注册");
-        if(register) {
-            user=new AuthMapper.User();user.id=Crypto.id("u_");user.name="用户"+phone.substring(7);user.createdAt=clock.millis();db.insertUser(user);
-            db.userPasswordUpdate(user.id,passwords.encode(password));
-            identity=new AuthMapper.Identity();identity.id=Crypto.id("id_");identity.userId=user.id;identity.provider="phone";identity.appId="";identity.subjectHash=hash;identity.subjectCipher=crypto.encrypt(phone);identity.maskedValue=phone.substring(0,3)+"****"+phone.substring(7);identity.createdAt=clock.millis();db.insertIdentity(identity);
-            Rows.Profile p=new Rows.Profile();p.id=Crypto.id("p_");p.userId=user.id;p.name=user.name;p.subtitle="欢迎加入诺曼部落";p.gameIds="[\"delta\",\"valorant\",\"lol\"]";p.tags="[\"新朋友\"]";p.rating=5;p.price=6800;p.color="#b6c89a";p.avatar="N";p.bio="每一场游戏，都值得认真对待。";p.createdAt=clock.millis();catalog.insertProfile(p);
-        } else user=db.user(identity.userId);
+        AuthMapper.User user=register?createPhoneUser(phone,hash,password):db.lockUser(identity.userId);
+        return phoneLoginSession(user,register,bearer,"短信验证成功");
+    }
+    private AuthMapper.User createPhoneUser(String phone,String hash,String password) {
+        var user=new AuthMapper.User();user.id=Crypto.id("u_");user.name="用户"+phone.substring(7);user.createdAt=clock.millis();db.insertUser(user);
+        if(password!=null)db.userPasswordUpdate(user.id,passwords.encode(password));
+        var identity=new AuthMapper.Identity();identity.id=Crypto.id("id_");identity.userId=user.id;identity.provider="phone";identity.appId="";identity.subjectHash=hash;identity.subjectCipher=crypto.encrypt(phone);identity.maskedValue=phone.substring(0,3)+"****"+phone.substring(7);identity.createdAt=clock.millis();db.insertIdentity(identity);
+        Rows.Profile p=new Rows.Profile();p.id=Crypto.id("p_");p.userId=user.id;p.name=user.name;p.subtitle=ClubBrand.WELCOME_SUBTITLE;p.gameIds="[\"delta\",\"valorant\",\"lol\"]";p.tags="[\"新朋友\"]";p.rating=5;p.price=6800;p.color="#b6c89a";p.avatar="N";p.bio="每一场游戏，都值得认真对待。";p.createdAt=clock.millis();catalog.insertProfile(p);
+        return user;
+    }
+    private Login phoneLoginSession(AuthMapper.User user,boolean register,boolean bearer,String verification) {
         require(user!=null&&!user.disabled,403,"当前账号暂不可用，请联系管理员");
-        Rows.Profile p=catalog.byUser(user.id);audit.record(user.name,register?"用户注册":"用户登录",user.id,"短信验证成功");
+        Rows.Profile p=catalog.byUser(user.id);require(p!=null,403,"当前账号暂不可用，请联系管理员");
+        audit.record(user.name,register?"用户注册":"用户登录",user.id,verification);
         return issue(user.id,user.name,"user",p.id,bearer);
     }
     public static void validateUserPassword(String password){

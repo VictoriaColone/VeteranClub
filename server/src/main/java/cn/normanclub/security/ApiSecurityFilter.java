@@ -25,9 +25,15 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
             String origin=request.getHeader("Origin");require(origin==null||config.allowedOrigins.contains(origin),403,"请求来源不受信任");
             // Browser metadata also covers login before a session/CSRF token exists.
             // Explicitly trusted cross-origin H5 deployments still use the origin allowlist.
-            boolean oauthNavigation="GET".equals(request.getMethod())&&"/v1/payments/wechat/oauth/callback".equals(request.getRequestURI())&&"navigate".equals(request.getHeader("Sec-Fetch-Mode"))&&"document".equals(request.getHeader("Sec-Fetch-Dest"));
+            boolean oauthNavigation="GET".equals(request.getMethod())
+                &&Set.of("/v1/payments/wechat/oauth/callback","/v1/auth/wechat/h5/callback").contains(request.getRequestURI())
+                &&"navigate".equals(request.getHeader("Sec-Fetch-Mode"))&&"document".equals(request.getHeader("Sec-Fetch-Dest"));
             require(oauthNavigation||!"cross-site".equals(request.getHeader("Sec-Fetch-Site"))||origin!=null&&config.allowedOrigins.contains(origin),403,"跨站请求不受信任");
-            if("h5".equals(request.getHeader("X-Client-Type"))&&!Set.of("GET","OPTIONS").contains(request.getMethod()))require(origin!=null,403,"浏览器写请求缺少可信来源");
+            String clientType=request.getHeader("X-Client-Type");
+            boolean h5Phone="POST".equals(request.getMethod())
+                &&Set.of("/v1/auth/phone/h5/token","/v1/auth/phone/h5/login").contains(request.getRequestURI());
+            if(h5Phone)require("h5".equals(clientType),403,"请从用户平台发起手机号认证");
+            if("h5".equals(clientType)&&!Set.of("GET","OPTIONS").contains(request.getMethod()))require(origin!=null,403,"浏览器写请求缺少可信来源");
             String ip=abuse.ip(request);abuse.check(ip);abuse.limit("api-ip",ip,1200,60_000);
             String audience="staff".equals(request.getHeader("X-Session-Audience"))?"staff":"user";
             String header=request.getHeader("Authorization");boolean bearer=header!=null&&header.startsWith("Bearer ");
@@ -42,7 +48,7 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
             String override=request.getHeader("X-HTTP-Method-Override");
             HttpServletRequest bounded=new BoundedRequest(request);
             if(override!=null){
-                require(request.getMethod().equals("POST")&&override.equals("PATCH")&&(request.getRequestURI().matches("/v1/products/[A-Za-z0-9_-]+")||request.getRequestURI().matches("/v1/admin/players/[A-Za-z0-9_-]+")),400,"方法覆盖不受支持");
+                require(request.getMethod().equals("POST")&&override.equals("PATCH")&&request.getRequestURI().matches("/v1/admin/players/[A-Za-z0-9_-]+"),400,"方法覆盖不受支持");
                 bounded=new HttpServletRequestWrapper(bounded){@Override public String getMethod(){return "PATCH";}};
             }
             chain.doFilter(bounded,response);

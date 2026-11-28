@@ -32,23 +32,19 @@ public class CatalogService {
     public Map<String,Object> profileView(Profile p){return profileView(p,db.qualifications(p.id),orders.busy(p.id)!=null);}
     private Map<String,Object> profileView(Profile p,List<Qualification> q,boolean busy){
         Map<String,List<String>> directions=q.stream().collect(Collectors.groupingBy(v->v.serviceType,LinkedHashMap::new,Collectors.mapping(v->v.gameId,Collectors.toList())));
-        return map("id",p.id,"userId",p.userId,"name",p.name,"subtitle",p.subtitle,"gameIds",strings(p.gameIds),"tags",strings(p.tags),"rating",p.rating,"completed",p.completed,"price",p.price,"commissionBps",p.commissionBps,"color",p.color,"avatar",p.avatar,"available",p.available,"busy",busy,"approved",p.approved,"qualifications",new ArrayList<>(directions.keySet()),"qualificationGames",directions,"bio",p.bio);
+        return map("id",p.id,"userId",p.userId,"name",p.name,"subtitle",ClubBrand.profileSubtitle(p.subtitle),"gameIds",strings(p.gameIds),"tags",strings(p.tags),"rating",p.rating,"completed",p.completed,"price",p.price,"commissionBps",p.commissionBps,"color",p.color,"avatar",p.avatar,"available",p.available,"busy",busy,"approved",p.approved,"qualifications",new ArrayList<>(directions.keySet()),"qualificationGames",directions,"bio",p.bio);
     }
     public List<Map<String,Object>> profiles(Actor actor,String game){
         if(game!=null)game(game);Map<String,List<Qualification>> q=db.allQualifications().stream().collect(Collectors.groupingBy(v->v.playerId));Set<String> busy=new HashSet<>(orders.busyPlayers());
         return db.profiles().stream().filter(p->actor.staff()||p.approved||p.userId.equals(actor.id())).filter(p->game==null||strings(p.gameIds).contains(game)).map(p->profileView(p,q.getOrDefault(p.id,List.of()),busy.contains(p.id))).toList();
     }
-    public List<Product> products(Actor actor,boolean mine){
-        if(mine){actor.user();return db.ownProducts(actor.id());}
-        Map<String,Profile> profiles=db.profiles().stream().collect(Collectors.toMap(p->p.id,p->p));Set<String> qualified=db.allQualifications().stream().map(q->q.playerId+":"+q.serviceType+":"+q.gameId).collect(Collectors.toSet());
-        return db.publicProducts().stream().filter(p->"club".equals(p.sellerType)||(profiles.containsKey(p.playerId)&&profiles.get(p.playerId).approved&&qualified.contains(p.playerId+":"+p.serviceType+":"+p.gameId))).toList();
-    }
-    @Transactional public Product publish(Actor actor,Map<String,Object> body){
-        Profile p=db.lockProfile(self(actor).id);Inputs in=new Inputs(body,"gameId","serviceType","title","description","price","task");String game=in.text("gameId",1,24),type=type(in.text("serviceType",1,12));game(game);require(qualified(p,type,game),403,"请先通过对应类型与游戏的考核");
-        Product item=new Product();item.id=Crypto.id("SP_");item.userId=actor.id();item.playerId=p.id;item.sellerName=p.name;item.gameId=game;item.serviceType=type;item.title=in.text("title",2,40);item.description=in.text("description",5,200);item.price=in.integer("price",100,100000);item.task=type.equals("escort")?in.text("task",1,200):"";item.active=true;item.createdAt=clock.millis();db.insertProduct(item);audit.record(actor.name(),"发布商品",item.id,item.title);return item;
-    }
-    @Transactional public Product active(Actor actor,String id,Map<String,Object> body){
-        actor.user();Profile p=db.lockProfile(self(actor).id);Product item=db.lockProduct(Inputs.identifier(id));require(item!=null,404,"商品不存在");require(actor.id().equals(item.userId),403,"只能管理自己的商品");boolean active=new Inputs(body,"active").bool("active");if(active)require(qualified(p,item.serviceType,item.gameId),403,"上架需要对应的考核资格");db.productActive(id,active);item.active=active;audit.record(actor.name(),active?"上架商品":"下架商品",id,item.title);return item;
+    public List<Product> products(){
+        List<Product> products=db.publicProducts();
+        for(Product product:products){
+            product.sellerName=ClubBrand.catalogSeller(product.sellerName);
+            product.title=ClubBrand.catalogTitle(product.title);
+        }
+        return products;
     }
     public Map<String,Object> applicationView(Application a){return map("id",a.id,"userId",a.userId,"playerId",a.playerId,"name",a.name,"serviceType",a.serviceType,"gameIds",strings(a.gameIds),"introduction",a.introduction,"status",a.status,"score",a.score,"reviewNote",a.reviewNote,"createdAt",a.createdAt,"reviewedAt",a.reviewedAt);}
     public List<Map<String,Object>> applications(Actor a){return db.applications(a.staff(),a.id()).stream().map(this::applicationView).toList();}

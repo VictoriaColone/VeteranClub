@@ -1,0 +1,12 @@
+// Uni applies this class while a touch or mouse press is in progress.
+// Blend with the surrounding surface and keep the control's own palette.
+.club-pressed {
+  opacity: 0.84;
+}
+
+/* #ifdef H5 */
+button:focus-visible {
+  outline: 2px solid var(--club-primary, #d9fd88);
+  outline-offset: 2px;
+}
+/* #endif */

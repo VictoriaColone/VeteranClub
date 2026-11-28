@@ -44,7 +44,9 @@ flowchart LR
 
 官方路径依据：[开发必要参数](https://pay.wechatpay.cn/doc/v3/merchant/4013070756)、[已有商户申请JSAPI权限](https://pay.wechatpay.cn/doc/v3/merchant/4012791854)、[JSAPI开发准备](https://pay.wechatpay.cn/doc/v3/merchant/4015423216)。
 
-本版仅实现**微信内H5公众号JSAPI**。普通个体工商户的产品权限与外部浏览器H5支付不同；没有实现小程序支付或支付宝。接口开关不会替代支付机构准入。官方依据：[普通商户接入权限](https://pay.weixin.qq.com/doc/v3/merchant/4015477838)、[JSAPI开发准备](https://pay.wechatpay.cn/doc/v3/merchant/4015423216)、[官方Java SDK](https://github.com/wechatpay-apiv3/wechatpay-java)。实际准入以商户后台审核为准。
+现有微信内 H5 公众号 JSAPI 适配保持默认关闭。普通个体工商户的产品权限与外部浏览器 H5 支付不同。[普通商户接入权限](https://pay.wechatpay.cn/doc/v3/merchant/4015459054) · [JSAPI 开发准备](https://pay.wechatpay.cn/doc/v3/merchant/4015423216)
+
+小程序虚拟支付增加了独立开发沙箱，覆盖道具直购签名、原生拉起及服务端查单。微信把电竞陪玩列为虚拟支付场景，具体组队和护航玩法仍须通过真实类目审核。现网发货和退款未接入，虚拟支付的商户资金结算和提现也不提供按成员或成员银行卡分款。[虚拟支付业务运营指南](https://developers.weixin.qq.com/community/minihome/doc/00002cf077cd4810fee42f4b865c01) · [虚拟支付产品文档](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)
 
 配置为Spring属性，默认关闭；建议通过仅服务账号可读的外部配置文件提供非密钥标识，密钥内容放绝对路径文件（0600），不放前端、仓库或聊天：
 

@@ -27,6 +27,11 @@ public class SecurityConfig {
             .authorizeHttpRequests(a->a
                 .requestMatchers(HttpMethod.OPTIONS,"/**").permitAll()
                 .requestMatchers(HttpMethod.GET,"/actuator/health","/v1/club","/v1/catalog/games","/v1/payments/channels").permitAll()
+                .requestMatchers(HttpMethod.GET,"/v1/auth/wechat/channels","/v1/auth/wechat/h5/callback").permitAll()
+                .requestMatchers(HttpMethod.POST,"/v1/auth/wechat/mini-program","/v1/auth/wechat/h5/authorize").permitAll()
+                .requestMatchers(HttpMethod.GET,"/v1/auth/phone/channels").permitAll()
+                .requestMatchers(HttpMethod.POST,"/v1/auth/phone/wechat-mini","/v1/auth/phone/sms",
+                    "/v1/auth/phone/h5/token","/v1/auth/phone/h5/login").permitAll()
                 .requestMatchers(HttpMethod.POST,"/v1/auth/sms/send","/v1/auth/sms/login","/v1/auth/sms/register","/v1/auth/password/login","/v1/auth/password/reset","/v1/auth/staff/login","/v1/payments/notify/wechat","/v1/payments/notify/alipay").permitAll()
                 .requestMatchers("/v1/admin/**").hasAnyRole("ADMIN","CUSTOMER_SERVICE","FINANCE")
                 .anyRequest().authenticated())

@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import {ref} from 'vue';
-import {onLoad} from '@dcloudio/uni-app';
-import ClientPage from '../index/index.vue';
+import {onLoad,onShareAppMessage} from '@dcloudio/uni-app';
+import ClientPage from '../../components/ClientPage.vue';
+import {useClientPage} from '../../services/client-page';
+const {clientPage,sharePage}=useClientPage();
 const initialStatus=ref('all');
 onLoad(options=>{initialStatus.value=options?.status||'all';});
+onShareAppMessage(sharePage);
 </script>
-<template><ClientPage personal-view="orders" :initial-status="initialStatus"/></template>
+
+<template><ClientPage ref="clientPage" personal-view="orders" :initial-status="initialStatus"/></template>

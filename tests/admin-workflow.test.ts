@@ -23,18 +23,31 @@ test('客户目录包含未下单的注册用户；申请始终关联同一个�
 
 test('旧品牌与交易配置自动迁移，历史订单仍保留原费率及净报酬',()=>{
   const storage=new MemoryStorage(),db=createSeed();
-  db.settings.name='星曜电竞';db.players.find(p=>p.id==='p0')!.subtitle='欢迎加入星曜';
+  db.settings.name='君茂部落';db.players.find(p=>p.id==='p0')!.subtitle='欢迎加入君茂部落';
+  const official=db.products!.find(p=>p.id==='club-hourly-delta')!;
+  official.sellerName='君茂部落';official.title='君茂部落 · 时长组队';
+  const older=db.products!.find(p=>p.id==='club-escort-delta')!;
+  older.sellerName='诺曼部落';older.title='诺曼部落 · 任务护航';
+  const member={...official,id:'legacy-member-item',sellerType:'member',userId:'u-player',playerId:'p1',title:'旧个人商品'};
+  db.products!.push(member as typeof official);
   db.settings.commissionBps=3000;db.settings.unpaidTimeoutMinutes=30;
   const order=db.orders.find(o=>o.status==='completed'&&o.refundStatus==='none')!;
-  order.commissionBps=3000;order.earnings=Math.floor(order.amount*.7);
+  order.commissionBps=3000;order.earnings=Math.floor(order.amount*.7);order.productTitle=official.title;
   storage.setItem(STORAGE_KEY,JSON.stringify(db));
   const server=createMockServer(storage),admin=server.dispatch('POST','/v1/auth/mock-login',{role:'admin'}).data as Session;
   const settings=server.dispatch('GET','/v1/club',{},admin.token).data as ClubSettings;
-  assert.equal(settings.name,'诺曼部落');
-  assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)!).settings.name,'诺曼部落');
-  assert.equal(server.read().players.find(p=>p.id==='p0')!.subtitle,'欢迎加入诺曼部落');
+  assert.equal(settings.name,'君茂电竞');
+  const cached=JSON.parse(storage.getItem(STORAGE_KEY)!);
+  assert.equal(cached.settings.name,'君茂电竞');
+  assert.equal(server.read().players.find(p=>p.id==='p0')!.subtitle,'欢迎加入君茂电竞');
+  assert.equal(server.read().products!.find(p=>p.id===official.id)!.sellerName,'君茂电竞');
+  assert.equal(server.read().products!.find(p=>p.id===official.id)!.title,'君茂电竞 · 时长组队');
+  assert.equal(server.read().products!.find(p=>p.id===older.id)!.title,'君茂电竞 · 任务护航');
+  assert.ok(!server.read().products!.some(p=>p.id===member.id));
+  assert.ok(!cached.products.some((p:{id:string})=>p.id===member.id));
   assert.equal(settings.commissionBps,2000);assert.equal(settings.unpaidTimeoutMinutes,10);
   const historical=server.dispatch('GET',`/v1/orders/${order.id}`,{},admin.token).data as Order;
+  assert.equal(historical.productTitle,'君茂部落 · 时长组队');
   assert.equal(historical.commissionBps,3000);assert.equal(historical.earnings,order.earnings);
   assert.equal(server.read().settlements.find(b=>b.orderIds.includes(order.id))!.amount,order.earnings);
 });

@@ -12,6 +12,13 @@ server:
 spring:
   application:
     name: norman-club
+  data:
+    redis:
+      url: ${CLUB_REDIS_URL:redis://127.0.0.1:6379}
+      connect-timeout: PT0.5S
+      timeout: PT0.25S
+      repositories:
+        enabled: false
   datasource:
     url: ${DB_URL:jdbc:mysql://127.0.0.1:3307/norman_club?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC&sslMode=REQUIRED}
     username: ${DB_USERNAME:norman_app}
@@ -34,6 +41,9 @@ mybatis:
     default-statement-timeout: 5
     log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 management:
+  health:
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -42,6 +52,28 @@ management:
     health:
       show-details: never
 club:
+  redis:
+    enabled: ${CLUB_REDIS_ENABLED:false}
+    key-prefix: ${CLUB_REDIS_KEY_PREFIX:}
+  wechat-login:
+    mini-enabled: ${WECHAT_LOGIN_MINI_ENABLED:false}
+    mini-app-id: ${WECHAT_LOGIN_MINI_APP_ID:}
+    mini-app-secret-file: ${WECHAT_LOGIN_MINI_APP_SECRET_FILE:}
+    h5-enabled: ${WECHAT_LOGIN_H5_ENABLED:false}
+    h5-app-id: ${WECHAT_LOGIN_H5_APP_ID:}
+    h5-app-secret-file: ${WECHAT_LOGIN_H5_APP_SECRET_FILE:}
+    h5-origin: ${WECHAT_LOGIN_H5_ORIGIN:}
+  aliyun-phone-h5:
+    enabled: ${ALIYUN_PHONE_H5_ENABLED:false}
+    origin: ${ALIYUN_PHONE_H5_ORIGIN:}
+    scene-code: ${ALIYUN_PHONE_H5_SCENE_CODE:}
+  phone-login:
+    mini-enabled: ${WECHAT_PHONE_MINI_ENABLED:false}
+  wechat-virtual-sandbox:
+    enabled: ${WECHAT_VIRTUAL_SANDBOX_ENABLED:false}
+    offer-id: ${WECHAT_VIRTUAL_SANDBOX_OFFER_ID:}
+    app-key-file: ${WECHAT_VIRTUAL_SANDBOX_APP_KEY_FILE:}
+    goods: ${WECHAT_VIRTUAL_SANDBOX_GOODS:}
   manager-password-hash-file: ${CLUB_MANAGER_PASSWORD_HASH_FILE:}
   development: ${CLUB_DEVELOPMENT:false}
   encryption-key: ${CLUB_ENCRYPTION_KEY:}

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {addPlatformProduct,retainLegacyInvitation} from './catalog-fixtures';
 import {ClubApi,MemoryStorage,createMockServer,STORAGE_KEY,orderCopies,orderUnits,orderSummary,totalOrderHours,participantEarnings,type Order,type ServiceType,type Transport} from '../packages/core/src';
 
 async function fixture(){
@@ -12,12 +13,13 @@ async function fixture(){
 
 for(const type of ['hourly','escort'] as ServiceType[])for(const privateOrder of [false,true])test(`${type} ${privateOrder?'指定邀约':'公共单'}：多份合并一单，总价、收入与履约一致`,async()=>{
   const f=await fixture(),quantity=type==='hourly'?6:1,copies=type==='hourly'?1:3;
-  const product=(await (privateOrder?f.member.products('mine'):f.buyer.products())).find(p=>p.gameId==='valorant'&&p.serviceType===type&&(privateOrder?p.userId==='u-player':p.sellerType==='club'))!;
+  const product=(await f.buyer.products()).find(p=>p.gameId==='valorant'&&p.serviceType===type)!;
   const order=await f.buyer.createOrder({contactPhone:'13800000000',productId:product.id,serviceType:type,gameId:'valorant',region:'国服 · 华东',quantity,copies});
   assert.equal(f.server.read().orders.length,1);assert.equal(order.copies,copies);assert.equal(order.quantity,quantity);
   assert.equal(order.amount,product.price*quantity*copies);assert.equal(order.earnings,Math.floor(order.amount*.8));
   assert.equal(orderUnits(order),type==='hourly'?'6小时':`${product.task} ×3`);
   await f.buyer.act(order.id,'pay');
+  if(privateOrder)retainLegacyInvitation(f.storage,order.id,f.member.session!.playerId!);
   const listed=await f.member.orders(privateOrder?{}:{scope:'hall'});assert.equal(listed.filter(o=>o.id===order.id).length,1);assert.equal(listed.find(o=>o.id===order.id)!.earnings,order.earnings);
   await f.member.act(order.id,'accept');await f.member.act(order.id,'start');
   if(type==='hourly'){
@@ -48,7 +50,7 @@ test('旧本地订单默认一份，保留历史金额；展示时汇总历史�
 
 test('多份护航的部分退款按整单重算收入，副手分账之和保持一致',async()=>{
   const f=await fixture(),finance=new ClubApi(f.transport);await finance.login('finance');
-  const product=await f.member.publishProduct({gameId:'valorant',serviceType:'escort',title:'多份任务护航',description:'验证多份服务退款后的分账尾差',price:101,task:'100w纯带出'});
+  const product=addPlatformProduct(f.storage,'club-escort-valorant',101);
   const order=await f.buyer.createOrder({contactPhone:'13800000000',productId:product.id,gameId:'valorant',serviceType:'escort',region:'国服 · 华东',quantity:1,copies:3});assert.equal(order.amount,303);
   await f.buyer.act(order.id,'pay');await f.member.act(order.id,'accept');await f.member.act(order.id,'add-assistant',{playerId:'p7'});
   await f.buyer.act(order.id,'refund',{amount:17,reason:'部分任务协商退款'});const revised=await finance.act(order.id,'review-refund',{approve:true,note:'按总订单金额退还部分款项'});

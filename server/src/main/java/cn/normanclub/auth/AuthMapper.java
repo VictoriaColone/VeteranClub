@@ -19,6 +19,8 @@ public interface AuthMapper {
     @Update("UPDATE club_user SET password_hash=#{hash} WHERE id=#{id} AND disabled=FALSE AND closed_at IS NULL") int userPasswordUpdate(String id,String hash);
     @Select("SELECT * FROM login_identity WHERE provider='phone' AND app_id='' AND subject_hash=#{hash}") Identity phone(String hash);
     @Select("SELECT * FROM login_identity WHERE user_id=#{userId} AND provider='phone' AND app_id='' ORDER BY created_at DESC,id LIMIT 1") Identity phoneByUser(String userId);
+    @Select("SELECT * FROM login_identity WHERE provider=#{provider} AND app_id=#{appId} AND subject_hash=#{hash}") Identity wechatIdentity(String provider,String appId,String hash);
+    @Select("SELECT * FROM login_identity WHERE user_id=#{userId} AND provider=#{provider} AND app_id=#{appId} ORDER BY created_at DESC,id LIMIT 1") Identity wechatByUser(String userId,String provider,String appId);
     @Insert("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,masked_value,created_at) VALUES(#{id},#{userId},#{provider},#{appId},#{subjectHash},#{subjectCipher},#{maskedValue},#{createdAt})") void insertIdentity(Identity id);
     @Select("SELECT * FROM staff_account WHERE username=#{username}") Staff staffByUsername(String username);
     @Select("SELECT * FROM staff_account WHERE id=#{id}") Staff staff(String id);
@@ -30,6 +32,7 @@ public interface AuthMapper {
     @Update("UPDATE staff_account SET password_hash=#{hash},totp_cipher=NULL,last_totp_step=-1 WHERE id=#{id}") void resetStaff(String id,String hash);
     @Select("SELECT * FROM staff_account ORDER BY created_at LIMIT 200") List<Staff> staffList();
     @Select("SELECT * FROM auth_session WHERE token_hash=#{hash}") Session session(String hash);
+    @Select("SELECT * FROM auth_session WHERE token_hash=#{hash} FOR UPDATE") Session lockSession(String hash);
     @Insert("INSERT INTO auth_session(token_hash,account_id,audience,csrf_hash,bearer,expires_at,last_seen_at,created_at) VALUES(#{tokenHash},#{accountId},#{audience},#{csrfHash},#{bearer},#{expiresAt},#{lastSeenAt},#{createdAt})") void insertSession(Session session);
     @Update("UPDATE auth_session SET last_seen_at=#{now} WHERE token_hash=#{hash}") void touch(String hash,long now);
     @Delete("DELETE FROM auth_session WHERE token_hash=#{hash}") void logout(String hash);

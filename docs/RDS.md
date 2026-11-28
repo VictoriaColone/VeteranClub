@@ -75,3 +75,7 @@ javac --release 17 -d artifacts/rds-password-probe deploy/rds/RdsPasswordProbe.j
 ## 2026-11-02 钱包V9已部署
 
 源码新增7表，DDL见`deploy/rds/member-wallet-v9.sql`，配套部署包、顺序及验证见[钱包上线说明](WALLET-PAYMENTS.md)。已在原业务库执行7表DDL并由应用登记Flyway V9；核验InnoDB、52字段、10唯一键、5查询索引及3资金CHECK。普通应用账号维持原DML权限，不回填历史收入。云端版本uat-20261102-wallet-01，健康检查和两端页面验收通过。
+
+## V10 清理个人商品
+
+发布前备份目标库并停止旧应用写入，由数据库管理员执行 [V10 脚本](../deploy/rds/remove-member-products-v10.sql)，再部署后端登记迁移，最后发布前端。脚本删除目录中的个人商品并限制后续只能写入平台商品，历史订单及账务数据保留。云端目前尚未执行此迁移。

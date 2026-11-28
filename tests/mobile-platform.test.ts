@@ -53,11 +53,11 @@ test('微信 HTTP 将 PATCH 转成带覆盖声明的 POST，H5 保留原方法',
   try{
     globalThis.uni={request(options:any){requests.push(options);options.success({statusCode:200,data:{code:0,data:{active:false}}});}} as any;
     const mobile=createUniHttpTransport('https://api.example.com/',true);
-    assert.deepEqual(await mobile('PATCH','/v1/products/SP-1',{active:false},'session'),{active:false});
-    assert.equal(requests[0].url,'https://api.example.com/v1/products/SP-1');assert.equal(requests[0].method,'POST');
+    assert.deepEqual(await mobile('PATCH','/v1/admin/players/p1',{active:false},'session'),{active:false});
+    assert.equal(requests[0].url,'https://api.example.com/v1/admin/players/p1');assert.equal(requests[0].method,'POST');
     assert.equal(requests[0].header['X-HTTP-Method-Override'],'PATCH');assert.equal(requests[0].header.Authorization,'Bearer session');assert.equal(requests[0].timeout,15000);
     globalThis.fetch=async(_url,init)=>{h5=init;return new Response(JSON.stringify({code:0,data:{active:false}}));};
-    await createUniHttpTransport('https://api.example.com',false)('PATCH','/v1/products/SP-1');assert.equal(h5?.method,'PATCH');assert.equal((h5?.headers as Record<string,string>)['X-HTTP-Method-Override'],undefined);assert.equal(h5?.redirect,'error');assert.equal(requests.length,1);
+    await createUniHttpTransport('https://api.example.com',false)('PATCH','/v1/admin/players/p1');assert.equal(h5?.method,'PATCH');assert.equal((h5?.headers as Record<string,string>)['X-HTTP-Method-Override'],undefined);assert.equal(h5?.redirect,'error');assert.equal(requests.length,1);
   }finally{globalThis.uni=old;globalThis.fetch=oldFetch;}
 });
 

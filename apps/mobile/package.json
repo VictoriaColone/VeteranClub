@@ -16,6 +16,7 @@
     "@dcloudio/uni-mp-weixin": "3.0.0-5020620260917001",
     "@dcloudio/uni-ui": "1.5.12",
     "@stellar/core": "1.0.0",
+    "aliyun_numberauthsdk_web": "2.1.15",
     "vue": "3.4.21",
     "pinia": "2.1.7"
   },

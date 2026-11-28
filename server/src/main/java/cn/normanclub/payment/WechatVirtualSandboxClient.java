@@ -1,0 +1,122 @@
+package cn.normanclub.payment;
+
+import cn.normanclub.common.ApiException;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Component
+public class WechatVirtualSandboxClient {
+    private static final String API = "https://api.weixin.qq.com";
+    private static final URI TOKEN_URI = URI.create(API + "/cgi-bin/stable_token");
+    private static final String QUERY_PATH = "/xpay/query_order";
+    private static final int SANDBOX = 1;
+    private static final int MAX_RESPONSE_BYTES = 32_768;
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
+
+    private final Clock clock;
+    private final JsonMapper json;
+    private final HttpClient http;
+    private CachedToken cachedToken;
+
+    @Autowired
+    public WechatVirtualSandboxClient(Clock clock, JsonMapper json) {
+        this(clock, json, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
+                .followRedirects(HttpClient.Redirect.NEVER).build());
+    }
+
+    WechatVirtualSandboxClient(Clock clock, JsonMapper json, HttpClient http) {
+        this.clock = clock;
+        this.json = json;
+        this.http = http;
+    }
+
+    public JsonNode query(String appId, String appSecret, String appKey, String openId, String paymentId) {
+        if (appId == null || appId.isBlank() || appSecret == null || appSecret.isBlank()
+                || appKey == null || appKey.isBlank()) {
+            throw new ApiException(503, "微信虚拟支付沙箱配置不完整");
+        }
+        if (openId == null || openId.isBlank() || paymentId == null || paymentId.isBlank()) {
+            throw new ApiException(400, "微信虚拟支付查单信息不完整");
+        }
+        String body = json.writeValueAsString(json.createObjectNode().put("openid", openId)
+                .put("env", SANDBOX).put("order_id", paymentId));
+        String token = accessToken(appId, appSecret);
+        String signature = hmac(appKey, QUERY_PATH + "&" + body);
+        URI uri = URI.create(API + QUERY_PATH + "?access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8)
+                + "&pay_sig=" + signature);
+        return post(uri, body);
+    }
+
+    private synchronized String accessToken(String appId, String appSecret) {
+        Instant now = clock.instant();
+        String secretFingerprint = hmac(appSecret, "wechat-stable-token-cache");
+        if (cachedToken != null && cachedToken.appId.equals(appId)
+                && cachedToken.secretFingerprint.equals(secretFingerprint) && now.isBefore(cachedToken.expiresAt)) {
+            return cachedToken.value;
+        }
+
+        String body = json.writeValueAsString(json.createObjectNode().put("grant_type", "client_credential")
+                .put("appid", appId).put("secret", appSecret).put("force_refresh", false));
+        JsonNode result = post(TOKEN_URI, body);
+        String token = result.path("access_token").asText("");
+        long seconds = Math.min(7_200, result.path("expires_in").asLong(0));
+        if (result.path("errcode").asInt(0) != 0 || token.isBlank() || seconds <= 0) {
+            throw new ApiException(502, "微信虚拟支付凭证获取失败");
+        }
+        long refreshMargin = Math.min(300, Math.max(1, seconds / 10));
+        cachedToken = new CachedToken(appId, secretFingerprint, token, now.plusSeconds(seconds - refreshMargin));
+        return token;
+    }
+
+    private JsonNode post(URI uri, String body) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(uri).timeout(REQUEST_TIMEOUT)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
+            var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() != 200 || response.body().length > MAX_RESPONSE_BYTES) throw unavailable();
+            JsonNode result = json.readTree(response.body());
+            if (result == null || !result.isObject()) throw unavailable();
+            return result;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (IOException | JacksonException error) {
+            // Transport and parser errors may contain the URI or response body.
+            throw unavailable();
+        }
+    }
+
+    private static ApiException unavailable() {
+        return new ApiException(502, "微信虚拟支付查单服务暂不可用");
+    }
+
+    public static String hmac(String key, String message) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return HexFormat.of().formatHex(mac.doFinal(message.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("无法生成微信虚拟支付签名", error);
+        }
+    }
+
+    private record CachedToken(String appId, String secretFingerprint, String value, Instant expiresAt) {}
+}

@@ -24,6 +24,7 @@ class AcceptanceIntegrationTest {
         }
     }
     @LocalServerPort int port;
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Autowired cn.normanclub.admin.StaffService staff;
     @org.springframework.beans.factory.annotation.Autowired cn.normanclub.auth.AuthMapper authDb;
     @org.springframework.beans.factory.annotation.Autowired cn.normanclub.auth.AuthService auth;
@@ -93,8 +94,10 @@ class AcceptanceIntegrationTest {
             var created=request("POST","/v1/orders",json.writeValueAsString(Map.of("productId","club-hourly-"+game,"gameId",game,"serviceType","hourly","region",region,"contactPhone","13800000000","quantity",1)),"user");assertEquals(200,created.statusCode(),created.body());
             String id=json.readTree(created.body()).path("data").path("id").asText();publicIds.add(id);assertEquals(200,request("POST","/v1/acceptance/orders/"+id+"/pay","{}","user").statusCode());
         }
-        var created=request("POST","/v1/orders",json.writeValueAsString(Map.of("productId","acceptance-p-escort-escort-delta","gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1)),"user");assertEquals(200,created.statusCode(),created.body());
+        var created=request("POST","/v1/orders",json.writeValueAsString(Map.of("productId","club-escort-delta","gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1)),"user");assertEquals(200,created.statusCode(),created.body());
         String invited=json.readTree(created.body()).path("data").path("id").asText();assertEquals(200,request("POST","/v1/acceptance/orders/"+invited+"/pay","{}","user").statusCode());
+        jdbc.update("UPDATE club_order SET product_id=?, product_title=?, preferred_player_id=?, preferred_player_name=? WHERE id=?",
+            "retired-acceptance-product","历史定向护航","p-escort","凛",invited);
         login("user","u-escort");String escortHall=request("GET","/v1/orders?scope=hall",null,"user").body();for(String id:publicIds)assertFalse(escortHall.contains(id));assertFalse(escortHall.contains(invited));assertTrue(request("GET","/v1/orders",null,"user").body().contains(invited));
         login("user","u-hourly");String hourlyHall=request("GET","/v1/orders?scope=hall",null,"user").body();for(String id:publicIds)assertTrue(hourlyHall.contains(id));assertFalse(hourlyHall.contains(invited));
         login("user","u-player");String ownHall=request("GET","/v1/orders?scope=hall",null,"user").body();for(String id:publicIds)assertFalse(ownHall.contains(id));
@@ -146,7 +149,7 @@ class AcceptanceIntegrationTest {
     }
     @Test void hourlyFastForwardAndRefundStillUseDatabaseStateAndChannelConfirmation()throws Exception{
         login("user","u-boss");
-        var created=request("POST","/v1/orders","{\"gameId\":\"delta\",\"region\":\"国服\",\"serviceType\":\"hourly\",\"playerId\":\"p-hourly\",\"contactPhone\":\"13800000000\",\"quantity\":1}","user");assertEquals(200,created.statusCode(),created.body());String id=json.readTree(created.body()).path("data").path("id").asText();
+        var created=request("POST","/v1/orders","{\"gameId\":\"delta\",\"region\":\"国服\",\"serviceType\":\"hourly\",\"contactPhone\":\"13800000000\",\"quantity\":1}","user");assertEquals(200,created.statusCode(),created.body());String id=json.readTree(created.body()).path("data").path("id").asText();
         assertEquals(200,request("POST","/v1/acceptance/orders/"+id+"/pay","{}","user").statusCode());
         login("user","u-hourly");assertEquals(200,request("POST","/v1/orders/"+id+"/accept","{}","user").statusCode());assertEquals(200,request("POST","/v1/orders/"+id+"/start","{}","user").statusCode());
         assertEquals(409,request("POST","/v1/orders/"+id+"/finish","{\"note\":\"还没有达到服务时长\"}","user").statusCode());

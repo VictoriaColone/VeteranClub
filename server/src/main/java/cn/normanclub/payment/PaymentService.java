@@ -32,7 +32,8 @@ public class PaymentService {
         Order o=orders.lock(Inputs.identifier(orderId));require(o!=null,404,"订单不存在");require(o.bossId.equals(actor.id()),403,"只能支付自己的订单");
         Payment prior=db.paymentRequest(actor.id(),requestKey);if(prior!=null){require(prior.orderId.equals(o.id)&&prior.channel.equals(channel),409,"请求号已经用于其他支付");return view(prior);}
         require(o.status.equals("unpaid")&&o.expiresAt>clock.millis(),409,"订单已关闭或支付超时");
-        if(o.productId!=null){Product product=catalog.lockProduct(o.productId);require(product!=null&&product.active&&("club".equals(product.sellerType)||services.qualified(catalog.lockProfile(product.playerId),o.serviceType,o.gameId)),409,"商品已下架或服务资格失效");}
+        require(o.preferredPlayerId==null,409,"定向下单已停用，该订单无法发起付款");
+        if(o.productId!=null){Product product=catalog.lockProduct(o.productId);require(product!=null&&product.active,409,"商品已下架或不存在");}
         Payment active=db.payments(o.id).stream().filter(p->Set.of("creating","pending","unknown").contains(p.status)).findFirst().orElse(null);
         require(active==null,409,"订单已有支付尝试，请先查询结果，勿重复支付");
         Payment p=new Payment();p.id=Crypto.id("");p.orderId=o.id;p.userId=actor.id();p.channel=channel;p.requestKey=requestKey;p.amount=o.amount;p.currency="CNY";p.status="creating";p.createdAt=clock.millis();p.updatedAt=p.createdAt;db.insertPayment(p);tasks.enqueue("PAYMENT_CREATE",p.id,clock.millis());return view(p);

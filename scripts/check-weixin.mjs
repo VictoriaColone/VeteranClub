@@ -9,20 +9,35 @@ const app=JSON.parse(readFileSync(path.join(root,'app.json'),'utf8'));
 assert.equal(project.compileType,'miniprogram');
 assert.match(project.appid,/^(wx[0-9a-f]{16}|touristappid)$/);
 assert.equal(project.setting.urlCheck,true,'保留合法域名校验');
-assert.ok(app.pages.includes('pages/index/index'));
+const entry = 'pages/index/index';
+const accountPages = ['orders','wallet','identity','security','wechat-pay'];
+assert.equal(app.pages[0],entry,'首页需为默认启动页');
+assert.ok(!app.pages.includes('pages/account/products'),'小程序不应注册个人商品页面');
+for(const page of [entry,'pages/flow/index',...accountPages.map(name=>`pages/account/${name}`)]){
+  assert.ok(app.pages.includes(page),`缺少原生页面：${page}`);
+  for(const ext of ['.js','.json','.wxml']){
+    assert.ok(existsSync(path.join(root,page+ext)),`缺少页面文件：${page+ext}`);
+  }
+}
+for(const wxml of all.filter(file=>file.endsWith('.wxml'))){
+  assert.doesNotMatch(readFileSync(wxml,'utf8'),/<web-view(?:\s|>)/,'小程序页面应为原生构建');
+}
 for(const json of all.filter(p=>p.endsWith('.json'))){
   const config=JSON.parse(readFileSync(json,'utf8'));
   for(const reference of Object.values(config.usingComponents||{})){
     const target=path.resolve(reference.startsWith('/')?root:path.dirname(json),reference.replace(/^\//,''));
     assert.ok(target.startsWith(root+path.sep),'组件不可引用构建目录以外文件');
-    for(const ext of ['.js','.json','.wxml','.wxss'])assert.ok(existsSync(target+ext),`缺少组件文件: ${target+ext}`);
+    for(const ext of ['.js','.json','.wxml'])assert.ok(existsSync(target+ext),`缺少组件文件: ${target+ext}`);
+    const component=JSON.parse(readFileSync(target+'.json','utf8'));
+    assert.equal(component.component,true,`组件引用必须指向原生组件，不能引用页面：${target}`);
   }
 }
 const js=all.filter(p=>p.endsWith('.js')).map(p=>readFileSync(p,'utf8')).join('\n');
 assert.ok(!/new (?:URL|Intl\.DateTimeFormat)\(/.test(js),'模拟服务不能依赖浏览器 URL / Intl');
 assert.ok(!/\.\.\/\.\.\/node-modules/.test(js),'不允许残留工作区外部组件路径');
-const pageStyle=readFileSync(path.join(root,'pages/index/index.wxss'),'utf8');
-assert.ok(pageStyle.includes('.is-weixin'),'缺少微信小程序布局适配');
+const paymentPage=readFileSync(path.join(root,'pages/account/wechat-pay.js'),'utf8');
+assert.doesNotMatch(paymentPage,/WeixinJSBridge|\/connect\/oauth2\/authorize/,'小程序不得包含公众号 H5 收银台');
+assert.ok(all.some(file=>file.endsWith('.wxss')&&readFileSync(file,'utf8').includes('.is-weixin')),'缺少微信小程序布局适配');
 const appStyle=readFileSync(path.join(root,'app.wxss'),'utf8');
 assert.ok(!appStyle.includes(':root'),'小程序样式不应包含浏览器根选择器');
 assert.ok(appStyle.includes('--club-primary'),'缺少共享主题');

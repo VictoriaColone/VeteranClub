@@ -44,24 +44,20 @@ public class OrderService {
         require(requestKey!=null&&requestKey.matches("[A-Za-z0-9_-]{8,80}"),400,"创建订单需要有效的 Idempotency-Key");
         users.lockUser(a.id());identities.requireOrdering(a);String hash=Crypto.sha256(services.encode(new TreeMap<>(body)));Request previous=db.request(a.id(),requestKey);
         if(previous!=null){require(previous.requestHash.equals(hash),409,"同一请求号不能用于不同订单内容");return views.view(db.order(previous.orderId),a);}
-        String type=in.has("serviceType")?CatalogService.type(in.text("serviceType",1,12)):"hourly",gameId=in.text("gameId",1,24),region=in.text("region",1,40),preferred=in.optional("playerId",48),productId=in.optional("productId",48);
-        Map<String,Object> game=CatalogService.game(gameId);require(((List<?>)game.get("regions")).contains(region),400,"请选择有效游戏区服");int quantity=in.integer("quantity",1,8),copies=in.has("copies")?in.integer("copies",1,99):1;String task="";Integer price=null;Product product=null;
+        require(!in.has("playerId"),400,"定向下单已停用，请选择平台商品");
+        String type=in.has("serviceType")?CatalogService.type(in.text("serviceType",1,12)):"hourly",gameId=in.text("gameId",1,24),region=in.text("region",1,40),productId=in.optional("productId",48);
+        Map<String,Object> game=CatalogService.game(gameId);require(((List<?>)game.get("regions")).contains(region),400,"请选择有效游戏区服");int quantity=in.integer("quantity",1,8),copies=in.has("copies")?in.integer("copies",1,99):1;
         if(in.has("task"))in.text("task",1,200);
         // Legacy public-order requests also resolve an official catalog item; client price is never used.
-        if(productId.isEmpty()){
-            if(preferred.isEmpty())productId="club-"+type+"-"+gameId;
-            else {String target=preferred;productId=catalog.publicProducts().stream().filter(item->target.equals(item.playerId)&&gameId.equals(item.gameId)&&type.equals(item.serviceType)).map(item->item.id).findFirst().orElseThrow(()->new ApiException(409,"该成员暂无在售商品，请从商品下单"));}
-        }
-        product=catalog.lockProduct(Inputs.identifier(productId));require(product!=null&&product.active,409,"商品已下架或不存在");
-        boolean club="club".equals(product.sellerType);
-        require(product.gameId.equals(gameId)&&product.serviceType.equals(type)&&(preferred.isEmpty()||(!club&&preferred.equals(product.playerId))),400,"商品游戏、类型或服务成员不一致");
-        preferred=club?"":product.playerId;price=product.price;task=product.task;
-        Profile p=null;if(!preferred.isEmpty()){p=catalog.lockProfile(Inputs.identifier(preferred));require(p!=null&&!p.userId.equals(a.id())&&services.qualified(p,type,gameId),403,"当前成员不可预约，不能邀请自己或无资格成员");}
-        if(type.equals("escort"))require(quantity==1,400,"每份护航按一次约定任务计价");else {require(copies==1,400,"组队订单只需选择服务时长，不支持购买份数");task="";}
+        if(productId.isEmpty())productId="club-"+type+"-"+gameId;
+        Product product=catalog.lockProduct(Inputs.identifier(productId));require(product!=null&&product.active,409,"商品已下架或不存在");
+        require(product.gameId.equals(gameId)&&product.serviceType.equals(type),400,"商品游戏或服务类型不一致");
+        boolean escort=type.equals("escort");
+        if(escort)require(quantity==1,400,"每份护航按一次约定任务计价");else require(copies==1,400,"组队订单只需选择服务时长，不支持购买份数");
         String phone=in.optional("contactPhone",24),wechat=in.optional("contactWechat",64);
         String digits=phone.replaceAll("[^0-9]","");
         require(phone.matches("\\+?[0-9][0-9 -]{5,23}")&&digits.length()>=7&&digits.length()<=15,400,"请填写有效联系电话（手机或座机）");
-        Order o=new Order();o.id=Crypto.id("NC_");o.productId=product==null?null:product.id;o.productTitle=product==null?null:product.title;o.bossId=a.id();o.bossName=a.name();o.gameId=gameId;o.gameName=(String)game.get("name");o.region=region;o.serviceType=type;o.task=task;o.preferredPlayerId=p==null?null:p.id;o.preferredPlayerName=p==null?null:p.name;o.unitPrice=price;o.quantity=quantity;o.copies=copies;o.amount=Math.multiplyExact(Math.multiplyExact(price,quantity),copies);o.commissionBps=2000;o.memberCommission=true;o.earnings=CommissionAmounts.net(o.amount,p==null?2000:p.commissionBps);o.status="unpaid";o.refundStatus="none";o.note=in.optional("note",200);o.contactPhoneEnc=crypto.encrypt(phone);o.contactWechatEnc=wechat.isEmpty()?null:crypto.encrypt(wechat);o.createdAt=clock.millis();o.expiresAt=o.createdAt+600_000;db.insert(o);
+        Order o=new Order();o.id=Crypto.id("NC_");o.productId=product.id;o.productTitle=ClubBrand.catalogTitle(product.title);o.bossId=a.id();o.bossName=a.name();o.gameId=gameId;o.gameName=(String)game.get("name");o.region=region;o.serviceType=type;o.task=escort?product.task:"";o.unitPrice=product.price;o.quantity=quantity;o.copies=copies;o.amount=Math.multiplyExact(Math.multiplyExact(o.unitPrice,quantity),copies);o.commissionBps=2000;o.memberCommission=true;o.earnings=CommissionAmounts.net(o.amount,o.commissionBps);o.status="unpaid";o.refundStatus="none";o.note=in.optional("note",200);o.contactPhoneEnc=crypto.encrypt(phone);o.contactWechatEnc=wechat.isEmpty()?null:crypto.encrypt(wechat);o.createdAt=clock.millis();o.expiresAt=o.createdAt+600_000;db.insert(o);
         Request record=new Request();record.ownerId=a.id();record.requestKey=requestKey;record.requestHash=hash;record.orderId=o.id;record.createdAt=clock.millis();db.requestInsert(record);
         tasks.enqueue("CLOSE_ORDER",o.id,o.expiresAt);event(o,a.name(),"订单已创建",null);audit.record(a.name(),"创建订单",o.id,o.gameName+" · "+o.amount+" 分");return views.view(o,a);
     }

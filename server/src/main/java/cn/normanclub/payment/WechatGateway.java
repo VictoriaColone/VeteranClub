@@ -35,7 +35,7 @@ public class WechatGateway implements PaymentGateway {
     private void enabled(){require(configured(),503,"微信支付尚未配置，当前不会收款");}
     public Map<String,Object> create(Rows.Payment payment){
         enabled();String cipher=identities.openid(payment.userId,config.appId);require(cipher!=null,409,"请先完成微信支付授权");var order=orders.order(payment.orderId);require(order!=null&&order.expiresAt>clock.millis(),409,"订单已过期");
-        PrepayRequest r=new PrepayRequest();r.setAppid(config.appId);r.setMchid(config.merchantId);r.setOutTradeNo(payment.id);r.setDescription("诺曼部落 · "+order.gameName+" · "+(order.serviceType.equals("escort")?"任务护航":"时长组队"));r.setNotifyUrl(config.notifyUrl());r.setTimeExpire(Instant.ofEpochMilli(order.expiresAt).atOffset(ZoneOffset.ofHours(8)).toString());
+        PrepayRequest r=new PrepayRequest();r.setAppid(config.appId);r.setMchid(config.merchantId);r.setOutTradeNo(payment.id);r.setDescription(ClubBrand.NAME+" · "+order.gameName+" · "+(order.serviceType.equals("escort")?"任务护航":"时长组队"));r.setNotifyUrl(config.notifyUrl());r.setTimeExpire(Instant.ofEpochMilli(order.expiresAt).atOffset(ZoneOffset.ofHours(8)).toString());
         Amount amount=new Amount();amount.setTotal(payment.amount);amount.setCurrency("CNY");r.setAmount(amount);Payer payer=new Payer();payer.setOpenid(crypto.decrypt(cipher));r.setPayer(payer);
         try{var p=jsapi.prepayWithRequestPayment(r);return map("appId",p.getAppId(),"timeStamp",p.getTimeStamp(),"nonceStr",p.getNonceStr(),"package",p.getPackageVal(),"signType",p.getSignType(),"paySign",p.getPaySign());}catch(Exception e){throw new ApiException(503,"微信下单暂未完成，请查询订单结果后重试");}
     }

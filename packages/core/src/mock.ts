@@ -1,9 +1,9 @@
-import { createSeed, createProducts, STORAGE_KEY, SUPPORTED_GAMES, DEFAULT_ESCORT_TASK, CATALOG_REVISION, DEFAULT_COMMISSION_BPS, UNPAID_TIMEOUT_MINUTES } from './seed';
+import { createSeed, STORAGE_KEY, SUPPORTED_GAMES, DEFAULT_ESCORT_TASK, CATALOG_REVISION, DEFAULT_COMMISSION_BPS, UNPAID_TIMEOUT_MINUTES } from './seed';
 import {parseMockPath,shanghaiDay} from './runtime';
-import { CLUB_NAME } from './brand';
+import { CLUB_NAME, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import {createClubProducts,clubProductId} from './club-products';
 import {isClubProduct} from './types';
-import { canServe, qualifiedGames, orderMembers, participantEarnings, totalMemberEarnings, orderRevenue, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, isStaff, type ApiResponse, type Audit, type Database, type Dashboard, type Order, type OrderInput, type Product, type Role, type Session, type StorageAdapter, type Transport, type Wallet } from './types';
+import { canServe, qualifiedGames, orderMembers, participantEarnings, totalMemberEarnings, orderRevenue, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, isStaff, type ApiResponse, type Audit, type Database, type Dashboard, type Order, type OrderInput, type Role, type Session, type StorageAdapter, type Transport, type Wallet } from './types';
 export class ApiError extends Error { constructor(public code: number,message: string){super(message);this.name='ApiError';} }
 export class MemoryStorage implements StorageAdapter { private data=new Map<string,string>(); getItem(k:string){return this.data.get(k)??null;} setItem(k:string,v:string){this.data.set(k,v);} }
 const clone=<T>(data:T):T=>JSON.parse(JSON.stringify(data));
@@ -30,7 +30,10 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
         let changed=legacyUpgrade;for(const p of db.players)if(p.commissionBps===undefined){p.commissionBps=DEFAULT_COMMISSION_BPS;changed=true;}
         for(const order of db.orders)if(order.copies===undefined){order.copies=1;changed=true;}
         if(db.settings.name!==CLUB_NAME){db.settings.name=CLUB_NAME;changed=true;}
-        db.players.forEach(p=>{if(p.subtitle==='欢迎加入星曜'){p.subtitle=`欢迎加入${CLUB_NAME}`;changed=true;}});
+        for(const player of db.players){
+          const subtitle=currentWelcomeSubtitle(player.subtitle);
+          if(subtitle!==player.subtitle){player.subtitle=subtitle;changed=true;}
+        }
         if(['p-hourly','p-escort'].some(id=>!db.players.some(p=>p.id===id))){const seed=createSeed(clock());seed.players.filter(p=>!db.players.some(old=>old.id===p.id)).forEach(p=>db.players.push(p));changed=true;}
         if(db.catalogRevision!==CATALOG_REVISION){
           const legacy:Record<string,string>={hok:'delta',pubg:'delta'};
@@ -47,7 +50,14 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
           if(!['pending','assessment'].includes(a.status)||a.gameIds.length<=1)return [a];
           changed=true;return a.gameIds.map((game,i)=>({...a,id:i===0?a.id:a.id.slice(0,32)+'-'+game,gameIds:[game]}));
         });
-        if(!Array.isArray(db.products)){db.products=createProducts(db.players,db.games,clock());changed=true;}
+        if(!Array.isArray(db.products)){db.products=[];changed=true;}
+        const platformProducts=db.products.filter(isClubProduct);
+        if(platformProducts.length!==db.products.length){db.products=platformProducts;changed=true;}
+        db.products=db.products.map(product=>{
+          const current=currentClubProduct(product);
+          if(current!==product)changed=true;
+          return current;
+        });
         for(const official of createClubProducts())if(!db.products.some(p=>p.id===official.id)){db.products.push(official);changed=true;}
         if(db.settings.commissionBps!==DEFAULT_COMMISSION_BPS||db.settings.unpaidTimeoutMinutes!==UNPAID_TIMEOUT_MINUTES){db.settings.commissionBps=DEFAULT_COMMISSION_BPS;db.settings.unpaidTimeoutMinutes=UNPAID_TIMEOUT_MINUTES;changed=true;}
         if(changed)storage.setItem(STORAGE_KEY,JSON.stringify(db));return db;
@@ -112,14 +122,9 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       data=Array.from(users.values());
     }
     else if(route==='/v1/products'&&method==='GET'){
-      data=(db.products||[]).filter(product=>q.get('scope')==='mine'?product.userId===s.userId:product.active&&(isClubProduct(product)||db.players.some(p=>p.id===product.playerId&&canServe(p,product.serviceType,product.gameId)))).sort((a,b)=>Number(isClubProduct(b))-Number(isClubProduct(a))||b.createdAt-a.createdAt);
-    }
-    else if(route==='/v1/products'&&method==='POST'){
-      check(profile&&!isStaff(s.role),'请使用用户账号发布商品',403);check(['hourly','escort'].includes(body.serviceType),'请选择商品类型');check(db.games.some(g=>g.id===body.gameId),'请选择有效游戏');check(canServe(profile,body.serviceType,body.gameId),'请先通过对应类型及游戏的考核，取得商品发布资格',403);check(typeof body.title==='string'&&body.title.trim().length>=2&&body.title.length<=40,'商品标题应为 2～40 字');check(typeof body.description==='string'&&body.description.trim().length>=5&&body.description.length<=200,'商品说明应为 5～200 字');check(Number.isInteger(body.price)&&body.price>=100&&body.price<=100000,'商品价格应为 1～1000 元');if(body.serviceType==='escort')check(typeof body.task==='string'&&body.task.trim().length>0&&body.task.length<=200,'任务项必须为非空字符串，且不超过 200 字');
-      const product:Product={id:id('SP-'),userId:s.userId,playerId:profile.id,sellerName:s.name,gameId:body.gameId,serviceType:body.serviceType,title:body.title.trim(),description:body.description.trim(),price:body.price,task:body.serviceType==='escort'?body.task.trim():'',active:true,createdAt:clock()};db.products!.unshift(product);audit(db,s,'发布商品',product.id,product.title);save(db);data=product;
-    }
-    else if(/^\/v1\/products\/[^/]+$/.test(route)&&method==='PATCH'){
-      const product=db.products!.find(p=>p.id===route.split('/').pop());check(product,'商品不存在',404);check(product.userId===s.userId,'只能管理自己的商品',403);check(typeof body.active==='boolean','商品状态无效');if(body.active)check(profile&&canServe(profile,product.serviceType,product.gameId),'商品上架需要对应考核资格',403);product.active=body.active;audit(db,s,product.active?'上架商品':'下架商品',product.id,product.title);save(db);data=product;
+      const scope=q.get('scope');
+      check(!scope||scope==='public','只支持查询平台商品');
+      data=db.products!.filter(product=>product.active).sort((a,b)=>b.createdAt-a.createdAt);
     }
     else if(route==='/v1/orders/grab'&&method==='POST'){
       check(profile&&!isStaff(s.role),'请使用用户账号抢单',403);check(['hourly','escort'].includes(body.serviceType),'请选择订单类型');check(profile.available,'平台暂未开启接单，请联系平台');check(profile.approved&&profile.qualifications.includes(body.serviceType),'请先通过对应类型考核',403);if(body.gameId)check(canServe(profile,body.serviceType,body.gameId),'尚未取得该游戏的接单资格',403);check(!db.orders.some(o=>orderMembers(o).some(m=>m.playerId===profile.id)&&['accepted','serving','confirming'].includes(o.status)),'你还有未完成订单，请先完成当前服务');
@@ -141,27 +146,28 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     }
     else if(route==='/v1/orders'&&method==='POST'){
       check(!isStaff(s.role),'员工账号请使用用户端下单',403);check(demoIdentity(db,s.userId).canOrder,'未完成成年登记且尚未入驻，请前往我的 → 实名认证',403);const b={...body} as OrderInput;
+      check(b.playerId===undefined,'定向下单已停用，请选择平台商品');
       const serviceType=b.serviceType||'hourly';check(['hourly','escort'].includes(serviceType),'订单类型无效');
       const game=db.games.find(g=>g.id===b.gameId);check(game,'请选择游戏');check(game.regions.includes(b.region),'请选择有效的游戏区服');
       check(Number.isInteger(b.quantity)&&b.quantity>=1&&b.quantity<=8,'服务时长应为 1～8 小时');const copies=b.copies===undefined?1:b.copies;check(Number.isInteger(copies)&&copies>=1&&copies<=MAX_ORDER_COPIES,'购买份数应为 1～99 的整数');check((b.note||'').length<=200,'备注不能超过 200 字');
       if(b.task!==undefined)check(typeof b.task==='string'&&b.task.trim().length>0&&b.task.length<=200,'任务项必须为非空字符串，且不超过 200 字');
-      const product=db.products!.find(p=>b.productId?p.id===b.productId:b.playerId?p.active&&p.playerId===b.playerId&&p.serviceType===serviceType&&p.gameId===game.id:p.id===clubProductId(serviceType,game.id));check(product?.active,'商品已下架或不存在');
+      const product=db.products!.find(p=>p.id===(b.productId||clubProductId(serviceType,game.id)));check(product?.active,'商品已下架或不存在',409);
       check(game.id===product.gameId&&serviceType===product.serviceType,'商品游戏或类型与订单不一致');
-      check(!b.playerId||(!isClubProduct(product)&&b.playerId===product.playerId),'商品服务成员不匹配');
-      const p=isClubProduct(product)?undefined:db.players.find(p=>p.id===product.playerId);
-      if(!isClubProduct(product))check(p?.userId!==s.userId&&p?.approved&&canServe(p,serviceType,game.id),'该队友当前不可预约，请选择其他队友');
       if(serviceType==='escort')check(b.quantity===1,'每份护航按一次约定任务计价');
       if(serviceType==='hourly')check(copies===1,'组队订单只需选择服务时长，不支持购买份数');
       check(validContactPhone(b.contactPhone),'请填写有效联系电话（手机或座机）');check(b.contactWechat===undefined||typeof b.contactWechat==='string'&&b.contactWechat.trim().length<=64&&!b.contactWechat.includes('\u0000'),'微信号不能超过 64 字');
       b.task=product.task;const price=product.price,amount=price*b.quantity*copies;
-      const o:Order={productId:product?.id,productTitle:product?.title,serviceType,task:serviceType==='escort'?b.task!.trim():'',team:[],id:`XY${new Date(clock()).toISOString().slice(2,10).replace(/-/g,'')}${db.sequence++}`,bossId:s.userId,bossName:s.name,gameId:game.id,gameName:game.name,region:b.region,preferredPlayerId:p?.id,preferredPlayerName:p?.name,unitPrice:price,quantity:b.quantity,copies,amount,commissionBps:DEFAULT_COMMISSION_BPS,memberCommission:true,earnings:Math.floor(amount*(10000-(p?.commissionBps??DEFAULT_COMMISSION_BPS))/10000),status:'unpaid',refundStatus:'none',note:b.note?.trim()||'',contactPhone:b.contactPhone.trim(),contactWechat:b.contactWechat?.trim()||undefined,createdAt:clock(),timeline:[{at:clock(),actor:s.name,label:'订单已创建'}]};db.orders.unshift(o);audit(db,s,'创建订单',o.id,`${game.name} · ${serviceType==='escort'?'护航任务':b.quantity+' 小时'}`);save(db);data=o;
+      const o:Order={productId:product.id,productTitle:product.title,serviceType,task:serviceType==='escort'?b.task!.trim():'',team:[],id:`XY${new Date(clock()).toISOString().slice(2,10).replace(/-/g,'')}${db.sequence++}`,bossId:s.userId,bossName:s.name,gameId:game.id,gameName:game.name,region:b.region,unitPrice:price,quantity:b.quantity,copies,amount,commissionBps:DEFAULT_COMMISSION_BPS,memberCommission:true,earnings:Math.floor(amount*(10000-DEFAULT_COMMISSION_BPS)/10000),status:'unpaid',refundStatus:'none',note:b.note?.trim()||'',contactPhone:b.contactPhone.trim(),contactWechat:b.contactWechat?.trim()||undefined,createdAt:clock(),timeline:[{at:clock(),actor:s.name,label:'订单已创建'}]};db.orders.unshift(o);audit(db,s,'创建订单',o.id,`${game.name} · ${serviceType==='escort'?'护航任务':b.quantity+' 小时'}`);save(db);data=o;
     }
     else if(/^\/v1\/orders\/[^/]+(?:\/[^/]+)?$/.test(route)){
       const [, , ,orderId,action]=route.split('/');const o=db.orders.find(o=>o.id===orderId);check(o,'订单不存在',404);
       if(method==='GET'&&!action){check(isStaff(s.role)||o.bossId===s.userId||orderMembers(o).some(m=>m.playerId===s.playerId)||(o.status==='waiting'&&o.preferredPlayerId===s.playerId),'无权查看该订单',403);data=o;}
       else if(method==='POST'){
         if(action==='pay'){check(demoIdentity(db,s.userId).canOrder,'未完成成年登记且尚未入驻，请前往我的 → 实名认证',403);
-          owner(o,s);if(paid(o)){data=o;}else{if(o.productId){const product=db.products!.find(p=>p.id===o.productId);const seller=db.players.find(p=>p.id===product?.playerId);check(product?.active&&(isClubProduct(product)||(seller&&canServe(seller,o.serviceType,o.gameId))),'商品已下架或服务资格已失效，无法付款');}check(o.status==='unpaid','订单已关闭，无法支付');o.status='waiting';o.paidAt=clock();o.paymentId=id('WXMOCK-');event(o,s,'模拟微信支付成功');audit(db,s,'模拟支付',o.id,`支付 ${(o.amount/100).toFixed(2)} 元`);data=o;}
+          owner(o,s);if(paid(o)){data=o;}else{
+            check(!o.preferredPlayerId&&(!o.productId||db.products!.some(p=>p.id===o.productId&&p.active)),'商品已下架，无法付款',409);
+            check(o.status==='unpaid','订单已关闭，无法支付');o.status='waiting';o.paidAt=clock();o.paymentId=id('WXMOCK-');event(o,s,'模拟微信支付成功');audit(db,s,'模拟支付',o.id,`支付 ${(o.amount/100).toFixed(2)} 元`);data=o;
+          }
         }else if(action==='accept'||action==='assign'){
           if(action==='accept')check(!isStaff(s.role),'员工账号不能接单',403);else can(s,'admin','customer_service');check(['waiting','accepted'].includes(o.status),'该订单当前不可接单或改派');check(o.refundStatus!=='pending','售后处理中，暂不可派单');
           const pid=action==='accept'?s.playerId:body.playerId;const p=db.players.find(p=>p.id===pid);check(p?.approved&&p.available&&canServe(p,o.serviceType,o.gameId),'队友未通过审核、已休息或不支持该游戏');
@@ -241,7 +247,7 @@ export function createMockTransport(storage:StorageAdapter=browserStorage(),late
   return async<T>(method:string,path:string,body?:unknown,token?:string):Promise<T>=>{
     if(latency)await new Promise(r=>setTimeout(r,latency+Math.random()*100));
     const run=()=>server.dispatch(method,path,body,token).data as T;
-    if(typeof navigator!=='undefined'&&navigator.locks)return navigator.locks.request('stellar-club-mock-db',run);
+    if(typeof window!=='undefined'&&window.navigator?.locks)return window.navigator.locks.request('stellar-club-mock-db',run);
     return run();
   };
 }

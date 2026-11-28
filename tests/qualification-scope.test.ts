@@ -20,14 +20,13 @@ test('同一类型可同时申请不同游戏，通过后可继续申请；新�
  assert.equal(canServe(f.profile(),'escort','valorant'),false);assert.equal(f.apply('hourly','lol').status,'pending');assert.equal(f.apply('escort','valorant').status,'pending');
  assert.equal(f.profile().qualifications.filter(t=>t==='hourly').length,1);
 });
-for(const game of ['delta','valorant','lol'])for(const type of ['hourly','escort'] as const)test(`仅三角洲双资格：${game} ${type} 发布、抢单、派单按游戏独立校验`,()=>{
+for(const game of ['delta','valorant','lol'])for(const type of ['hourly','escort'] as const)test(`仅三角洲双资格：${game} ${type} 抢单、派单按游戏独立校验`,()=>{
  const f=fixture();f.approve(f.apply('hourly','delta'));f.approve(f.apply('escort','delta'));f.call(f.admin,'PATCH',`/v1/admin/players/${f.user.playerId}`,{available:true});
  const g=f.server.read().games.find(g=>g.id===game)!;
  const order=f.call<Order>(f.buyer,'POST','/v1/orders',{productId:`club-${type}-${game}`,serviceType:type,gameId:game,region:g.regions[0],quantity:1});f.call(f.buyer,'POST',`/v1/orders/${order.id}/pay`);
- const publish=()=>f.call(f.user,'POST','/v1/products',{serviceType:type,gameId:game,title:'专项资格测试商品',description:'仅允许通过该游戏该类型考核后发布。',price:6800,task:'100w纯带出'});
  const hall=f.call<Order[]>(f.user,'GET','/v1/orders?scope=hall');
- if(game==='delta'){assert.ok(hall.some(o=>o.id===order.id));assert.doesNotThrow(publish);assert.equal(f.call<Order>(f.user,'POST',`/v1/orders/${order.id}/accept`).status,'accepted');}
- else {assert.ok(!hall.some(o=>o.id===order.id));assert.throws(publish,/游戏.*考核/);assert.throws(()=>f.call(f.user,'POST',`/v1/orders/${order.id}/accept`),/不支持该游戏/);assert.throws(()=>f.call(f.admin,'POST',`/v1/orders/${order.id}/assign`,{playerId:'p0',reason:'越界派单校验'}),/不支持该游戏/);assert.throws(()=>f.call(f.user,'POST','/v1/orders/grab',{serviceType:type,gameId:game}),/游戏.*资格/);}
+ if(game==='delta'){assert.ok(hall.some(o=>o.id===order.id));assert.equal(f.call<Order>(f.user,'POST',`/v1/orders/${order.id}/accept`).status,'accepted');}
+ else {assert.ok(!hall.some(o=>o.id===order.id));assert.throws(()=>f.call(f.user,'POST',`/v1/orders/${order.id}/accept`),/不支持该游戏/);assert.throws(()=>f.call(f.admin,'POST',`/v1/orders/${order.id}/assign`,{playerId:'p0',reason:'越界派单校验'}),/不支持该游戏/);assert.throws(()=>f.call(f.user,'POST','/v1/orders/grab',{serviceType:type,gameId:game}),/游戏.*资格/);}
 });
 
 test('每项申请只能提交一个游戏，未提供明确游戏授权的客户端档案不推导接单资格',()=>{

@@ -6,7 +6,21 @@ import cn.normanclub.business.Rows.*;
 
 @Mapper
 public interface OrderMapper {
-    @Select("SELECT * FROM club_order WHERE status='waiting' AND paid_at IS NOT NULL AND preferred_player_id IS NULL AND player_id IS NULL AND refund_status NOT IN ('pending','processing') ORDER BY created_at,id") List<Order> publicPool();
+    String PUBLIC_POOL_FILTER = "status='waiting' AND paid_at IS NOT NULL AND preferred_player_id IS NULL "
+        + "AND player_id IS NULL AND refund_status NOT IN ('pending','processing')";
+    @Select("SELECT * FROM club_order WHERE " + PUBLIC_POOL_FILTER + " ORDER BY created_at,id")
+    List<Order> publicPool();
+    @Select("""
+        <script>
+        SELECT * FROM club_order WHERE
+        """ + PUBLIC_POOL_FILTER + """
+
+        AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY created_at,id
+        </script>
+        """)
+    List<Order> publicPoolByIds(@Param("ids") List<String> ids);
     @Select("SELECT * FROM club_order WHERE id=#{id}") Order order(String id);
     @Select("SELECT * FROM club_order WHERE id=#{id} FOR UPDATE") Order lock(String id);
     @Insert("INSERT INTO club_order(id,product_id,product_title,boss_id,boss_name,game_id,game_name,region,service_type,task,preferred_player_id,preferred_player_name,unit_price,quantity,copies,amount,commission_bps,member_commission,earnings,status,refund_status,note,contact_phone_enc,contact_wechat_enc,created_at,expires_at) VALUES(#{id},#{productId},#{productTitle},#{bossId},#{bossName},#{gameId},#{gameName},#{region},#{serviceType},#{task},#{preferredPlayerId},#{preferredPlayerName},#{unitPrice},#{quantity},#{copies},#{amount},#{commissionBps},#{memberCommission},#{earnings},#{status},#{refundStatus},#{note},#{contactPhoneEnc},#{contactWechatEnc},#{createdAt},#{expiresAt})") void insert(Order o);

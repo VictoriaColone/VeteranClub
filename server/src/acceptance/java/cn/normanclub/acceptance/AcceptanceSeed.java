@@ -32,7 +32,6 @@ public class AcceptanceSeed implements ApplicationRunner {
         Profile p=new Profile();p.id=pid;p.userId=uid;p.name=name;p.subtitle="内部验收测试账号";p.gameIds="[\"delta\",\"valorant\",\"lol\"]";p.tags="[\"验收样例\"]";p.rating=5;p.price=6800;p.color="#b6c89a";p.avatar=name.substring(0,1);p.available=!types.isEmpty();p.approved=!types.isEmpty();p.bio="仅供内部验收，不代表真实用户。";p.createdAt=clock.millis();catalog.insertProfile(p);
         for(String type:types)for(String game:List.of("delta","valorant","lol")){
             Qualification q=new Qualification();q.playerId=pid;q.serviceType=type;q.gameId=game;q.grantedAt=clock.millis();catalog.grant(q);
-            Product product=new Product();product.id="acceptance-"+pid+"-"+type+"-"+game;product.userId=uid;product.playerId=pid;product.sellerName=name;product.gameId=game;product.serviceType=type;product.title=type.equals("escort")?"任务护航 · 验收样例":"时长组队 · 验收样例";product.description="服务器数据库中的内部验收商品";product.price=type.equals("escort")?12800:6800;product.task=type.equals("escort")?"100w纯带出":"";product.active=true;product.createdAt=clock.millis();catalog.insertProduct(product);
         }
     }
 }

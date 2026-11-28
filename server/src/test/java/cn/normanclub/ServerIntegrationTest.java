@@ -26,6 +26,7 @@ import cn.normanclub.business.Rows.*;
 import cn.normanclub.business.Rows.Order;
 import cn.normanclub.business.Rows.Profile;
 import cn.normanclub.common.ApiException;
+import cn.normanclub.common.ClubBrand;
 import cn.normanclub.config.ClubConfig;
 import cn.normanclub.jobs.*;
 import cn.normanclub.payment.*;
@@ -189,7 +190,7 @@ class ServerIntegrationTest {
             public String encode(CharSequence raw){return delegate.encode(raw);}
             public boolean matches(CharSequence raw,String hash){boolean result=delegate.matches(raw,hash);verified.countDown();try{if(!resume.await(10,TimeUnit.SECONDS))throw new IllegalStateException("test timeout");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}return result;}
         };
-        AuthService concurrent=new AuthService(authDb,profiles,crypto,clock,sms,abuse,paused,identityAudit,config);ExecutorService executor=Executors.newSingleThreadExecutor();
+        AuthService concurrent=new AuthService(authDb,profiles,crypto,clock,sms,abuse,paused,identityAudit,config,transactions);ExecutorService executor=Executors.newSingleThreadExecutor();
         try{
             Future<Integer> result=executor.submit(()->{try{new TransactionTemplate(transactions).execute(s->concurrent.passwordLogin(user.phone,PASSWORD,"192.0.2.189",true));return 200;}catch(ApiException e){return e.status;}});
             assertTrue(verified.await(10,TimeUnit.SECONDS));auth.resetPassword(user.phone,code,"NewPassword_45","192.0.2.189");resume.countDown();assertEquals(401,result.get(10,TimeUnit.SECONDS));
@@ -266,7 +267,6 @@ class ServerIntegrationTest {
     @Test void disablingAccountRevokesExistingSessions()throws Exception{User u=user();admin.disableUser(operator,u.actor.id(),true);assertNull(auth.authenticate(u.token,"user",true));assertEquals(401,request("GET","/v1/orders",null,bearer(u)).statusCode());}
     @Test void qualificationTypesRemainIndependentAndRegisteredUsersAreListed(){
         User u=qualified("hourly");assertEquals(1,profiles.qualifications(u.actor.playerId()).size());assertTrue(servicesQualified(u,"hourly"));assertFalse(servicesQualified(u,"escort"));assertTrue(admin.users(operator).stream().anyMatch(v->v.id.equals(u.actor.id())));
-        assertThrows(ApiException.class,()->catalog.publish(u.actor,map("gameId","delta","serviceType","escort","title","测试护航商品","description","没有护航资格不得发布","price",1000,"task","100w纯带出")));
     }
     boolean servicesQualified(User u,String type){return catalog.qualified(profiles.profile(u.actor.playerId()),type,"delta");}
     String applyGame(User u,String type,String game){return (String)catalog.apply(u.actor,map("serviceType",type,"gameIds",List.of(game),"introduction","单个游戏单种服务独立申请，参与专项考核。")).get("id");}
@@ -285,7 +285,6 @@ class ServerIntegrationTest {
             else {
                 assertThrows(ApiException.class,()->orders.act(member.actor,id,"accept",Map.of()));
                 assertThrows(ApiException.class,()->orders.act(operator,id,"assign",map("playerId",member.actor.playerId(),"reason","校验跨游戏派单限制")));
-                assertThrows(ApiException.class,()->catalog.publish(member.actor,map("gameId",game,"serviceType",type,"title","越界游戏商品","description","未通过该游戏该服务不能发布商品","price",6800,"task","100w纯带出")));
             }
             orders.act(buyer.actor,id,"refund",map("amount",orderDb.order(id).amount,"reason","结束独立资格测试"));
             orders.act(operator,id,"review-refund",map("approve",true,"note","测试结束，模拟退回款项"));payments.processRefund(orderDb.order(id).refundId);
@@ -297,11 +296,17 @@ class ServerIntegrationTest {
     @Autowired PublicOrderPool publicPool;
     @Test void officialCatalogPriceAndPoolRecoverFromDatabaseAndRefundWithoutReason(){
         User buyer=user(),member=qualified("escort");
-        var official=catalog.products(buyer.actor,false).stream().filter(p->p.id.equals("club-escort-delta")).findFirst().orElseThrow();
-        assertEquals("club",official.sellerType);assertNull(official.playerId);assertEquals("诺曼部落",official.sellerName);
+        var official=catalog.products().stream().filter(p->p.id.equals("club-escort-delta")).findFirst().orElseThrow();
+        assertEquals("club",official.sellerType);assertNull(official.playerId);assertEquals("君茂电竞",official.sellerName);
+        assertEquals("君茂电竞 · 任务护航",official.title);
+        assertEquals("诺曼部落 · 任务护航",profiles.product(official.id).title);
+        assertEquals("欢迎加入君茂电竞",profiles.profile(buyer.actor.playerId()).subtitle);
         var input=map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"taskPrice",1,"task","试图修改任务");
         Order o=orderDb.order((String)orders.create(buyer.actor,input,unique()).get("id"));assertEquals(12800,o.amount);assertEquals("100w纯带出",o.task);assertNull(o.preferredPlayerId);
+        assertEquals("君茂电竞 · 任务护航",o.productTitle);
+        assertTrue(orderDb.publicPoolByIds(List.of(o.id)).isEmpty());
         assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));paid(buyer,o);
+        assertEquals(List.of(o.id),orderDb.publicPoolByIds(List.of(o.id)).stream().map(v->v.id).toList());
         assertTrue(orders.list(member.actor,Map.of("scope","hall")).stream().anyMatch(v->v.get("id").equals(o.id)));
         var rebuilt=new PublicOrderPool(orderDb);assertTrue(rebuilt.orders().stream().anyMatch(v->v.id.equals(o.id)));
         orders.act(buyer.actor,o.id,"refund",map("amount",o.amount));assertEquals("用户申请售后",orderDb.order(o.id).refundReason);
@@ -309,19 +314,62 @@ class ServerIntegrationTest {
         orders.act(operator,o.id,"review-refund",map("approve",false,"note","核实后恢复订单"));
         assertTrue(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));
         orders.act(member.actor,o.id,"accept",Map.of());assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));
+        assertTrue(orderDb.publicPoolByIds(List.of(o.id)).isEmpty());
         assertThrows(ApiException.class,()->orders.create(buyer.actor,map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"playerId",member.actor.playerId()),unique()));
     }
-    @Test void privateProductNeverEntersPoolAndShortRefundReasonsAreAccepted(){
-        User buyer=user(),member=qualified("hourly");Product product=catalog.publish(member.actor,map("gameId","delta","serviceType","hourly","title","指定组队商品","description","认真完成约定时长服务","price",8800));
-        String id=(String)orders.create(buyer.actor,map("productId",product.id,"gameId","delta","serviceType","hourly","region","国服","contactPhone","13800000000","quantity",2),unique()).get("id");
-        Order o=orderDb.order(id);assertEquals(member.actor.playerId(),o.preferredPlayerId);assertEquals(member.actor.name(),o.preferredPlayerName);assertEquals(17600,o.amount);paid(buyer,o);
-        assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(id)));
-        orders.act(buyer.actor,id,"refund",map("amount",100,"reason","退"));assertEquals("pending",orderDb.order(id).refundStatus);
+    @Test void rebrandAdaptsOldCatalogAndProfileDefaultsWhileKeepingOrderSnapshots() throws Exception {
+        assertEquals("君茂电竞",data(request("GET","/v1/club",null,Map.of())).path("name").asText());
+        for(String oldName:List.of("诺曼部落","君茂部落")) {
+            assertEquals("君茂电竞",ClubBrand.catalogSeller(oldName));
+            assertEquals("君茂电竞 · 时长组队",ClubBrand.catalogTitle(oldName+" · 时长组队"));
+            assertEquals("欢迎加入君茂电竞",ClubBrand.profileSubtitle("欢迎加入"+oldName));
+        }
+        assertEquals("自定义商家",ClubBrand.catalogSeller("自定义商家"));
+        assertEquals("节日活动 · 君茂部落",ClubBrand.catalogTitle("节日活动 · 君茂部落"));
+        assertEquals("君茂部落纪念成员",ClubBrand.profileSubtitle("君茂部落纪念成员"));
+        User buyer=user();Order historic=create(buyer,"escort",12800);
+        String titleBeforeRename="君茂部落 · 历史护航";
+        jdbc.update("UPDATE club_order SET product_title=? WHERE id=?",titleBeforeRename,historic.id);
+        assertEquals(titleBeforeRename,orders.get(buyer.actor,historic.id).get("productTitle"));
     }
-    @Test void productCanBeBookedRepeatedlyWhileOfflineAndCannotBeBoughtBySeller(){
-        User seller=qualified("escort"),buyer=user();Product product=catalog.publish(seller.actor,map("gameId","delta","serviceType","escort","title","长期任务护航","description","可以重复预约的个人护航服务","price",101,"task","100w纯带出"));catalog.updateProfile(operator,seller.actor.playerId(),map("available",false));
-        Map<String,Object> body=map("productId",product.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"taskPrice",99999,"task","篡改任务");
-        String first=(String)orders.create(buyer.actor,body,unique()).get("id"),second=(String)orders.create(buyer.actor,body,unique()).get("id");assertNotEquals(first,second);assertEquals(101,orderDb.order(first).amount);assertEquals("100w纯带出",orderDb.order(first).task);assertTrue(profiles.product(product.id).active);assertThrows(ApiException.class,()->orders.create(seller.actor,body,unique()));
+    @Test void oldClientsCannotPublishManageListOrBuyMemberProducts()throws Exception{
+        User member=qualified("escort"),buyer=user();
+        var publish=map("gameId","delta","serviceType","escort","title","私人商品","description","旧客户端尝试发布商品","price",101,"task","100w纯带出");
+        assertEquals(405,request("POST","/v1/products",publish,bearer(member)).statusCode());
+        assertEquals(404,request("PATCH","/v1/products/retired-product",map("active",true),bearer(member)).statusCode());
+        assertEquals(400,request("GET","/v1/products?scope=mine",null,bearer(member)).statusCode());
+        assertEquals(200,request("GET","/v1/products?scope=public",null,bearer(member)).statusCode());
+        var body=map("productId","retired-product","gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1);
+        assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+        body.remove("productId");body.put("playerId",member.actor.playerId());
+        assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+        body.put("productId","club-escort-delta");
+        assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+    }
+    void retainLegacyInvitation(Order order,User member){
+        jdbc.update("UPDATE club_order SET product_id=?, product_title=?, preferred_player_id=?, preferred_player_name=? WHERE id=?",
+            "retired-"+unique(),"历史定向服务快照",member.actor.playerId(),member.actor.name(),order.id);
+        publicPool.invalidate();
+    }
+    @Test void legacyInvitationBlocksNewPaymentsButReconcilesAnExistingAttemptAndAllowsRefund(){
+        User buyer=user(),member=qualified("hourly");
+        Order order=create(buyer,"hourly",6800);
+        String requestKey=unique();
+        String paymentId=(String)payments.create(buyer.actor,order.id,map("channel","test"),requestKey).get("id");
+        payments.prepare(paymentId);
+        retainLegacyInvitation(order,member);
+
+        assertEquals(409,assertThrows(ApiException.class,()->payments.create(buyer.actor,order.id,map("channel","test"),unique())).status);
+        assertEquals(paymentId,payments.create(buyer.actor,order.id,map("channel","test"),requestKey).get("id"));
+        payments.acceptVerified(new PaymentGateway.VerifiedPayment("test",paymentId,"txn-"+paymentId,"test-merchant",order.amount,"CNY","event-"+paymentId));
+        Order paidOrder=orderDb.order(order.id);
+        assertEquals("waiting",paidOrder.status);
+        assertEquals("历史定向服务快照",paidOrder.productTitle);
+        assertEquals(member.actor.playerId(),paidOrder.preferredPlayerId);
+        assertEquals(order.amount,paidOrder.amount);
+        assertFalse(publicPool.orders().stream().anyMatch(item->item.id.equals(order.id)));
+        orders.act(buyer.actor,order.id,"refund",map("amount",100,"reason","退"));
+        assertEquals("pending",orderDb.order(order.id).refundStatus);
     }
     @Test void memberCannotChangeOwnPlatformControlledStatus(){
         User member=qualified("escort");
@@ -337,10 +385,10 @@ class ServerIntegrationTest {
     }
     @Test void acceptingPublicOrPrivateOrderUpdatesReadOnlyStatusUntilServiceCompletes(){
         for(boolean invited:List.of(false,true)){
-            User member=qualified("escort"),buyer=user();Order order;
-            if(invited){Product product=catalog.publish(member.actor,map("gameId","delta","serviceType","escort","title","指定护航服务","description","验证邀请接单后的服务状态","price",12800,"task","100w纯带出"));order=orderDb.order((String)orders.create(buyer.actor,map("productId",product.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1),unique()).get("id"));}
-            else order=create(buyer,"escort",12800);
-            paid(buyer,order);orders.act(member.actor,order.id,"accept",Map.of());
+            User member=qualified("escort"),buyer=user();Order order=create(buyer,"escort",12800);
+            paid(buyer,order);
+            if(invited)retainLegacyInvitation(order,member);
+            orders.act(member.actor,order.id,"accept",Map.of());
             assertEquals(true,catalog.profileView(profiles.profile(member.actor.playerId())).get("busy"));
             assertEquals(403,assertThrows(ApiException.class,()->catalog.availability(member.actor,map("available",true))).status);
             orders.act(member.actor,order.id,"start",Map.of());orders.act(member.actor,order.id,"finish",map("taskCompleted",true,"note","本次任务已经达成"));orders.act(buyer.actor,order.id,"confirm",Map.of());
@@ -515,7 +563,7 @@ class ServerIntegrationTest {
         assertThrows(ApiException.class,()->catalog.updateProfile(operator,member.actor.playerId(),map("approved",true)));
     }
     @Test void streamingBodyLimitAndMethodOverrideAreEnforced()throws Exception{
-        User u=user();Map<String,String> headers=new HashMap<>(bearer(u));headers.put("X-HTTP-Method-Override","DELETE");assertEquals(400,request("POST","/v1/products/x",Map.of(),headers).statusCode());
+        User u=user();Map<String,String> headers=new HashMap<>(bearer(u));headers.put("X-HTTP-Method-Override","DELETE");assertEquals(400,request("POST","/v1/admin/players/p1",Map.of(),headers).statusCode());
         String large="x".repeat(66_000);assertEquals(413,request("POST","/v1/auth/sms/send",map("phone",large),Map.of()).statusCode());
         String unusedPhone=phone();byte[] chunked=(" ".repeat(66000)+json.writeValueAsString(map("phone",unusedPhone))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var chunkedRequest=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/v1/auth/sms/send")).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofInputStream(()->new java.io.ByteArrayInputStream(chunked))).build();
@@ -534,7 +582,7 @@ class ServerIntegrationTest {
         assertEquals(403,request("PATCH","/v1/admin/players/"+pid,map("commissionBps",0),bearer(member)).statusCode());
         assertThrows(ApiException.class,()->catalog.updateProfile(operator,pid,map("price",100)));
         for(int rate:List.of(0,10000,1234))assertEquals(rate,catalog.updateProfile(operator,pid,map("commissionBps",rate)).get("commissionBps"));
-        Product item=catalog.publish(member.actor,map("gameId","delta","serviceType","escort","title","独立商品定价","description","成员发布商品自行设置价格","price",12345,"task","约定任务"));assertEquals(12345,item.price);
+        assertEquals(12800,profiles.product("club-escort-delta").price);
     }
     @Test void memberCommissionSnapshotsDriveOffersCollaborationRefundAndLedger(){
         User buyer=user(),lead=qualified("escort"),assistant=qualified("escort");
