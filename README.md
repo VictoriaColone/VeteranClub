@@ -1,4 +1,4 @@
-# 君茂电竞 Junmao Esports
+# 君茂竞技 Junmao Esports
 
 ## 自用维护文档（当前 1.0.1，未正式发布）
 
@@ -20,7 +20,7 @@
 
 云端数据库已迁至独立 RDS，使用 DMS 查表和执行 SQL；旧同机 MySQL 与 Adminer 已移除。当前结构与用途见[数据库维护手册](docs/maintenance/DATABASE.md)，迁移过程见 [RDS 说明](docs/RDS.md)。
 
-当前构建的品牌名称为「君茂电竞」（Junmao Esports）。微信公众平台登记的小程序名称在该平台独立管理。浏览器 Demo 内的人物、订单、收入为虚构样例，真实数据库不会自动灌入这些数据。
+当前构建的品牌名称为「君茂竞技」（Junmao Esports）。微信公众平台登记的小程序名称在该平台独立管理。浏览器 Demo 内的人物、订单、收入为虚构样例，真实数据库不会自动灌入这些数据。
 
 ## 在线体验与分享
 
@@ -98,7 +98,7 @@ npm run preview
 ## 模拟服务约定
 
 - 默认直接调用浏览器内的 Mock Transport，不实际发送 HTTP 请求。接口路径、请求与响应类型在共享模块统一定义。
-- Mock 中的旧默认品牌在读取时更新为「君茂电竞」（Junmao Esports）。为兼容已有数据，主业务数据键仍为 `stellar-club:database:v1`。H5 使用 LocalStorage，同一浏览器同源标签页共享。微信小程序使用 `uni.getStorageSync/setStorageSync` 原生存储。H5、小程序和不同设备的数据各自独立，只有接入同一真实后端后才能跨端同步。
+- Mock 中的旧默认品牌在读取时更新为「君茂竞技」（Junmao Esports）。为兼容已有数据，主业务数据键仍为 `stellar-club:database:v1`。H5 使用 LocalStorage，同一浏览器同源标签页共享。微信小程序使用 `uni.getStorageSync/setStorageSync` 原生存储。H5、小程序和不同设备的数据各自独立，只有接入同一真实后端后才能跨端同步。
 - 用户端可见时每 10 秒刷新，切后台暂停计时器，回前台刷新订单与计时；后台每 12 秒刷新，并监听跨标签页存储变化。
 - 支持 Web Locks 的浏览器会串行处理同源模拟请求；这只是演示一致性机制。真实接单并发控制必须由服务端数据库事务实现。
 - 数据更新失败不会自动转入真实付款。页面明确标注模拟登录、支付、退款和结算。

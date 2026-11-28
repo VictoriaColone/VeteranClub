@@ -1,7 +1,7 @@
 {
-  "name": "君茂电竞",
+  "name": "君茂竞技",
   "appid": "",
-  "description": "君茂电竞用户游戏协作平台",
+  "description": "君茂竞技用户游戏协作平台",
   "versionName": "2.1.0",
   "versionCode": "101",
   "vueVersion": "3",
@@ -9,7 +9,7 @@
     "router": {
       "mode": "hash"
     },
-    "title": "君茂电竞 · 找到你的最佳队友"
+    "title": "君茂竞技 · 找到你的最佳队友"
   },
   "mp-weixin": {
     "appid": "",

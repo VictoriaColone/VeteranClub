@@ -3,7 +3,7 @@
   <modelVersion>4.0.0</modelVersion>
   <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.1.2</version><relativePath/></parent>
   <groupId>cn.normanclub</groupId><artifactId>norman-server</artifactId><version>1.0.0</version>
-  <name>君茂电竞服务端</name>
+  <name>君茂竞技服务端</name>
   <properties><java.version>21</java.version></properties>
   <dependencies>
     <dependency><groupId>com.github.wechatpay-apiv3</groupId><artifactId>wechatpay-java</artifactId><version>0.2.17</version></dependency>

@@ -297,13 +297,13 @@ class ServerIntegrationTest {
     @Test void officialCatalogPriceAndPoolRecoverFromDatabaseAndRefundWithoutReason(){
         User buyer=user(),member=qualified("escort");
         var official=catalog.products().stream().filter(p->p.id.equals("club-escort-delta")).findFirst().orElseThrow();
-        assertEquals("club",official.sellerType);assertNull(official.playerId);assertEquals("君茂电竞",official.sellerName);
-        assertEquals("君茂电竞 · 任务护航",official.title);
+        assertEquals("club",official.sellerType);assertNull(official.playerId);assertEquals("君茂竞技",official.sellerName);
+        assertEquals("君茂竞技 · 任务护航",official.title);
         assertEquals("诺曼部落 · 任务护航",profiles.product(official.id).title);
-        assertEquals("欢迎加入君茂电竞",profiles.profile(buyer.actor.playerId()).subtitle);
+        assertEquals("欢迎加入君茂竞技",profiles.profile(buyer.actor.playerId()).subtitle);
         var input=map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"taskPrice",1,"task","试图修改任务");
         Order o=orderDb.order((String)orders.create(buyer.actor,input,unique()).get("id"));assertEquals(12800,o.amount);assertEquals("100w纯带出",o.task);assertNull(o.preferredPlayerId);
-        assertEquals("君茂电竞 · 任务护航",o.productTitle);
+        assertEquals("君茂竞技 · 任务护航",o.productTitle);
         assertTrue(orderDb.publicPoolByIds(List.of(o.id)).isEmpty());
         assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));paid(buyer,o);
         assertEquals(List.of(o.id),orderDb.publicPoolByIds(List.of(o.id)).stream().map(v->v.id).toList());
@@ -318,17 +318,17 @@ class ServerIntegrationTest {
         assertThrows(ApiException.class,()->orders.create(buyer.actor,map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"playerId",member.actor.playerId()),unique()));
     }
     @Test void rebrandAdaptsOldCatalogAndProfileDefaultsWhileKeepingOrderSnapshots() throws Exception {
-        assertEquals("君茂电竞",data(request("GET","/v1/club",null,Map.of())).path("name").asText());
-        for(String oldName:List.of("诺曼部落","君茂部落")) {
-            assertEquals("君茂电竞",ClubBrand.catalogSeller(oldName));
-            assertEquals("君茂电竞 · 时长组队",ClubBrand.catalogTitle(oldName+" · 时长组队"));
-            assertEquals("欢迎加入君茂电竞",ClubBrand.profileSubtitle("欢迎加入"+oldName));
+        assertEquals("君茂竞技",data(request("GET","/v1/club",null,Map.of())).path("name").asText());
+        for(String oldName:List.of("诺曼部落","君茂部落","君茂电竞")) {
+            assertEquals("君茂竞技",ClubBrand.catalogSeller(oldName));
+            assertEquals("君茂竞技 · 时长组队",ClubBrand.catalogTitle(oldName+" · 时长组队"));
+            assertEquals("欢迎加入君茂竞技",ClubBrand.profileSubtitle("欢迎加入"+oldName));
         }
         assertEquals("自定义商家",ClubBrand.catalogSeller("自定义商家"));
         assertEquals("节日活动 · 君茂部落",ClubBrand.catalogTitle("节日活动 · 君茂部落"));
         assertEquals("君茂部落纪念成员",ClubBrand.profileSubtitle("君茂部落纪念成员"));
         User buyer=user();Order historic=create(buyer,"escort",12800);
-        String titleBeforeRename="君茂部落 · 历史护航";
+        String titleBeforeRename="君茂电竞 · 历史护航";
         jdbc.update("UPDATE club_order SET product_title=? WHERE id=?",titleBeforeRename,historic.id);
         assertEquals(titleBeforeRename,orders.get(buyer.actor,historic.id).get("productTitle"));
     }

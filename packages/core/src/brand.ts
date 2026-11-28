@@ -1,10 +1,10 @@
 import type {Product} from './types';
 
-export const CLUB_NAME = '君茂电竞';
+export const CLUB_NAME = '君茂竞技';
 export const CLUB_NAME_EN = 'Junmao Esports';
 export const CLUB_WELCOME_SUBTITLE = `欢迎加入${CLUB_NAME}`;
 
-const previousNames = ['君茂部落', '诺曼部落'];
+const previousNames = ['君茂电竞', '君茂部落', '诺曼部落'];
 
 export function currentClubName(name: string) {
   return previousNames.includes(name) ? CLUB_NAME : name;
