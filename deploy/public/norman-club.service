@@ -1,0 +1,25 @@
+[Unit]
+Description=Junmao Esports production API (Aliyun Redis + RDS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=norman-app
+Group=norman-app
+WorkingDirectory=/opt/norman-club/current
+EnvironmentFile=/etc/norman-club/api.env
+ExecStart=/usr/bin/java -Xms256m -Xmx768m -XX:MaxMetaspaceSize=192m -jar /opt/norman-club/current/norman-server.jar
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+MemoryMax=1400M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/norman-club
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

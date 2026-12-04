@@ -7,13 +7,14 @@ import {isWeixinMiniProgram} from '../services/platform';
 import {requestH5PhoneToken} from '../services/h5-phone-login';
 // #endif
 
-defineProps<{wechatNotice?:string}>();
+defineProps<{wechatNotice?:string;icpBeian?:string}>();
 const emit=defineEmits<{authenticated:[]}>();
 const identity=useIdentity();
 const channels=ref<{wechatMini:boolean;h5:boolean;sms:boolean}|null>(null);
 const fastEnabled=computed(()=>isWeixinMiniProgram?channels.value?.wechatMini:channels.value?.h5);
 const channelsLoading=ref(false),channelError=ref(false),showSms=ref(false);
-const phone=ref(''),code=ref(''),busy=ref(false),sending=ref(false),remaining=ref(0),error=ref(''),delivery=ref('');
+const mode=ref<'phone'|'password'>('phone');
+const phone=ref(''),code=ref(''),password=ref(''),busy=ref(false),sending=ref(false),remaining=ref(0),error=ref(''),delivery=ref('');
 let timer:ReturnType<typeof setInterval>|undefined;
 
 async function loadChannels(){
@@ -24,6 +25,7 @@ async function loadChannels(){
     const available=await api.phoneLoginChannels();
     channels.value=available;
     showSms.value=available.sms&&!fastEnabled.value;
+    if(!available.sms&&!fastEnabled.value)mode.value='password';
   }catch{
     channelError.value=true;
   }finally{
@@ -59,12 +61,13 @@ async function signin(request:()=>Promise<Session>){
   try{
     if(await identity.phoneLogin(request())){
       code.value='';
+      password.value='';
       emit('authenticated');
     }
   }catch(e){
     if(e instanceof Error&&e.name==='AbortError')return;
-    error.value=e instanceof Error?e.message:'手机号验证失败，请重试';
-    if(channels.value?.sms)showSms.value=true;
+    error.value=e instanceof Error?e.message:'登录验证失败，请重试';
+    if(mode.value==='phone'&&channels.value?.sms)showSms.value=true;
   }finally{
     busy.value=false;
   }
@@ -73,6 +76,18 @@ async function signin(request:()=>Promise<Session>){
 function loginBySms(){
   if(!channels.value?.sms||!/^1[3-9]\d{9}$/.test(phone.value)||!/^\d{6}$/.test(code.value))return;
   void signin(()=>api.phoneLoginWithSms(phone.value,code.value));
+}
+
+function loginByPassword(){
+  if(!/^1[3-9]\d{9}$/.test(phone.value)||!password.value)return;
+  void signin(()=>api.passwordLogin(phone.value,password.value));
+}
+
+function switchMode(next:'phone'|'password'){
+  mode.value=next;
+  error.value='';
+  password.value='';
+  code.value='';
 }
 
 // #ifdef MP-WEIXIN
@@ -111,13 +126,13 @@ async function loginByH5(){
 
 onMounted(loadChannels);
 watch(phone,()=>{code.value='';delivery.value='';error.value='';});
-onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';});
+onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';password.value='';});
 </script>
 
 <template>
   <view class="sms-login">
     <view class="login-brand"><text>✳</text><view>{{CLUB_NAME}}<text>{{CLUB_NAME_EN}}</text></view></view>
-    <view class="login-welcome">手机号登录</view>
+    <view class="login-welcome">{{mode==='password'?'手机号密码登录':'手机号登录'}}</view>
     <view v-if="!accountServiceAvailable" class="login-notice" role="status">当前预览尚未连接登录服务。</view>
     <view v-else-if="channelsLoading" class="login-notice" role="status">正在检查登录服务…</view>
     <view v-else-if="channelError" class="login-notice" role="status">
@@ -126,38 +141,61 @@ onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';});
     </view>
     <view v-else-if="channels" class="login-form">
       <view v-if="wechatNotice" class="login-notice" role="status">{{wechatNotice}}</view>
-      <!-- #ifdef MP-WEIXIN -->
-      <button v-if="channels.wechatMini" open-type="getPhoneNumber" class="primary full" hover-class="club-pressed"
-        :disabled="busy||sending" @getphonenumber="loginByWechat">{{busy?'正在验证…':'手机号一键登录'}}</button>
-      <!-- #endif -->
-      <!-- #ifdef H5 -->
-      <button v-if="channels.h5" class="primary full" hover-class="club-pressed"
-        :disabled="busy||sending" @tap="loginByH5">{{busy?'正在验证…':'本机号码一键登录'}}</button>
-      <!-- #endif -->
-      <button v-if="channels.sms&&!showSms" hover-class="club-pressed" class="login-alternative" :disabled="busy"
-        @tap="showSms=true">使用短信验证码</button>
-      <template v-if="channels.sms&&showSms">
+      <template v-if="mode==='password'">
         <view class="form-label">手机号</view>
-        <input v-model="phone" class="form-input" type="number" :maxlength="11" :disabled="busy||sending"
-          aria-label="手机号" placeholder="请输入手机号" placeholder-class="field-placeholder"/>
-        <view class="form-label">验证码</view>
-        <view class="sms-code-row">
-          <input v-model="code" class="form-input" type="number" :maxlength="6" :disabled="busy"
-            aria-label="验证码" placeholder="6 位短信验证码" placeholder-class="field-placeholder" @confirm="loginBySms"/>
-          <button hover-class="club-pressed" class="secondary" :disabled="busy||sending||remaining>0" @tap="send">
-            {{remaining?remaining+'s 后重发':sending?'发送中…':'获取验证码'}}
-          </button>
-        </view>
-        <view v-if="delivery==='development-outbox'" class="login-notice" role="status">验证码已写入本地联调短信收件箱。</view>
-        <button hover-class="club-pressed" :class="fastEnabled?'secondary full':'primary full'"
-          :disabled="busy||sending||phone.length!==11||code.length!==6" @tap="loginBySms">
-          {{busy?'正在验证…':'验证并登录'}}
+        <input v-model="phone" class="form-input" type="number" :maxlength="11" :disabled="busy"
+          aria-label="手机号" placeholder="请输入 11 位手机号" placeholder-class="field-placeholder"/>
+        <view class="form-label">登录密码</view>
+        <input v-model="password" class="form-input" :password="true" :maxlength="72" :disabled="busy"
+          aria-label="登录密码" placeholder="请输入账号密码" placeholder-class="field-placeholder" @confirm="loginByPassword"/>
+        <button hover-class="club-pressed" class="primary full"
+          :disabled="busy||phone.length!==11||!password" @tap="loginByPassword">
+          {{busy?'正在登录…':'登录'}}
         </button>
+        <button v-if="channels.sms||fastEnabled" hover-class="club-pressed" class="login-alternative" :disabled="busy"
+          @tap="switchMode('phone')">使用手机号验证登录</button>
+        <view v-else class="login-footnote">短信通道开通前，已设置密码的账号可直接登录。</view>
+      </template>
+      <template v-else>
+        <!-- #ifdef MP-WEIXIN -->
+        <button v-if="channels.wechatMini" open-type="getPhoneNumber" class="primary full" hover-class="club-pressed"
+          :disabled="busy||sending" @getphonenumber="loginByWechat">{{busy?'正在验证…':'手机号一键登录'}}</button>
+        <!-- #endif -->
+        <!-- #ifdef H5 -->
+        <button v-if="channels.h5" class="primary full" hover-class="club-pressed"
+          :disabled="busy||sending" @tap="loginByH5">{{busy?'正在验证…':'本机号码一键登录'}}</button>
+        <!-- #endif -->
+        <button v-if="channels.sms&&!showSms" hover-class="club-pressed" class="login-alternative" :disabled="busy"
+          @tap="showSms=true">使用短信验证码</button>
+        <template v-if="channels.sms&&showSms">
+          <view class="form-label">手机号</view>
+          <input v-model="phone" class="form-input" type="number" :maxlength="11" :disabled="busy||sending"
+            aria-label="手机号" placeholder="请输入手机号" placeholder-class="field-placeholder"/>
+          <view class="form-label">验证码</view>
+          <view class="sms-code-row">
+            <input v-model="code" class="form-input" type="number" :maxlength="6" :disabled="busy"
+              aria-label="验证码" placeholder="6 位短信验证码" placeholder-class="field-placeholder" @confirm="loginBySms"/>
+            <button hover-class="club-pressed" class="secondary" :disabled="busy||sending||remaining>0" @tap="send">
+              {{remaining?remaining+'s 后重发':sending?'发送中…':'获取验证码'}}
+            </button>
+          </view>
+          <view v-if="delivery==='development-outbox'" class="login-notice" role="status">验证码已写入本地联调短信收件箱。</view>
+          <button hover-class="club-pressed" :class="fastEnabled?'secondary full':'primary full'"
+            :disabled="busy||sending||phone.length!==11||code.length!==6" @tap="loginBySms">
+            {{busy?'正在验证…':'验证并登录'}}
+          </button>
+        </template>
+        <button hover-class="club-pressed" class="login-alternative" :disabled="busy||sending"
+          @tap="switchMode('password')">使用密码登录</button>
+        <view v-if="channels.sms||fastEnabled" class="login-footnote">首次验证手机号后将自动创建账号。</view>
       </template>
       <view v-if="error" class="login-error" role="alert">{{error}}</view>
-      <view v-if="channels.sms||fastEnabled" class="login-footnote">首次验证手机号后将创建账号。</view>
-      <view v-else class="login-notice" role="status">当前环境尚未开通手机号验证。</view>
     </view>
+    <!-- #ifdef H5 -->
+    <view v-if="icpBeian" class="login-icp">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{icpBeian}}</a>
+    </view>
+    <!-- #endif -->
   </view>
 </template>
 
@@ -184,4 +222,6 @@ onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';});
 .login-notice { color: var(--club-purple); }
 .login-error { color: #f2a3a3; }
 .login-footnote { color: var(--club-secondary); text-align: center; }
+.login-icp { margin-top: 28px; text-align: center; font-size: 12px; color: var(--club-secondary); }
+.login-icp a { color: inherit; text-decoration: none; }
 </style>

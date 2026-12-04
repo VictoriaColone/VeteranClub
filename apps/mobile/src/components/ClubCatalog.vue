@@ -12,6 +12,7 @@ const props = defineProps<{
   games: Game[];
   products: Product[];
   miniProgram: boolean;
+  icpBeian?: string;
 }>();
 
 const emit = defineEmits<{
@@ -106,6 +107,11 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
         <text class="catalog-meta">试试切换游戏、服务类型或搜索词。</text>
       </view>
     </view>
+    <!-- #ifdef H5 -->
+    <view v-if="icpBeian" class="catalog-icp">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{ icpBeian }}</a>
+    </view>
+    <!-- #endif -->
   </view>
 </template>
 
@@ -363,5 +369,16 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
   gap: 6px;
   padding: 20px 14px;
   text-align: center;
+}
+.catalog-icp {
+  margin-top: 22px;
+  padding-bottom: 8px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--club-secondary);
+}
+.catalog-icp a {
+  color: inherit;
+  text-decoration: none;
 }
 </style>

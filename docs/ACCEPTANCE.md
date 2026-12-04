@@ -1,6 +1,6 @@
 # 服务器内部验收
 
-2026-11-03访问方式更新：管理后台已切换至`https://admin.veteranclub.icu:9443/admin/`，须连接已授权设备的WireGuard VPN，仍需员工账号登录。原SSH转发/preview域名中的后台页面、员工登录与管理API已关闭；本文下方涉及后台旧地址的历史记录不再作为现行入口。用户端继续使用原有SSH预览方式。安装、Windows/Mac客户端和撤销方法见[员工VPN手册](STAFF-VPN.md)。
+2026-12-04更新：域名备案通过后已移除 WireGuard VPN 访问方案，公网生产部署见 `deploy/public/setup-public.py`。本文下方为备案前内部验收环境的历史说明。
 
 尚未完成域名实名、备案和短信／商户资料时，可先部署独立验收环境。当前采用服务器本机监听＋SSH 隧道；不开放网站或数据库的公网端口，不修改 DNS。阿里云对中国内地网站正式对外服务的要求见[使用须知](https://help.aliyun.com/zh/simple-application-server/product-overview/usage-notes)。
 

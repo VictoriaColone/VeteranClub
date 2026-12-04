@@ -339,6 +339,7 @@ class ServerIntegrationTest {
         assertEquals(404,request("PATCH","/v1/products/retired-product",map("active",true),bearer(member)).statusCode());
         assertEquals(400,request("GET","/v1/products?scope=mine",null,bearer(member)).statusCode());
         assertEquals(200,request("GET","/v1/products?scope=public",null,bearer(member)).statusCode());
+        assertEquals(200,request("GET","/v1/products",null,Map.of()).statusCode());
         var body=map("productId","retired-product","gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1);
         assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
         body.remove("productId");body.put("playerId",member.actor.playerId());

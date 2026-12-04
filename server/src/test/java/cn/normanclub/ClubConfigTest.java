@@ -20,5 +20,7 @@ class ClubConfigTest {
     }
     @Test void privateDevelopmentMayUseLoopbackHttpWithExactOrigins(){
         assertDoesNotThrow(()->new ClubConfig(environment().withProperty("club.development","true").withProperty("club.cookie-secure","false").withProperty("club.allowed-origins","http://127.0.0.1:4190,http://localhost:4190")));
+        assertEquals("京ICP备2026000001号-1",new ClubConfig(environment().withProperty("club.icp-beian"," 京ICP备2026000001号-1 ")).icpBeian);
+        assertThrows(IllegalStateException.class,()->new ClubConfig(environment().withProperty("club.icp-beian","<script>")));
     }
 }

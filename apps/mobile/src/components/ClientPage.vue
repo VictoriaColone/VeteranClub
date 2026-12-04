@@ -29,7 +29,7 @@ const flow=props.flow;
 const identity=useIdentity();
 const wechatCallback=httpMode&&!personalView&&!flow&&typeof window!=='undefined'?takeWechatCallback():null;
 watch(()=>identity.session?.userId,(id,previous)=>{
-  if(!id&&previous)resetAccountView();
+  if(!id&&previous){resetAccountView();if(accountServiceAvailable&&!personalView&&!flow)void load();}
   else if(id&&id!==previous&&!refreshing.value)void load();
 });
 const platformLayout=ref(getPlatformLayout());
@@ -142,14 +142,25 @@ const countdown=(o:Order)=>{const m=Math.ceil(remaining(o)/60000);return m>0?`�
 function notify(message:string){toast.value=message;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.value='',3200);}
 async function run(job:()=>Promise<void>){if(busy.value)return;busy.value=true;try{await job();}catch(e){notify(e instanceof Error?e.message:'操作失败，请重试');}finally{busy.value=false;}}
 let catalogLoadedAt=0,loadedUserId='',refreshAgain=false,refreshVisibleAgain=false,flowReady=false;
+const guestHome=computed(()=>accountServiceAvailable&&!identity.session&&!personalView&&!flow);
+const icpBeian=computed(()=>settings.value?.icpBeian||(import.meta.env.VITE_ICP_BEIAN||'').trim());
 async function load(silent=false,visibleOnly=false){
   if(refreshing.value){if(!visibleOnly)refreshAgain=true;else refreshVisibleAgain=true;return;}
   if(!accountServiceAvailable){loading.value=false;return;}
-  if(silent&&!identity.session)return;
+  if(silent&&!identity.session&&!guestHome.value)return;
   refreshing.value=true;if(!silent)loading.value=true;let requestSession:typeof identity.session=null;
   try{
-    if(!identity.session&&!await identity.restore())return;
-    if(!identity.session)return;
+    if(!identity.session&&!silent)await identity.restore();
+    if(!identity.session){
+      if(guestHome.value&&(!catalogLoadedAt||!silent||Date.now()-catalogLoadedAt>=CATALOG_TTL_MS)){
+        const [latestGames,latestSettings,latestProducts]=await Promise.all([api.games(),api.settings(),api.products()]);
+        if(!identity.session){
+          games.value=latestGames;settings.value=latestSettings;products.value=latestProducts;
+          catalogLoadedAt=Date.now();error.value='';
+        }
+      }
+      return;
+    }
     requestSession=identity.session;
     const userId=requestSession.userId;
     if(loadedUserId!==userId){orders.value=[];hall.value=[];settlements.value=[];applications.value=[];selectedOrder.value=null;userIdentity.value=null;loadedUserId=userId;}
@@ -385,9 +396,18 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
 <template>
   <view class="viewport-shell" :style="viewportStyle">
     <view class="mobile-app club-shell" :class="{'is-weixin':isWeixinMiniProgram}" :style="appStyle">
-      <scroll-view v-if="!identity.session" scroll-y class="login-scroll">
-        <SmsLogin :wechat-notice="wechatNotice" @authenticated="load()"/>
-      </scroll-view>
+      <template v-if="!identity.session&&!guestHome">
+        <view v-if="personalView||flow" class="club-nav" :style="topbarStyle">
+          <button hover-class="club-pressed" class="club-nav-control" aria-label="返回上一页" @tap="leaveScreen">
+            <uni-icons type="arrow-left" :size="21" color="#eef0f6"/>
+          </button>
+          <view class="club-nav-title">{{pageTitle}}</view>
+          <view class="club-nav-spacer"/>
+        </view>
+        <scroll-view scroll-y class="login-scroll">
+          <SmsLogin :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>
+        </scroll-view>
+      </template>
       <template v-else>
         <view class="club-nav" :style="topbarStyle">
           <button v-if="personalView||flow" hover-class="club-pressed" class="club-nav-control" aria-label="返回上一页" @tap="leaveScreen">
@@ -588,19 +608,20 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
 
           </view>
           <view v-else class="club-page-content" :class="{'club-page-standalone':personalView}">
-          <ClubOrderList v-if="personalView" :orders="displayOrders" :filters="orderFilters" :status="statusFilter"
+          <ClubOrderList v-if="personalView&&identity.session" :orders="displayOrders" :filters="orderFilters" :status="statusFilter"
             :worker="workerView" :income-by-id="orderIncomeById" :owner-id="identity.session.userId" :player-id="me?.id" :busy="busy"
             @filter="selectStatus" @open="openOrder" @pay="payOrder" @assistants="openAssistants" @browse="browse"/>
-          <ClubAccountOverview v-else-if="tab==='me'" :name="identity.session.name" :subtitle="me?.subtitle||''"
+          <SmsLogin v-else-if="tab==='me'&&!identity.session" :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>
+          <ClubAccountOverview v-else-if="tab==='me'&&identity.session" :name="identity.session.name" :subtitle="me?.subtitle||''"
             :role="identity.workspace" :can-work="canOpenWorkerView" :availability="canReceiveOrders?currentAvailability.profileLabel:undefined"
             :shortcuts="orderShortcuts" :wallet-visible="canOpenWorkerView||settlements.length>0"
             :identity-status="userIdentity?.status==='self_declared'?'已提交':'未填写'" :busy="busy"
             @select-role="selectWorkspace" @open-orders="openOrders" @onboarding="openOnboarding" @wallet="openWallet"
             @identity="openRealName" @security="openAccountSecurity" @help="openFlow('help')" @logout="logout"/>
-          <ClubHall v-else-if="workerView" :scope="hallScope" :orders="displayHall" :receiving="receiving" :busy="busy"
+          <ClubHall v-else-if="workerView&&identity.session" :scope="hallScope" :orders="displayHall" :receiving="receiving" :busy="busy"
             :unavailable-reason="receivingBlockReason(me)||undefined" @select-scope="hallScope=$event" @accept="action('accept',$event)"/>
           <ClubCatalog v-else :service-type="serviceType" :game-id="selectedGame" :search="search" :games="availableGames"
-            :products="displayProducts" :mini-program="isWeixinMiniProgram" @service="serviceType=$event" @game="selectedGame=$event"
+            :products="displayProducts" :mini-program="isWeixinMiniProgram" :icp-beian="icpBeian" @service="serviceType=$event" @game="selectedGame=$event"
             @search="search=$event" @book="book"/>
           </view>
         </scroll-view>

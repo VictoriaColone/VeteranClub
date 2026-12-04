@@ -7,8 +7,8 @@ server:
     max-http-form-post-size: 64KB
     max-swallow-size: 64KB
     threads:
-      max: 40
-      min-spare: 4
+      max: ${TOMCAT_MAX_THREADS:80}
+      min-spare: 8
 spring:
   application:
     name: norman-club
@@ -24,8 +24,8 @@ spring:
     username: ${DB_USERNAME:norman_app}
     password: ${DB_PASSWORD:}
     hikari:
-      maximum-pool-size: 8
-      minimum-idle: 2
+      maximum-pool-size: ${DB_POOL_MAX:16}
+      minimum-idle: ${DB_POOL_MIN_IDLE:4}
       connection-timeout: 5000
   flyway:
     enabled: true
@@ -97,6 +97,7 @@ club:
   sms-template: ${ALIYUN_SMS_TEMPLATE:}
   sms-outbox: ${SMS_OUTBOX:.local/sms-outbox.jsonl}
   sms-daily-limit: ${SMS_DAILY_LIMIT:200}
+  icp-beian: ${CLUB_ICP_BEIAN:}
   jobs-enabled: ${JOBS_ENABLED:true}
 logging:
   level:

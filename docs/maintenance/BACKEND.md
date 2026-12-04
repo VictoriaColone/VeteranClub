@@ -14,13 +14,22 @@
 | 数据库结构 | Flyway **V9**，2026-11-02云端已核验；迁移编号和产品版本独立 |
 | 配套手册 | [前端：页面与入口](FRONTEND.md) · [数据库：表与字段](DATABASE.md) |
 
-## 2026-11-03 后台内网隔离（VPN已部署并关闭旧管理入口）
+## 2026-12-04 备案后移除 VPN 与 Redis+Nginx+RDS 生产架构准备（1.0.1，未正式发布）
+
+- 移除仓库中的 `deploy/vpn/` WireGuard 网关脚本及 [deploy/nginx.conf](../../deploy/nginx.conf) 中的后台/员工会话 404 拦截规则；管理后台统一由同源 HTTPS 路径 `/admin/home` 承载，继续由后端员工密码、会话闲置超时、CSRF、登录限流与 IP 封禁保护。
+- 架构升级：
+  - **Redis**：除共享公共接单候选索引（`RedisPublicOrderIndex`）外，新增 [RedisRateLimiter.java](../../server/src/main/java/cn/normanclub/security/RedisRateLimiter.java)，在启用 `CLUB_REDIS_ENABLED=true` 时由 Redis Lua 原子固定窗口处理全站 API 与登录限流（键只保存 HMAC 摘要），分担 RDS 高频限流写事务；Redis 不可达时自动熔断 5 秒并降级回 MySQL `security_bucket`。
+  - **Nginx**：补齐上游 `keepalive` 与 `HTTP/1.1`，为 `/api/v1/players/events` SSE 单独配置关闭缓冲与 75 秒读取超时，启用 `gzip` 与静态资源缓存策略，并提供宿主机公网生产部署脚本 [setup-public.py](../../deploy/public/setup-public.py)（含服务器旧 VPN 服务与防火墙清理）。
+  - **RDS**：`application.yml` 默认 Hikari 连接池上限调整为 `DB_POOL_MAX=16`、Tomcat 线程上限 `TOMCAT_MAX_THREADS=80`；[deploy/compose.yml](../../deploy/compose.yml) 改为直连阿里云 RDS（`sslMode=VERIFY_IDENTITY`）与阿里云 Redis。
+- 接口与契约对齐：`GET /v1/products` 加入匿名可读白名单以支持公网首页免登录浏览官方商品；`GET /v1/club` 在配置 `CLUB_ICP_BEIAN` 时返回 `icpBeian` 备案号；[openapi.json](../../server/openapi.json) 移除已废弃的 `/v1/auth/staff/verify`，补充 `/v1/players/events` SSE 定义与公共只读接口匿名声明。
+
+## 2026-11-03 后台内网隔离（历史记录，已于 2026-12-04 下线）
 
 新增`deploy/vpn/admin_vpn.py`：在已核对的现有Ubuntu服务器安装独立WireGuard与后台HTTPS网关，按设备公钥分配唯一`/32`地址，支持立即撤销和状态检查。客户端只路由后台VPN地址；服务端只接受VPN接口到本机9443的流量并丢弃VPN转发，不授权SSH、RDS或其他内网资源。不修改业务API、数据库及既有账号角色。
 
 公网模板拒绝后台静态资源、管理API、员工登录及携带staff会话头的请求，包含重复头合并情形。云端切换脚本在已授权设备真实握手后才允许关闭旧入口，校验Nginx和用户端健康，失败恢复原入口；原SSH转发的用户端不受影响。独立后台网关使用可信HTTPS、精确Host/Origin、Secure Cookie、去除查询参数的日志，并保留原后端会话/CSRF/角色验证。当前仍是验收后端，生产迁移另需正式配置，不把VPN实现当作真实支付或正式发布。
 
-验证：10项隔离测试通过，含实际Nginx的编码路径/重复头拒绝、TLS和来源校验、Cookie及代理链验证、逐设备生命周期、网关证书复核、重载生效等待和失败回退；隔离测试未连接业务库。所有者授权后，云端已安装WireGuard、开放唯一UDP51820握手入口并登记当前Mac设备公钥；后台域名仅解析至VPN私网IP。独立HTTPS网关证书有效至2027-02-01，需人工DNS续签。所有者本人连接后已核对实际握手、Mac可信HTTPS及浏览器登录页，并完成cutover。旧8080/8088/preview:8443后台404，旧员工登录、管理API和staff会话请求404；VPN后台200、匿名管理API401，用户端云端页面/用户API200，公网TCP9443不可达。首次切换发现Nginx异步重载导致旧页面200误报，脚本已自动恢复旧入口；修复为最多10秒检查窗口后重新通过切换，未降低404/用户端健康要求。Windows尚待具体设备登记。详见[员工VPN手册](../STAFF-VPN.md)。产品保持1.0.1未正式发布，数据库仍V9。
+验证：10项隔离测试通过，含实际Nginx的编码路径/重复头拒绝、TLS和来源校验、Cookie及代理链验证、逐设备生命周期、网关证书复核、重载生效等待和失败回退；隔离测试未连接业务库。所有者授权后，云端已安装WireGuard、开放唯一UDP51820握手入口并登记当前Mac设备公钥；后台域名仅解析至VPN私网IP。独立HTTPS网关证书有效至2027-02-01，需人工DNS续签。所有者本人连接后已核对实际握手、Mac可信HTTPS及浏览器登录页，并完成cutover。旧8080/8088/preview:8443后台404，旧员工登录、管理API和staff会话请求404；VPN后台200、匿名管理API401，用户端云端页面/用户API200，公网TCP9443不可达。首次切换发现Nginx异步重载导致旧页面200误报，脚本已自动恢复旧入口；修复为最多10秒检查窗口后重新通过切换，未降低404/用户端健康要求。Windows尚待具体设备登记。原员工VPN手册已随 2026-12-04 公网备案上线移除。产品保持1.0.1未正式发布，数据库仍V9。
 
 ## 2026-11-02 钱包与微信收款技术准备（已同步云端内部验收，未开通真实渠道）
 
@@ -542,3 +551,7 @@ SSE 在实例内发送刷新信号，事务提交后每 300ms 合并，10 秒心
 增加普通商户 JSAPI 的环境变量映射，默认关闭。支付 OAuth 通过五分钟专用浏览器 Cookie 完成跨站返回，并保留数据库原会话的有效性校验。已有状态表继续保存摘要，无数据库迁移。本次准备未启用生产收款。
 
 后端 114 项测试通过，1 项可选 Redis 集成测试跳过。测试覆盖无法携带原登录 Cookie 的授权回调、错浏览器、会话撤销、状态重放，以及已签名和篡改的通知。本机验证关闭渠道拒绝预支付，商户接口尚未联调。
+
+### 2026-12-04 备案后移除 VPN 与 Redis+Nginx+RDS 架构准备
+
+移除 `deploy/vpn/` 与公网 Nginx 中的员工后台 404 隔离段，管理后台统一迁移至同源路径 `/admin/home`；新增 `RedisRateLimiter` 原子固定窗口限流（Redis 不可达时自动熔断 5 秒回退至 MySQL `security_bucket`），调优 RDS HikariCP 连接池与 Tomcat 线程上限；放开 `GET /v1/products` 匿名只读以支持公网首页商品浏览，增加 `CLUB_ICP_BEIAN` 备案号配置并同步 `openapi.json`（移除历史 `/v1/auth/staff/verify`、补充 `/v1/players/events` SSE 定义）。产品版本保持 1.0.1，未正式发布。

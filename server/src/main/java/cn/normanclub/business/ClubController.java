@@ -6,6 +6,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import cn.normanclub.common.ApiResponse;
 import cn.normanclub.common.ClubBrand;
+import cn.normanclub.config.ClubConfig;
 import cn.normanclub.security.Actor;
 import static cn.normanclub.business.Rows.map;
 import static cn.normanclub.common.ApiException.require;
@@ -13,9 +14,13 @@ import static cn.normanclub.common.ApiException.require;
 @RestController
 @RequestMapping("/v1")
 public class ClubController {
-    private final CatalogService catalog;private final OrderService orders;private final LedgerService ledger;
-    public ClubController(CatalogService catalog,OrderService orders,LedgerService ledger){this.catalog=catalog;this.orders=orders;this.ledger=ledger;}
-    @GetMapping("/club") ApiResponse<?> club(HttpServletRequest r){return ApiResponse.ok(map("name",ClubBrand.NAME,"commissionBps",2000,"unpaidTimeoutMinutes",10,"announcement","一起出发。下单前请确认游戏区服、任务目标或服务时长。"),r);}
+    private final CatalogService catalog;private final OrderService orders;private final LedgerService ledger;private final ClubConfig config;
+    public ClubController(CatalogService catalog,OrderService orders,LedgerService ledger,ClubConfig config){this.catalog=catalog;this.orders=orders;this.ledger=ledger;this.config=config;}
+    @GetMapping("/club") ApiResponse<?> club(HttpServletRequest r){
+        Map<String,Object> payload=map("name",ClubBrand.NAME,"commissionBps",2000,"unpaidTimeoutMinutes",10,"announcement","一起出发。下单前请确认游戏区服、任务目标或服务时长。");
+        if(!config.icpBeian.isEmpty())payload.put("icpBeian",config.icpBeian);
+        return ApiResponse.ok(payload,r);
+    }
     @GetMapping("/catalog/games") ApiResponse<?> games(HttpServletRequest r){return ApiResponse.ok(CatalogService.GAMES,r);}
     @GetMapping("/players") ApiResponse<?> players(@AuthenticationPrincipal Actor a,@RequestParam(required=false)String gameId,HttpServletRequest r){return ApiResponse.ok(catalog.profiles(a,gameId),r);}
     @GetMapping(value="/players/events",produces="text/event-stream") org.springframework.web.servlet.mvc.method.annotation.SseEmitter presence(@AuthenticationPrincipal Actor a,jakarta.servlet.http.HttpServletResponse response){response.setHeader("X-Accel-Buffering","no");return catalog.presence(a);}

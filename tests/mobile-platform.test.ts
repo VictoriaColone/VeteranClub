@@ -35,6 +35,7 @@ test('模拟接口和时间金额工具在没有 URL 与 Intl 的运行环境仍
   try{
     globalThis.URL=undefined as any;globalThis.Intl=undefined as any;
     const values=new Map<string,string>();const server=createMockServer({getItem:key=>values.get(key)||null,setItem:(key,value)=>{values.set(key,value);}});
+    assert.equal((server.dispatch('GET','/v1/products').data as unknown[]).length>0,true);
     const login=server.dispatch('POST','/v1/auth/mock-login',{role:'user'}).data as {token:string};
     assert.equal((server.dispatch('GET','/v1/products?scope=public',{},login.token).data as unknown[]).length>0,true);
     assert.equal(clubTime(Date.parse('2026-12-31T16:05:00Z')),'01/01 00:05');

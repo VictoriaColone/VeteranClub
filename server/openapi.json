@@ -1072,122 +1072,6 @@
         "security": []
       }
     },
-    "/v1/auth/staff/verify": {
-      "post": {
-        "summary": "TOTP 验证／首次绑定",
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "参数校验",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "认证失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "无权限或封禁",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态／并发冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "频率限制",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "渠道未配置或不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "X-Session-Audience",
-            "in": "header",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "user",
-                "staff"
-              ],
-              "default": "user"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "challengeToken": {
-                    "type": "string"
-                  },
-                  "code": {
-                    "type": "string",
-                    "pattern": "^[0-9]{6}$"
-                  }
-                },
-                "required": [
-                  "challengeToken",
-                  "code"
-                ]
-              }
-            }
-          }
-        },
-        "security": []
-      }
-    },
     "/v1/auth/session": {
       "get": {
         "summary": "当前会话",
@@ -1752,7 +1636,8 @@
               "default": "public"
             }
           }
-        ]
+        ],
+        "security": []
       }
     },
     "/v1/applications": {
@@ -9022,6 +8907,44 @@
           },
           "503": {
             "description": "渠道未配置或不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/players/events": {
+      "get": {
+        "summary": "成员状态变更通知（SSE）",
+        "description": "向已登录用户推送 presence 刷新信号与 10 秒心跳，连接最长保持 55 秒后由客户端自动重连。",
+        "responses": {
+          "200": {
+            "description": "SSE 事件流",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "连接数过多或频率限制",
             "content": {
               "application/json": {
                 "schema": {

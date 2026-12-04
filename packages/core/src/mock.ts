@@ -106,13 +106,18 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       const identities:Record<Role, Omit<Session,'token'|'role'>>={user:{userId:'u-boss',name:'林序',playerId:'p0'},boss:{userId:'u-boss',name:'林序'},player:{userId:'u-player',name:'岚',playerId:'p1'},admin:{userId:'u-admin',name:'陈安'},customer_service:{userId:'u-cs',name:'许知'},finance:{userId:'u-finance',name:'沈禾'}};
       let identity=identities[body.role as Role];if(body.role==='user'&&body.accountId){const p=db.players.find(p=>p.userId===body.accountId);check(p,'演示账号不存在');identity={userId:p.userId,name:p.name,playerId:p.id};}const profile=db.players.find(p=>p.userId===identity.userId);const session:Session={token:id('mock-'),role:body.role,...identity,playerId:profile?.id};db.sessions.push(session);db.sessions=db.sessions.slice(-100);save(db);return {code:0,message:'模拟登录成功',data:session,requestId:id('req-')};
     }
+    if(route==='/v1/catalog/games'&&method==='GET')return {code:0,message:'ok',data:db.games,requestId:id('req-')};
+    if(route==='/v1/club'&&method==='GET')return {code:0,message:'ok',data:db.settings,requestId:id('req-')};
+    if(route==='/v1/products'&&method==='GET'){
+      const scope=q.get('scope');
+      check(!scope||scope==='public','只支持查询平台商品');
+      return {code:0,message:'ok',data:db.products!.filter(product=>product.active).sort((a,b)=>b.createdAt-a.createdAt),requestId:id('req-')};
+    }
     const s=db.sessions.find(v=>v.token===token);check(s,'请先登录演示账号',401);const profile=db.players.find(p=>p.userId===s.userId);if(!isStaff(s.role))s.playerId=profile?.id;
     if(route==='/v1/auth/logout'&&method==='POST'){db.sessions=db.sessions.filter(v=>v.token!==token);save(db);data=null;}
     else if(route==='/v1/auth/contact'&&method==='GET'){check(!isStaff(s.role),'请使用用户账号操作',403);data={userId:s.userId,phone:''};}
     else if(route==='/v1/account/identity'&&method==='GET'){check(!isStaff(s.role),'请使用用户账号操作',403);data=demoIdentity(db,s.userId);}
     else if(route==='/v1/account/identity'&&method==='POST'){throw new ApiError(403,'本地体验模式不接收真实证件，请在服务器用户端填写');}
-    else if(route==='/v1/catalog/games'&&method==='GET')data=db.games;
-    else if(route==='/v1/club'&&method==='GET')data=db.settings;
     else if(route==='/v1/players'&&method==='GET'){data=db.players.filter(p=>(isStaff(s.role)||p.approved||p.userId===s.userId)&&(!q.get('gameId')||p.gameIds.includes(q.get('gameId')!))).map(p=>({...p,busy:db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))}));}
     else if(route==='/v1/admin/users'&&method==='GET'){
       check(isStaff(s.role),'无权查看用户资料',403);
@@ -120,11 +125,6 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       // Older demo orders may predate a separate user profile.
       for(const o of db.orders)if(!users.has(o.bossId))users.set(o.bossId,{id:o.bossId,name:o.bossName,playerId:''});
       data=Array.from(users.values());
-    }
-    else if(route==='/v1/products'&&method==='GET'){
-      const scope=q.get('scope');
-      check(!scope||scope==='public','只支持查询平台商品');
-      data=db.products!.filter(product=>product.active).sort((a,b)=>b.createdAt-a.createdAt);
     }
     else if(route==='/v1/orders/grab'&&method==='POST'){
       check(profile&&!isStaff(s.role),'请使用用户账号抢单',403);check(['hourly','escort'].includes(body.serviceType),'请选择订单类型');check(profile.available,'平台暂未开启接单，请联系平台');check(profile.approved&&profile.qualifications.includes(body.serviceType),'请先通过对应类型考核',403);if(body.gameId)check(canServe(profile,body.serviceType,body.gameId),'尚未取得该游戏的接单资格',403);check(!db.orders.some(o=>orderMembers(o).some(m=>m.playerId===profile.id)&&['accepted','serving','confirming'].includes(o.status)),'你还有未完成订单，请先完成当前服务');

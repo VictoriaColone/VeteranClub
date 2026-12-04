@@ -11,7 +11,9 @@ if(existsSync(local))for(const line of readFileSync(local,'utf8').split(/\r?\n/)
 const tools=resolve(root,'artifacts/backend-tools');
 const javaVersion=spawnSync(env.JAVA_HOME?resolve(env.JAVA_HOME,'bin/java'):'java',['-version'],{encoding:'utf8'});
 const major=Number((javaVersion.stderr||javaVersion.stdout||'').match(/version "(\d+)/)?.[1]||0);
-if(major<21&&existsSync(tools)){
+if(major<21&&existsSync('/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/java')){
+  env.JAVA_HOME='/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home';
+}else if(major<21&&existsSync(tools)){
   const bundled=readdirSync(tools).find(name=>name.startsWith('jdk-21.')&&existsSync(resolve(tools,name,'Contents/Home/bin/java')));
   if(bundled)env.JAVA_HOME=resolve(tools,bundled,'Contents/Home');
 }

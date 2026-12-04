@@ -10,7 +10,7 @@ public class ClubConfig {
     public final boolean development, cookieSecure, jobsEnabled;
     public final byte[] encryptionKey, hashKey;
     public final List<String> allowedOrigins, trustedProxies;
-    public final String smsProvider, smsSign, smsTemplate, smsOutbox;
+    public final String smsProvider, smsSign, smsTemplate, smsOutbox, icpBeian;
     public final int smsDailyLimit;
     public ClubConfig(Environment env) {
         development = env.getProperty("club.development", Boolean.class, false);
@@ -24,6 +24,9 @@ public class ClubConfig {
         smsSign = env.getProperty("club.sms-sign", ""); smsTemplate = env.getProperty("club.sms-template", "");
         smsOutbox = env.getProperty("club.sms-outbox", ".local/sms-outbox.jsonl");
         smsDailyLimit = env.getProperty("club.sms-daily-limit", Integer.class, 200);
+        icpBeian = env.getProperty("club.icp-beian", "").trim();
+        if (icpBeian.length() > 80 || icpBeian.chars().anyMatch(c -> Character.isISOControl(c) || c == '<' || c == '>'))
+            throw new IllegalStateException("CLUB_ICP_BEIAN 格式无效");
         if (!development && (!cookieSecure || smsProvider.equals("outbox")))
             throw new IllegalStateException("正式环境要求 HTTPS、安全 Cookie，且禁止本地短信收件箱");
         if (allowedOrigins.isEmpty() || allowedOrigins.stream().anyMatch(s -> !origin(s))) throw new IllegalStateException("ALLOWED_ORIGINS 必须为完整且明确的来源，不得含路径、通配符或用户信息；正式环境仅限 HTTPS");
