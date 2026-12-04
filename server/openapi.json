@@ -8833,7 +8833,7 @@
     "/v1/payments/wechat/authorize": {
       "post": {
         "summary": "公众号JSAPI授权：绑定登录会话的一次性state",
-        "description": "仅Cookie H5；未配置503；返回authorized或固定微信授权域名url；不接受客户端openid。",
+        "description": "仅 Cookie H5。发起授权时返回固定微信授权域名，并设置短时浏览器 Cookie。支付渠道未配置时返回 503。",
         "responses": {
           "200": {
             "description": "成功",
@@ -8958,12 +8958,17 @@
     "/v1/payments/wechat/oauth/callback": {
       "get": {
         "summary": "公众号OAuth回调：同一用户/会话的一次性state换加密openid",
-        "security": [
-          {
-            "UserCookie": []
-          }
-        ],
+        "description": "校验短时浏览器 Cookie、一次性 state 和发起授权的活跃用户会话。跨站支付回调可在原 Strict 登录 Cookie 未发送时完成校验。",
+        "security": [],
         "parameters": [
+          {
+            "name": "norman-wechat-pay-browser",
+            "in": "cookie",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "state",
             "in": "query",
@@ -8975,7 +8980,7 @@
           {
             "name": "code",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -8983,7 +8988,7 @@
         ],
         "responses": {
           "303": {
-            "description": "固定正式域名用户支付页，不含code/state"
+            "description": "回到固定支付页，清除浏览器授权 Cookie。地址仅包含订单标识和可选重试状态。"
           },
           "400": {
             "description": "参数校验",

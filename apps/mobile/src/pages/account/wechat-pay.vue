@@ -1,58 +1,233 @@
 <script setup lang="ts">
-import {computed,ref,onUnmounted,watch} from 'vue';
-import {onLoad,onShow,onHide,onResize} from '@dcloudio/uni-app';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { onHide, onLoad, onResize, onShow } from '@dcloudio/uni-app';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
-import {api,httpMode,useIdentity} from '../../store';
-import {accountHeaderStyle,accountPageStyle,getPlatformLayout,isWeixinMiniProgram} from '../../services/platform';
-import {CLUB_NAME,money,type Order,type PaymentAttempt} from '@stellar/core';
-const identity=useIdentity(),layout=ref(getPlatformLayout()),order=ref<Order|null>(null);
-const pageStyle=computed(()=>accountPageStyle(layout.value)),headerStyle=computed(()=>accountHeaderStyle(layout.value));
-const message=ref(isWeixinMiniProgram?'小程序微信支付尚未开通，当前不会扣款。':'正在检查支付状态…');
-const enabled=ref(false),busy=ref(false),wechat=ref(false);
-let orderId='',active=false,revision=0,timer:ReturnType<typeof setTimeout>|undefined;
-function back(){uni.navigateBack({fail:()=>uni.reLaunch({url:'/pages/index/index'})});}
-function stop(){active=false;revision++;clearTimeout(timer);}
-async function load(){
- // #ifdef H5
- const version=++revision;try{if(httpMode)await identity.restore();if(!identity.session)throw new Error('请先返回首页登录');
- const [value,channels]=await Promise.all([api.order(orderId),api.paymentChannels()]);if(version!==revision||!active)return;order.value=value;enabled.value=httpMode&&channels.some(c=>c.channel==='wechat'&&c.enabled);
- message.value=value.status!=='unpaid'?(value.status==='cancelled'?'订单已关闭':'服务端已确认收款'):!enabled.value?'微信支付尚未开通，当前不会收款。订单超时后自动关闭。':!wechat.value?'请在微信中打开用户端后付款。':'收款方：'+CLUB_NAME+'所属经营主体，付款金额以当前订单为准。';
- }catch(e){if(version===revision)message.value=e instanceof Error?e.message:'支付状态查询失败';}
- // #endif
-}
-async function pay(){
- // #ifdef H5
- if(busy.value||!order.value||!wechat.value||!enabled.value)return;busy.value=true;const owner=identity.session?.userId;
- try{const authorization=await api.authorizeWechat(orderId);
- if(!authorization.authorized){const url=new URL(authorization.url||'');if(url.origin!=='https://open.weixin.qq.com'||url.pathname!=='/connect/oauth2/authorize')throw new Error('微信授权地址无效');window.location.assign(url.href);return;}
- let attempt=(await api.paymentAttempts(orderId)).find(p=>['creating','pending','unknown'].includes(p.status));
- if(!attempt)attempt=await api.createPayment(orderId,'wechat');
- for(let i=0;i<20&&active&&owner===identity.session?.userId&&attempt.status==='creating';i++){message.value='正在准备微信支付…';await new Promise(resolve=>setTimeout(resolve,1000));attempt=await api.payment(attempt.id);}
- if(!active||owner!==identity.session?.userId)return;
- if(attempt.status==='paid'){await load();return;}if(attempt.status!=='pending'||!attempt.clientParams)throw new Error('支付结果仍在确认，请稍后查询，勿重复付款');
- await invoke(attempt);message.value='正在等待服务端确认支付结果…';await load();
- }catch(e){if(owner===identity.session?.userId)message.value=e instanceof Error?e.message:'微信支付暂不可用';}finally{busy.value=false;}
- // #endif
-}
-async function invoke(attempt:PaymentAttempt){
- // #ifdef H5
- const bridge=(window as any).WeixinJSBridge;if(!bridge?.invoke)throw new Error('微信支付环境尚未就绪，请稍后重试');
- const p=attempt.clientParams!;if(p.signType!=='RSA'||typeof p.package!=='string'||!p.package.startsWith('prepay_id='))throw new Error('支付参数无效');
- await new Promise<void>((resolve,reject)=>{const timeout=setTimeout(()=>reject(new Error('支付结果未确认，请查询订单状态')),120000);bridge.invoke('getBrandWCPayRequest',p,(result:{err_msg?:string})=>{clearTimeout(timeout);result.err_msg==='get_brand_wcpay_request:ok'?resolve():reject(new Error(result.err_msg==='get_brand_wcpay_request:cancel'?'已取消支付，可稍后继续':'支付结果未确认，请查询订单状态'));});});
- // #endif
-}
-function schedule(){clearTimeout(timer);if(active)timer=setTimeout(async()=>{if(!busy.value)await load();schedule();},5000);}
-onLoad(options=>{orderId=options?.orderId||'';});
-onShow(()=>{
- layout.value=getPlatformLayout();
- // #ifdef H5
- active=true;
- wechat.value=/MicroMessenger/i.test(navigator.userAgent);
- void load();schedule();
- // #endif
+import { ApiError, CLUB_NAME, money, type Order } from '@stellar/core';
+import { api, httpMode, useIdentity } from '../../store';
+import { accountHeaderStyle, accountPageStyle, getPlatformLayout, isWeixinMiniProgram } from '../../services/platform';
+import { currentWechatLoginChannel, openWechatOAuth } from '../../services/wechat-login';
+import { invokeWechatPay, waitForWechatPayBridge, wechatOrderPaymentMessage, type WechatPayBridge } from '../../services/wechat-jsapi-payment';
+
+const identity = useIdentity();
+const layout = ref(getPlatformLayout());
+const order = ref<Order | null>(null);
+const enabled = ref(false);
+const busy = ref(false);
+const checking = ref(false);
+const wechat = ref(false);
+const feedback = ref('');
+const queryError = ref('');
+const loginRequired = '请先返回首页登录，再发起支付。';
+const awaitingPayment = '正在等待服务端确认支付结果…';
+const paymentUncertain = '支付结果尚未确认，请稍后查询，勿重复付款。';
+const pageStyle = computed(() => accountPageStyle(layout.value));
+const headerStyle = computed(() => accountHeaderStyle(layout.value));
+const canPay = computed(() => !busy.value && !checking.value && enabled.value && wechat.value && order.value?.status === 'unpaid');
+const message = computed(() => {
+  if (isWeixinMiniProgram) return '小程序微信支付尚未开通，当前不会扣款。';
+  const paymentMessage = order.value && wechatOrderPaymentMessage(order.value);
+  if (paymentMessage) return paymentMessage;
+  if (queryError.value) return queryError.value;
+  if (feedback.value) return feedback.value;
+  if (!order.value || checking.value) return '正在检查支付状态…';
+  if (!enabled.value) return '微信支付尚未开通，当前不会收款。订单超时后自动关闭。';
+  if (!wechat.value) return '请在微信中打开用户端后付款。';
+  return `收款方为${CLUB_NAME}所属经营主体，付款金额以当前订单为准。`;
 });
-onResize(()=>{layout.value=getPlatformLayout();});
-onHide(stop);onUnmounted(stop);watch(()=>identity.session?.userId,()=>{order.value=null;});
+
+let orderId = '';
+let page: AbortController | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let suspended = false;
+
+function stop() {
+  page?.abort();
+  page = undefined;
+  clearTimeout(timer);
+  busy.value = false;
+  checking.value = false;
+}
+
+function back() {
+  stop();
+  uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/index/index' }) });
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiError && error.code === 401) {
+    identity.clear();
+    return loginRequired;
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+async function load() {
+  // #ifdef H5
+  const signal = page?.signal;
+  if (!signal || checking.value) return;
+  if (!orderId) {
+    queryError.value = '订单信息无效，请从订单页重新进入。';
+    return;
+  }
+  checking.value = true;
+  try {
+    if (httpMode && !identity.session) await identity.restore();
+    if (signal.aborted) return;
+    const owner = identity.session?.userId;
+    if (!owner) throw new Error(loginRequired);
+    const value = await api.order(orderId);
+    if (signal.aborted) return;
+    if (value.bossId !== owner) throw new Error('仅下单账号可以查询订单付款。');
+    order.value = value;
+    if (httpMode && value.status === 'unpaid') {
+      const channels = await api.paymentChannels();
+      if (signal.aborted) return;
+      enabled.value = channels.some(channel => channel.channel === 'wechat' && channel.enabled);
+    }
+    queryError.value = '';
+  } catch (error) {
+    if (signal.aborted) return;
+    enabled.value = false;
+    queryError.value = errorMessage(error, '支付状态查询失败，请稍后重试。');
+  } finally {
+    if (!signal.aborted) checking.value = false;
+  }
+  // #endif
+}
+
+function waitForAttempt(signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const finish = () => {
+      clearTimeout(pause);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const pause = setTimeout(finish, 1_000);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+async function pay() {
+  // #ifdef H5
+  const signal = page?.signal;
+  if (!signal || !canPay.value || !order.value || order.value.bossId !== identity.session?.userId) return;
+  busy.value = true;
+  feedback.value = '正在准备微信支付…';
+  try {
+    const authorization = await api.authorizeWechat(orderId);
+    if (signal.aborted) return;
+    if (!authorization.authorized) {
+      feedback.value = '';
+      openWechatOAuth(authorization.url || '');
+      return;
+    }
+
+    const bridge = await waitForWechatPayBridge(
+      () => (window as Window & { WeixinJSBridge?: WechatPayBridge }).WeixinJSBridge,
+      document,
+      signal,
+    );
+    if (signal.aborted) return;
+    const attempts = await api.paymentAttempts(orderId);
+    if (signal.aborted) return;
+    if (attempts.some(attempt => attempt.status === 'paid')) {
+      feedback.value = awaitingPayment;
+      await load();
+      return;
+    }
+    let attempt = attempts.find(item => ['creating', 'pending', 'unknown'].includes(item.status));
+    if (attempt && attempt.channel !== 'wechat') throw new Error(paymentUncertain);
+    if (!attempt) attempt = await api.createPayment(orderId, 'wechat');
+    for (let i = 0; i < 20 && attempt.status === 'creating' && !signal.aborted; i++) {
+      await waitForAttempt(signal);
+      if (signal.aborted) return;
+      attempt = await api.payment(attempt.id);
+    }
+    if (signal.aborted) return;
+    if (attempt.status === 'paid') {
+      feedback.value = awaitingPayment;
+    } else {
+      if (attempt.status !== 'pending' || !attempt.clientParams) throw new Error(paymentUncertain);
+      feedback.value = awaitingPayment;
+      const result = await invokeWechatPay(bridge, attempt.clientParams, signal);
+      if (signal.aborted) return;
+      if (result === 'cancelled') feedback.value = '已取消支付，可稍后继续。';
+      if (result === 'uncertain') feedback.value = paymentUncertain;
+    }
+    await load();
+  } catch (error) {
+    if (!signal.aborted) feedback.value = errorMessage(error, '微信支付暂不可用，请稍后重试。');
+  } finally {
+    if (!signal.aborted) busy.value = false;
+  }
+  // #endif
+}
+
+function schedule(signal: AbortSignal) {
+  if (signal.aborted) return;
+  timer = setTimeout(async () => {
+    if (!signal.aborted && orderId && identity.session && (!order.value || order.value.status === 'unpaid')) {
+      if (!busy.value) await load();
+      schedule(signal);
+    }
+  }, 5_000);
+}
+
+function start() {
+  stop();
+  page = new AbortController();
+  const { signal } = page;
+  void load().then(() => schedule(signal));
+}
+
+function suspendPage() {
+  suspended = !!page;
+  stop();
+}
+
+function resumePage(event: PageTransitionEvent) {
+  if (event.persisted && suspended) start();
+  suspended = false;
+}
+
+onLoad(options => {
+  const requestedOrder = options?.orderId;
+  if (typeof requestedOrder === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(requestedOrder)) orderId = requestedOrder;
+  if (options?.wechatPayAuth === 'expired') feedback.value = '微信支付授权已过期，请重新点击微信支付。';
+  if (options?.wechatPayAuth === 'failed') feedback.value = '微信支付授权未完成，请重新点击微信支付。';
+});
+onShow(() => {
+  layout.value = getPlatformLayout();
+  // #ifdef H5
+  wechat.value = currentWechatLoginChannel(false) === 'h5';
+  if (!page) start();
+  // #endif
+});
+onResize(() => { layout.value = getPlatformLayout(); });
+onHide(stop);
+onMounted(() => {
+  // #ifdef H5
+  window.addEventListener('pagehide', suspendPage);
+  window.addEventListener('pageshow', resumePage);
+  // #endif
+});
+onUnmounted(() => {
+  stop();
+  // #ifdef H5
+  window.removeEventListener('pagehide', suspendPage);
+  window.removeEventListener('pageshow', resumePage);
+  // #endif
+});
+watch(() => identity.session?.userId, (owner, previous) => {
+  if (!previous) return;
+  const visible = !!page;
+  stop();
+  order.value = null;
+  enabled.value = false;
+  queryError.value = '';
+  feedback.value = owner ? '' : loginRequired;
+  if (visible && owner) start();
+}, { flush: 'sync' });
 </script>
 <template>
   <view class="account-subpage" :style="pageStyle">
@@ -72,8 +247,8 @@ onHide(stop);onUnmounted(stop);watch(()=>identity.session?.userId,()=>{order.val
           <view class="account-subpage-feedback" role="status">{{message}}</view>
         </view>
         <view class="account-subpage-action payment-actions" v-if="!isWeixinMiniProgram">
-          <button hover-class="club-pressed" v-if="order?.status==='unpaid'" class="primary full" :disabled="busy||!enabled||!wechat" @tap="pay">{{busy?'请稍候…':'微信支付'}}</button>
-          <button hover-class="club-pressed" class="secondary full" :disabled="busy" @tap="load">查询支付结果</button>
+          <button hover-class="club-pressed" v-if="order?.status==='unpaid'" class="primary full" :disabled="!canPay" @tap="pay">{{busy?'请稍候…':'微信支付'}}</button>
+          <button hover-class="club-pressed" class="secondary full" :disabled="busy||checking" @tap="load">查询支付结果</button>
         </view>
       </view>
     </scroll-view>

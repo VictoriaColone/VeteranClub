@@ -50,14 +50,18 @@
 | POST /v1/admin/withdrawals/{id}/bank | password；仅approved/processing，临时返回完整付款账户并审计 |
 | POST /v1/admin/withdrawals/{id}/{action} | approve/reject/start/paid/not-paid；password、note必填；paid另需reference、confirm；not-paid需confirm |
 | GET /v1/orders/{id}/payment-attempts | 仅下单本人恢复已有支付尝试，防止刷新后重复创建 |
-| POST /v1/payments/wechat/authorize | Cookie用户，orderId；返回授权地址或已绑定，禁止Bearer/小程序 |
-| GET /v1/payments/wechat/oauth/callback | 同一Cookie会话、一次性5分钟state，code换openid，303固定站内回跳；仅该顶层导航放行跨站浏览器元信息，仍验证认证及state |
+| POST /v1/payments/wechat/authorize | 已登录网页用户传入 orderId。返回已授权状态，或返回微信授权地址并设置 5 分钟专用浏览器 Cookie |
+| GET /v1/payments/wechat/oauth/callback | 微信顶层导航回跳。用专用 Cookie 和一次性 state 校验原会话与订单，服务端换取 OpenID，303 返回固定站内支付页 |
 
 ### 微信支付适配
 
 官方Java SDK 0.2.17；公众号JSAPI预下单、支付通知验签解密、主动查单、关单及退款查询/申请已编码。32位支付尝试号作为out_trade_no；原支付金额/商户/app/币种/交易号全部服务端核验，客户端无权传金额或openid。回调仅验签成功后处理，校验时间戳±300秒及事件类型；去重、迟到付款、重复付款进入现有补偿任务，绝不凭前端结果把订单标记已付款。退款使用稳定out_refund_no，结果不明保持处理中。渠道正常返回PROCESSING时每分钟轮询、不消耗网络异常重试次数；连续8次异常后任务failed等待人工核对和恢复，钱包仍冻结，不自行认定失败或退款成功。渠道CLOSED/ABNORMAL也进入异常核对，禁止自动解冻。
 
-配置默认`club.wechat.enabled=false`，既不读取支付密钥也不调用渠道。启用需正式HTTPS标准443域名、非development、可信Origin，以及商户号、同主体认证服务号AppID/AppSecret、商户私钥/证书序列、微信支付公钥ID及公钥、APIv3密钥；配置缺失启动失败。openid服务器加密保存，OAuth state只保存摘要并绑定用户、会话及订单，消费后不可重放。密钥从绝对路径文件读取，不放Git、前端或聊天。完整配置及启用前联调见[钱包上线说明](../WALLET-PAYMENTS.md)。2026-11-02所有者确认已有商户号，但同主体认证服务号和JSAPI权限尚未完成，具体商户标识及权限未核验；**未完成真实支付、退款或银行到账联调，不能正式收款**。当前acceptance包要求development和本机来源，不能直接在该包开启真实微信支付；需使用普通生产构建与公网HTTPS配置。
+`CLUB_WECHAT_ENABLED` 默认关闭，服务端通过 `application.yml` 将 `CLUB_WECHAT_*` 映射为 `club.wechat.*`。外置 Spring 配置仍可直接设置这些属性。启用时需要非开发环境、安全 Cookie、在允许来源列表中的正式 HTTPS 域名、已关联的认证服务号 AppID、商户号与证书序列，以及受保护的私钥、微信支付公钥与 ID、APIv3 密钥和服务号 AppSecret 文件。配置不完整时拒绝启动。主机配置参考 [server/.env.example](../../server/.env.example) 和 [钱包上线说明](../WALLET-PAYMENTS.md)。
+
+支付 OAuth 的一次性 state 与 `norman-wechat-pay-browser` 专用 Cookie 共同生成数据库摘要，记录绑定至用户、原会话和订单。该 Cookie 使用 `Secure`、`HttpOnly`、`SameSite=Lax`，限定在回调路径，5 分钟失效。微信跨站顶层返回时即使请求未带普通 `SameSite=Strict` 登录 Cookie，也必须凭专用 Cookie 匹配 state，并核验原数据库会话仍有效。持久化加密 OpenID 前再次核对账号及会话。处理后的 303 回跳会清除专用 Cookie。
+
+网页登录后从微信内置浏览器调起 `WeixinJSBridge` 的 `getBrandWCPayRequest`，客户端反馈用于刷新支付状态，正式收款由服务端查单与验签通知确认。经营方反馈个体工商户商户号已开立。经营类目、JSAPI 权限、认证服务号 AppID 及绑定仍待核验，支付凭证和正式 HTTPS 尚未就绪。验收部署保留模拟渠道，真实启用走普通生产构建。[JSAPI 开发准备](https://pay.wechatpay.cn/doc/v3/merchant/4015423216) · [JSAPI 开发指引](https://pay.wechatpay.cn/doc/v3/merchant/4012791870)
 
 
 ## 版本与文档维护约定
@@ -124,7 +128,7 @@ flowchart LR
 | Redis / 消息队列 | Redis 已在本地代码接入，可配置公共单 ID 缓存；云端仍使用进程缓存。限流、会话和任务继续存放在 MySQL，SSE 在进程内发送 |
 | 用户登录 | 短信、密码和两端微信登录已实现，实际微信授权待配置。当前验收使用固定体验用户 |
 | 管理登录 | 真实账号密码，当前使用 `norman_app_manager`；不需要验证器；旧三个员工演示账号已清理且不会自动重建 |
-| 收款、退款 | 普通包的微信/支付宝适配器未接入，返回 503；验收包有独立模拟渠道，不能产生真实资金流 |
+| 收款、退款 | 普通包已实现微信内网页 JSAPI 与退款适配，当前真实开关关闭。支付宝仍为预留，验收包使用独立模拟渠道 |
 | 自动结算 | 订单确认后自动记账、生成转账待办；尚未完成真实向成员打款 |
 | 正式发布 | 尚无正式发布版本；当前私有验收地址不是公网生产站点 |
 
@@ -282,17 +286,17 @@ stateDiagram-v2
 
 订单用数据库行锁和 `version` 条件更新；成员容量用 `busy_slot.player_id` 主键约束。负责人和副手都占容量。完成后释放 busy_slot，若原 `available=true` 则显示恢复接单中；被平台设为 false 的成员不会被订单完成自动启用。成员没有修改 available 的权限，空闲和忙碌时调用旧状态写接口均返回403。
 
-## 接口目录：支付与退款预留
+## 支付与退款接口
 
 | 方法与路径 | 身份 / 参数 | 当前作用 |
 |---|---|---|
-| `GET /v1/payments/channels` | 匿名可读 | 返回 channel/enabled/message；wechat、alipay 当前均 false |
+| `GET /v1/payments/channels` | 匿名可读 | 返回 channel/enabled/message。普通包的微信渠道默认关闭，支付宝保留预留占位 |
 | `POST /v1/orders/{id}/payment-attempts` | 下单人；`channel` + 幂等键 | 渠道接入后创建 creating 支付尝试；复核商品和入驻、禁止重复未决支付；未配置时 503 |
 | `GET /v1/payments/{id}` | 支付人/员工 | 查询状态、金额和客户端调起参数 `clientParams` |
 | `POST /v1/payments/notify/wechat` | 渠道；原始 body + 请求头 | 交给适配器验签；再校验商户、金额、币种、交易号、通知事件唯一性 |
 | `POST /v1/payments/notify/alipay` | 同上 | 成功响应 `success`；微信成功响应 SUCCESS JSON；不是前端支付确认接口 |
 
-`PaymentGateway` 定义 create/query/close/verify/refund 边界，`PaymentPorts.Unconfigured` 是当前正式包的实现。接口框架、落库、防重和补偿任务已经存在，但没有真实微信/支付宝 SDK 实现。只配置一个开关不能让它变成可收款系统。
+`PaymentGateway` 定义 create/query/close/verify/refund。微信普通商户渠道由 `WechatGateway` 使用官方 APIv3 SDK 处理，支付宝使用 `PaymentPorts.Unconfigured`。微信实际收款还依赖商户权限、账号绑定、正式站点和凭证配置。
 
 收款成功→waiting；已取消订单迟到收款记 `late_paid`，重复收款记 `duplicate_paid`，进入 `PAYMENT_EXCEPTION` 待人工/后续渠道补偿，不重新放入公共池。退款批准不等于渠道已退，须退款任务确认后才写 refunded。
 
@@ -378,7 +382,7 @@ SSE 在实例内发送刷新信号，事务提交后每 300ms 合并，10 秒心
 | 配置 | 默认20%，支持管理员按成员调整；待支付10分钟；没有俱乐部设置写 API；游戏目录为代码常量 |
 | 商品维护 | 平台目录通过数据库维护 |
 | 订单/账号删除 | 没有业务 HTTP 删除入口；既往指定数据清理由人工核对后事务执行，不是公开产品能力 |
-| 待接入 | 真实短信发送配置、真实支付/退款/转账、对账、收款人绑定、退款冲账、实时客服/图片上传、生产环境监控与正式验收 |
+| 待接入 | 真实短信配置、微信收款及退款启用与联调、银行付款、对账、实时客服、图片上传、生产监控与正式验收 |
 
 | 修改目标 | 代码入口 |
 |---|---|
@@ -532,3 +536,9 @@ SSE 在实例内发送刷新信号，事务提交后每 300ms 合并，10 秒心
 ### 2026-11-28 品牌名称更正
 
 `GET /v1/club`、平台商品展示、新用户默认欢迎语和新支付描述使用「君茂竞技」。读取官方目录时兼容此前使用的品牌名称。
+
+### 2026-11-30 微信内网页支付配置
+
+增加普通商户 JSAPI 的环境变量映射，默认关闭。支付 OAuth 通过五分钟专用浏览器 Cookie 完成跨站返回，并保留数据库原会话的有效性校验。已有状态表继续保存摘要，无数据库迁移。本次准备未启用生产收款。
+
+后端 114 项测试通过，1 项可选 Redis 集成测试跳过。测试覆盖无法携带原登录 Cookie 的授权回调、错浏览器、会话撤销、状态重放，以及已签名和篡改的通知。本机验证关闭渠道拒绝预支付，商户接口尚未联调。

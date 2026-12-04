@@ -32,9 +32,9 @@ flowchart LR
 
 由经营方申请并获批：个体工商户微信支付普通商户号、适合实际业务的类目、同主体认证服务号及关联AppID、公众号网页授权权限、正式域名ICP备案/HTTPS及可公开接收通知的服务。不得假定预览SSH域名可用于正式回调。
 
-### 2026-11-02 商户准备进度
+### 2026-11-30 商户准备进度
 
-所有者已确认拥有商户号，但尚无同主体认证服务号，JSAPI支付权限尚未完成；商户号具体标识、账号类型、获批经营类目及产品权限未核验。不能将“已有商户号”记为“真实收款已开通”。ICP备案最新结果仍待核实。
+经营方反馈已开立个体工商户微信支付商户号。当前仍待核验获批经营类目、JSAPI 支付权限、认证服务号 AppID 和商户号绑定。APIv3 密钥等支付凭证文件尚未注入，备案、正式公网 HTTPS 和通知接收也尚未核验。真实收款开关仍为关闭，尚未执行实单收款或退款。
 
 1. 在微信商户平台“账户中心 → 商户信息”查看商户号；确认主体与实际经营主体一致。
 2. 在微信公众平台注册同主体服务号并完成微信认证；认证后在“设置与开发 → 开发接口管理 → 基本配置”查看开发者ID（AppID）。这是服务号AppID，不是小程序AppID或DCloud AppID。
@@ -44,11 +44,13 @@ flowchart LR
 
 官方路径依据：[开发必要参数](https://pay.wechatpay.cn/doc/v3/merchant/4013070756)、[已有商户申请JSAPI权限](https://pay.wechatpay.cn/doc/v3/merchant/4012791854)、[JSAPI开发准备](https://pay.wechatpay.cn/doc/v3/merchant/4015423216)。
 
-现有微信内 H5 公众号 JSAPI 适配保持默认关闭。普通个体工商户的产品权限与外部浏览器 H5 支付不同。[普通商户接入权限](https://pay.wechatpay.cn/doc/v3/merchant/4015459054) · [JSAPI 开发准备](https://pay.wechatpay.cn/doc/v3/merchant/4015423216)
+普通个体工商户可以申请微信内浏览器的公众号 JSAPI 支付权限。君茂竞技的这一适配使用微信支付 APIv3。网页授权域名在微信公众平台配置，支付页目录在微信支付商户平台配置，两项都须通过审核或配置校验。[普通商户接入权限](https://pay.wechatpay.cn/doc/v3/merchant/4015459054) · [JSAPI 开发指引](https://pay.wechatpay.cn/doc/v3/merchant/4012791870)
 
 小程序虚拟支付增加了独立开发沙箱，覆盖道具直购签名、原生拉起及服务端查单。微信把电竞陪玩列为虚拟支付场景，具体组队和护航玩法仍须通过真实类目审核。现网发货和退款未接入，虚拟支付的商户资金结算和提现也不提供按成员或成员银行卡分款。[虚拟支付业务运营指南](https://developers.weixin.qq.com/community/minihome/doc/00002cf077cd4810fee42f4b865c01) · [虚拟支付产品文档](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)
 
-配置为Spring属性，默认关闭；建议通过仅服务账号可读的外部配置文件提供非密钥标识，密钥内容放绝对路径文件（0600），不放前端、仓库或聊天：
+主机部署可通过 systemd `EnvironmentFile` 或服务进程环境注入 [server/.env.example](../server/.env.example) 中的 `CLUB_WECHAT_*` 变量。本机启动脚本默认读取项目根目录下的 `.local/server.env`，也可通过 `CLUB_ENV_FILE` 指定受保护的独立配置文件。`CLUB_WECHAT_ENABLED` 默认 `false`。把支付凭证存放在服务账号可读的绝对路径文件中，限制权限（例如 `0600`）。支付私钥、APIv3 密钥、服务号 AppSecret 均通过文件路径配置。
+
+已有外置 Spring 配置的部署可以继续使用下面的 `club.wechat.*` 属性名。
 
 ```properties
 club.wechat.enabled=false
@@ -66,13 +68,17 @@ club.wallet-hold-hours=24
 
 启用时必须非development、cookieSecure、标准HTTPS443域名且在club.allowed-origins。AppSecret文件为公众号密钥，APIv3密钥32字节；支付公钥与商户私钥不能混用。启用缺项直接拒绝启动。配置轮换需保留已在途交易可验证性，不能随意替换商户或AppID。
 
-公网路由：支付通知`POST /api/v1/payments/notify/wechat`；网页授权回调`GET /api/v1/payments/wechat/oauth/callback`。在公众号配置网页授权域名，在商户后台配置JSAPI支付授权目录（支付页实际路径下的`/mobile/`，以渠道校验为准）。通知路由无需用户登录，但必须微信签名与加密数据校验；回调需要当前Cookie会话和一次性state，不能跳过认证。
+支付通知使用 `POST /api/v1/payments/notify/wechat`，网页授权回调使用 `GET /api/v1/payments/wechat/oauth/callback`。在商户平台配置实际支付页对应的 `/mobile/` 授权目录，以渠道校验为准。通知路由独立校验微信签名、加密数据和交易归属。
+
+已登录的网页用户发起支付授权时，服务端设置 5 分钟专用的 `norman-wechat-pay-browser` Cookie，带 `Secure`、`HttpOnly`、`SameSite=Lax`，仅对支付授权回调路径发送。微信跨站顶层回跳时，即使普通 `SameSite=Strict` 登录 Cookie 未随请求发送，服务端也会验证一次性 state 与专用 Cookie、原数据库登录会话和订单的绑定，重新核对会话有效性后才保存加密 OpenID。回调完成后通过 303 返回本站支付页，并清除专用 Cookie。
+
+付款页在微信内使用 `WeixinJSBridge.invoke('getBrandWCPayRequest', ...)` 调起收银台。页面恢复已有支付尝试，微信客户端回调只用于界面反馈。订单支付结果由服务端查单和已验签的支付通知确认。[JSAPI 开发指引](https://pay.wechatpay.cn/doc/v3/merchant/4012791870)
 
 反向代理针对OAuth回调关闭access_log，或仅记录不含查询参数的`$uri`，不要记录`$request_uri`中的code/state。服务端不记录OAuth响应、签名原文、openid、银行卡号、API密钥或密码。禁止把支付页面/授权回调做CDN公共缓存。Webhook不要经过登录跳转或验证码页。
 
 ## 启用前联调
 
-用获批测试条件/小额实单核实：OAuth同会话与过期/重放、预下单金额、微信拉起/取消/响应丢失、通知验签失败/重复通知、主动查单、10分钟关单、迟到收款和重复收款补偿、全额/部分退款及重试、多人报酬舍入、24小时释放、并发提现、驳回/撤销、银行结果不明保持冻结、实际银行流水唯一性、付款登记重复提交、敏感账户查看及审计。
+渠道开通后，使用获批测试条件验证 OAuth 顶层返回缺少普通 Strict Cookie、专用 Cookie 缺失或不匹配、原会话撤销、过期及重放。联调覆盖预下单金额、微信拉起和取消、通知验签失败、重复通知、主动查单、10 分钟关单、迟到或重复收款补偿、全额/部分退款及重试。继续核对多人报酬舍入、24 小时释放、并发提现、驳回/撤销、银行结果不明保持冻结、银行流水唯一性、付款登记重复提交及敏感账户查看审计。
 
 收款银行账户当前只有格式及填报姓名一致性检查，付款前需通过可靠业务流程核实本人账户；本次未接银行四要素。生产财税、劳务协议、代扣代缴及银行付款凭据由经营方落实，本版未实现自动税务申报。所有支付结果均以服务端核验为准；前端WeixinJSBridge成功不直接记收款。
 
@@ -80,7 +86,7 @@ club.wallet-hold-hours=24
 
 自动化覆盖隔离H2的真实/模拟分离、历史不导入、银行卡加密与越权、24小时等待、幂等与并发提现、审核/付款状态约束、重复流水、退款冲账；官方SDK测试用临时RSA密钥/AES-GCM密文验证通知，无真实交易。前端覆盖请求号及HTTP头、Mock拒绝真实银行卡/提现。完整构建记录见artifacts/wallet-*日志。
 
-尚缺真实商户/服务号资料及渠道联调；未产生真实收款或银行转账。此前浏览器权限阻塞已在客户端真正重启后解除；本轮已通过DMS执行新增表/索引、部署配套前后端并完成浏览器验收。
+2026-11-02 钱包内部验收通过 DMS 执行新增表及索引、部署配套前后端并完成浏览器验收。该次验收未产生真实收款或银行转账。
 
 本轮最终结果：前端113项、普通后端79项、验收后端9项通过；另6项钱包用例在H2默认REPEATABLE_READ连接池下通过。源码类型检查和三个前端构建通过。部署包为`artifacts/uat-20261102-wallet-01.tar.gz`，校验值见同目录`.sha256`；结构迁移成功后使用现有固定命令部署客户端：
 

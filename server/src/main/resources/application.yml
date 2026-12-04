@@ -69,6 +69,17 @@ club:
     scene-code: ${ALIYUN_PHONE_H5_SCENE_CODE:}
   phone-login:
     mini-enabled: ${WECHAT_PHONE_MINI_ENABLED:false}
+  wechat:
+    enabled: ${CLUB_WECHAT_ENABLED:false}
+    merchant-id: ${CLUB_WECHAT_MERCHANT_ID:}
+    app-id: ${CLUB_WECHAT_APP_ID:}
+    serial: ${CLUB_WECHAT_SERIAL:}
+    private-key-path: ${CLUB_WECHAT_PRIVATE_KEY_PATH:}
+    public-key-path: ${CLUB_WECHAT_PUBLIC_KEY_PATH:}
+    public-key-id: ${CLUB_WECHAT_PUBLIC_KEY_ID:}
+    api-key-file: ${CLUB_WECHAT_API_KEY_FILE:}
+    app-secret-file: ${CLUB_WECHAT_APP_SECRET_FILE:}
+    origin: ${CLUB_WECHAT_ORIGIN:}
   wechat-virtual-sandbox:
     enabled: ${WECHAT_VIRTUAL_SANDBOX_ENABLED:false}
     offer-id: ${WECHAT_VIRTUAL_SANDBOX_OFFER_ID:}
