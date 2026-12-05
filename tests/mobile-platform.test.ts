@@ -2,10 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {gestureAxis} from '../apps/mobile/src/services/gesture-axis';
 import {miniProgramLayout} from '../apps/mobile/src/services/layout';
+import {miniCashAmount,miniOrderAmount} from '../apps/mobile/src/services/mobile-amounts';
 import {createUniStorage} from '../apps/mobile/src/services/storage';
 import {createUniHttpTransport} from '../apps/mobile/src/services/transport';
 import {parseMockPath,shanghaiDay,clubTime,formatCompactMoney} from '../packages/core/src/runtime';
 import {ClubApi,createMockServer,createMockTransport,STORAGE_KEY} from '../packages/core/src/index';
+
+test('小程序仅将可按一比一兑换的整元订单价格显示为金币',()=>{
+  assert.equal(miniOrderAmount(12800),'128 金币');
+  assert.equal(miniOrderAmount(12850),'128.50 元');
+  assert.equal(miniCashAmount(12800),'128.00 元');
+});
 
 test('胶囊导航、安全区与横屏弹窗计算不会遮挡微信原生控件',()=>{
   const layout=miniProgramLayout({windowWidth:390,windowHeight:844,statusBarHeight:47,safeAreaInsets:{bottom:34}},{top:51,bottom:83,height:32,left:296});

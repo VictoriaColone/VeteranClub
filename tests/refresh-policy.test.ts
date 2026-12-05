@@ -28,6 +28,8 @@ test('admin polling skips customer dossiers and audit history outside the releva
   assert.ok(orders.includes('orders') && orders.includes('players'));
   assert.ok(!orders.includes('users') && !orders.includes('applications') && !orders.includes('audit'));
   assert.ok(adminRefreshResources('customers', true).includes('applications'));
+  const members = adminRefreshResources('players', false);
+  assert.ok((['orders','players','users','applications'] as const).every(resource=>members.includes(resource)));
   assert.ok(!adminRefreshResources('audit', false, true).includes('audit'), 'read-only staff never request admin audit');
 });
 

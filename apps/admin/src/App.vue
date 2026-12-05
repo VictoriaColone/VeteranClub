@@ -9,11 +9,13 @@ import ProductDesk from './components/ProductDesk.vue';
 import { CLUB_NAME, CLUB_NAME_EN, ApiError, CATALOG_TTL_MS, adminRefreshResources, refreshDelay, canServe, serviceLabels, orderSummary, orderMembers, participantEarnings, money, compactMoney, statusLabels, roleLabels, time, type Application, type Order, type Player, type Game, type Dashboard, type Audit, type ClubSettings, type ClubUser, type Product } from '@stellar/core';
 const staff=useStaff();
 const authReady=ref(false);
-const nav=[{id:'dashboard',label:'概览看板',icon:Grid},{id:'orders',label:'订单工作台',icon:Tickets},{id:'products',label:'商品管理',icon:Goods},{id:'players',label:'成员管理',icon:UserFilled},{id:'customers',label:'客户管理',icon:User},{id:'refunds',label:'退款售后',icon:Service},{id:'withdrawals',label:'钱包提现',icon:CreditCard},{id:'audit',label:'操作日志',icon:Document}];
-const legacyPages:Record<string,string>={applications:'customers',settlements:'orders',settings:'dashboard'};
+const nav=[{id:'dashboard',label:'概览看板',icon:Grid},{id:'orders',label:'订单工作台',icon:Tickets},{id:'products',label:'商品管理',icon:Goods},{id:'players',label:'成员管理',icon:UserFilled},{id:'refunds',label:'退款售后',icon:Service},{id:'withdrawals',label:'钱包提现',icon:CreditCard},{id:'audit',label:'操作日志',icon:Document}];
+const legacyPages:Record<string,string>={customers:'players',users:'players',applications:'players',settlements:'orders',settings:'dashboard'};
 const initialPage=location.hash.slice(1)||'dashboard';
 const page=ref(legacyPages[initialPage]||initialPage);
-const registeredUsers=ref<ClubUser[]>([]),customerFilter=ref('all'),progressDrawer=ref(false),progressUserId=ref('');
+const registeredUsers=ref<ClubUser[]>([]),memberFilter=ref('all'),acceptanceFilter=ref('all'),progressDrawer=ref(false),progressUserId=ref('');
+const memberFilters=[{id:'all',label:'全部用户'},{id:'qualified',label:'已入驻'},{id:'onboarding',label:'入驻处理中'},{id:'ordinary',label:'普通用户'}];
+let memberRevision=0;
 const applicationLabels:Record<Application['status'],string>={pending:'资料待审核',assessment:'专项考核中',approved:'已通过',rejected:'未通过'};
 const applications=ref<Application[]>([]);
 const applicationDialog=ref(false),selectedApplication=ref<Application|null>(null),applicationAction=ref<'assessment'|'approved'|'rejected'>('assessment'),assessmentScore=ref(80),assessmentNote=ref('');
@@ -25,7 +27,7 @@ function productSaved(product:Product) {
 }
 const serviceFilter=ref('all');
 const orders=ref<Order[]>([]),players=ref<Player[]>([]),games=ref<Game[]>([]),dashboard=ref<Dashboard|null>(null),audit=ref<Audit[]>([]),settings=ref<ClubSettings|null>(null);
-const loading=ref(true),refreshing=ref(false),busy=ref(false),loadError=ref(''),query=ref(''),globalSearch=ref(''),gameFilter=ref('all'),statusFilter=ref('all'),refundFilter=ref('pending'),playerFilter=ref('all'),currentPage=ref(1),pageSize=8,sidebarCollapsed=ref(false);
+const loading=ref(true),refreshing=ref(false),busy=ref(false),loadError=ref(''),query=ref(''),globalSearch=ref(''),gameFilter=ref('all'),statusFilter=ref('all'),refundFilter=ref('pending'),currentPage=ref(1),pageSize=8,sidebarCollapsed=ref(false);
 const sidebarViewport=window.matchMedia('(max-width: 800px)');
 const isCompactViewport=ref(sidebarViewport.matches),mobileSidebarOpen=ref(false);
 const sidebarExpanded=computed(()=>isCompactViewport.value?mobileSidebarOpen.value:!sidebarCollapsed.value);
@@ -41,22 +43,43 @@ const canFinance=computed(()=>['admin','finance'].includes(staff.session?.role||
 const canDispatch=computed(()=>['admin','customer_service'].includes(staff.session?.role||''));
 const availableNav=computed(()=>nav.filter(n=>(!['audit','products'].includes(n.id)||isAdmin.value)&&(n.id!=='withdrawals'||canFinance.value)));
 const pageLabel=computed(()=>nav.find(n=>n.id===page.value)?.label||'概览看板');
-const onlinePlayers=computed(()=>players.value.filter(p=>p.approved&&p.available));
 const pendingRefunds=computed(()=>orders.value.filter(o=>o.refundStatus==='pending'));
 const filteredOrders=computed(()=>orders.value.filter(o=>(statusFilter.value==='all'||o.status===statusFilter.value)&&(serviceFilter.value==='all'||o.serviceType===serviceFilter.value)&&(gameFilter.value==='all'||o.gameId===gameFilter.value)&&[o.id,o.bossName,o.playerName,o.gameName].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())));
 const pagedOrders=computed(()=>filteredOrders.value.slice((currentPage.value-1)*pageSize,currentPage.value*pageSize));
-const filteredPlayers=computed(()=>players.value.filter(p=>p.approved&&(playerFilter.value==='all'||(playerFilter.value==='online'?p.available:!p.available))&&[p.name,p.subtitle,...p.tags].join(' ').toLowerCase().includes(query.value.toLowerCase())&&(gameFilter.value==='all'||p.gameIds.includes(gameFilter.value))));
 const filteredRefunds=computed(()=>orders.value.filter(o=>o.refundStatus!=='none'&&(refundFilter.value==='all'||o.refundStatus===refundFilter.value)&&[o.id,o.bossName,o.playerName].join(' ').includes(query.value)));
 const qualificationTags=(p?:Player)=>p?games.value.flatMap(g=>(['hourly','escort'] as const).filter(type=>canServe(p,type,g.id)).map(type=>g.name+' · '+(type==='escort'?'护航':'组队'))):[];
-const allCustomers=computed(()=>registeredUsers.value.map(user=>{
-  const list=orders.value.filter(o=>o.bossId===user.id),profile=players.value.find(p=>p.userId===user.id);
+const allMembers=computed(()=>registeredUsers.value.map(user=>{
+  const list=orders.value.filter(o=>o.bossId===user.id);
+  const profile=players.value.find(p=>p.userId===user.id);
   const history=applications.value.filter(a=>a.userId===user.id).sort((a,b)=>b.createdAt-a.createdAt);
-  return {...user,count:list.length,total:list.filter(o=>o.paidAt).reduce((n,o)=>n+o.amount-(o.refundStatus==='refunded'?o.refundAmount||0:0),0),last:list.length?Math.max(...list.map(o=>o.createdAt)):null,active:list.filter(o=>['waiting','accepted','serving','confirming'].includes(o.status)).length,refunds:list.filter(o=>o.refundStatus==='pending').length,qualifications:profile?.approved?profile.qualifications:[],qualificationTags:qualificationTags(profile),applications:history,onboarding:history.some(a=>['pending','assessment'].includes(a.status))};
+  return {
+    ...user,
+    profile:profile?.approved ? profile : undefined,
+    count:list.length,
+    total:list.filter(o=>o.paidAt).reduce((n,o)=>n+o.amount-(o.refundStatus==='refunded'?o.refundAmount||0:0),0),
+    last:list.length?Math.max(...list.map(o=>o.createdAt)):null,
+    qualificationTags:qualificationTags(profile),
+    applications:history,
+    pendingApplications:history.filter(a=>['pending','assessment'].includes(a.status)),
+  };
 }));
-const customers=computed(()=>allCustomers.value.filter(c=>[c.name,c.id].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())&&(customerFilter.value==='all'||(customerFilter.value==='onboarding'?c.onboarding:customerFilter.value==='qualified'?c.qualifications.length>0:!c.applications.length&&!c.qualifications.length))));
-const selectedCustomer=computed(()=>allCustomers.value.find(c=>c.id===customerId.value));
+const filteredMembers=computed(()=>{
+  const term=query.value.trim().toLowerCase();
+  return allMembers.value.filter(member=>{
+    const profile=member.profile;
+    if(memberFilter.value==='onboarding'&&!member.pendingApplications.length)return false;
+    if(memberFilter.value==='qualified'&&!profile)return false;
+    if(memberFilter.value==='ordinary'&&(profile||member.pendingApplications.length))return false;
+    if(acceptanceFilter.value!=='all'&&(!profile||profile.available!==(acceptanceFilter.value==='allowed')))return false;
+    if(gameFilter.value!=='all'&&!profile?.gameIds.includes(gameFilter.value)
+      &&!member.pendingApplications.some(a=>a.gameIds.includes(gameFilter.value)))return false;
+    return [member.name,member.id,profile?.id,profile?.subtitle,...(profile?.tags||[]),...member.qualificationTags]
+      .join(' ').toLowerCase().includes(term);
+  });
+});
+const selectedCustomer=computed(()=>allMembers.value.find(member=>member.id===customerId.value));
 const customerOrders=computed(()=>orders.value.filter(o=>o.bossId===customerId.value));
-const progressUser=computed(()=>allCustomers.value.find(c=>c.id===progressUserId.value));
+const progressUser=computed(()=>allMembers.value.find(member=>member.id===progressUserId.value));
 const pendingApplications=computed(()=>applications.value.filter(a=>['pending','assessment'].includes(a.status)));
 function openProgress(userId:string){progressUserId.value=userId;progressDrawer.value=true;}
 const refundFrozen=(o:Order)=>['pending','processing'].includes(o.refundStatus);
@@ -80,7 +103,7 @@ function normalizeAdminHomePath(){
     history.replaceState(null,'',`${home}${location.search}${location.hash}`);
   }
 }
-function navigate(id:string){normalizeAdminHomePath();mobileSidebarOpen.value=false;page.value=id;location.hash=id;query.value='';gameFilter.value='all';statusFilter.value='all';serviceFilter.value='all';customerFilter.value='all';currentPage.value=1;}
+function navigate(id:string){normalizeAdminHomePath();mobileSidebarOpen.value=false;page.value=id;location.hash=id;query.value='';gameFilter.value='all';statusFilter.value='all';serviceFilter.value='all';memberFilter.value='all';acceptanceFilter.value='all';currentPage.value=1;}
 function onHash(){const raw=location.hash.slice(1)||'dashboard',id=legacyPages[raw]||raw;if(availableNav.value.some(n=>n.id===id)){if(id!==raw)navigate(id);else page.value=id;}else navigate('dashboard');}
 let catalogLoadedAt=0,refreshAgain=false,refreshVisibleAgain=false,adminMounted=false;
 async function load(silent=false,visibleOnly=false){
@@ -89,19 +112,20 @@ async function load(silent=false,visibleOnly=false){
   try{
     if(!staff.session)return;
     requestSession=staff.session;const resources=adminRefreshResources(page.value,isAdmin.value,!visibleOnly);
-    if(orderDrawer.value||progressDrawer.value){if(!resources.includes('orders'))resources.push('orders');if(progressDrawer.value){if(!resources.includes('applications'))resources.push('applications');if(!resources.includes('users'))resources.push('users');}}
+    if(orderDrawer.value||customerDrawer.value||progressDrawer.value){if(!resources.includes('orders'))resources.push('orders');if(progressDrawer.value){if(!resources.includes('applications'))resources.push('applications');if(!resources.includes('users'))resources.push('users');}}
     const updates:Promise<()=>void>[]=[];
     const request=<T,>(promise:Promise<T>,apply:(value:T)=>void)=>updates.push(promise.then(value=>()=>apply(value)));
     const refreshCatalog=!catalogLoadedAt||!silent||Date.now()-catalogLoadedAt>=CATALOG_TTL_MS;
     if(refreshCatalog){request(api.games(),value=>games.value=value);request(api.settings(),value=>settings.value=value);}
     if(resources.includes('orders'))request(api.orders({scope:'all'}),value=>orders.value=value);
-    if(resources.includes('players'))request(api.players(),value=>players.value=value);
+    const rosterRevision=memberRevision;
+    if(resources.includes('players'))request(api.players(),value=>{if(rosterRevision===memberRevision)players.value=value;});
     if(page.value==='products'&&isAdmin.value){
       const revision=productRevision;
       request(api.adminProducts(),value=>{if(revision===productRevision)adminProducts.value=value;});
     }
     if(resources.includes('dashboard'))request(api.dashboard(),value=>dashboard.value=value);
-    if(resources.includes('users'))request(api.users(),value=>registeredUsers.value=value);
+    if(resources.includes('users'))request(api.users(),value=>{if(rosterRevision===memberRevision)registeredUsers.value=value;});
     if(resources.includes('applications'))request(api.applications(),value=>applications.value=value);
     if(resources.includes('audit'))request(api.audit(),value=>audit.value=value);
     const apply=await Promise.all(updates);if(staff.session!==requestSession)return;
@@ -130,7 +154,44 @@ async function requestRefund(o:Order){await run(async()=>{const {value}=await El
 async function cancelOrder(o:Order){await run(async()=>{await ElMessageBox.confirm('确认关闭这笔未支付订单？','取消订单',{confirmButtonText:'确认取消',cancelButtonText:'返回'});await api.act(o.id,'cancel');await load(true);ElMessage.success('订单已取消');});}
 function editPlayer(p:Player){selectedPlayer.value=p;editCommission.value=(p.commissionBps??2000)/100;playerDialog.value=true;}
 async function savePlayer(){await run(async()=>{if(typeof editCommission.value!=='number'||!Number.isFinite(editCommission.value))throw new Error('请输入有效的抽佣比例');await api.updatePlayer(selectedPlayer.value!.id,{commissionBps:Math.round(editCommission.value*100)});playerDialog.value=false;await load(true);ElMessage.success('抽佣已更新，成员以后接单或加入协作时生效');});}
-async function togglePlayer(p:Player){await run(async()=>{await api.updatePlayer(p.id,{available:!p.available});await load(true);ElMessage.success(p.available?'已暂停接单':'已开启接单');});}
+async function togglePlayer(player:Player){
+  if(!isAdmin.value)return;
+  await run(async()=>{
+    const session=staff.session, available=!player.available;
+    const label=available?'允许接单':'禁止接单';
+    await ElMessageBox.confirm(
+      available?`恢复「${player.name}」的接单权限？`:`禁止「${player.name}」接取新订单？已接订单可继续履约。`,
+      label,{confirmButtonText:label,cancelButtonText:'取消',type:available?'info':'warning',closeOnClickModal:false},
+    );
+    if(!isAdmin.value||staff.session!==session)return;
+    const saved=await api.updatePlayer(player.id,{available});
+    if(staff.session!==session)return;
+    memberRevision++;
+    players.value=players.value.map(entry=>entry.id===saved.id?{...entry,...saved}:entry);
+    await load(true);
+    if(staff.session===session)ElMessage.success(available?'已允许接单':'已禁止接单');
+  });
+}
+async function deleteMember(user:ClubUser){
+  if(!isAdmin.value)return;
+  await run(async()=>{
+    const session=staff.session;
+    await ElMessageBox.confirm(
+      `删除「${user.name}」（${user.id}）？删除后会撤销其登录会话，历史订单和账务仍可查询。此操作无法撤销。`,
+      '删除用户',{confirmButtonText:'确认删除',confirmButtonClass:'el-button--danger',cancelButtonText:'取消',type:'warning',closeOnClickModal:false},
+    );
+    if(!isAdmin.value||staff.session!==session)return;
+    await api.deleteUser(user.id);
+    if(staff.session!==session)return;
+    memberRevision++;
+    registeredUsers.value=registeredUsers.value.filter(entry=>entry.id!==user.id);
+    players.value=players.value.filter(entry=>entry.userId!==user.id);
+    if(customerId.value===user.id){customerDrawer.value=false;customerId.value='';}
+    if(progressUserId.value===user.id){progressDrawer.value=false;progressUserId.value='';}
+    await load(true);
+    if(staff.session===session)ElMessage.success('用户已删除');
+  });
+}
 function openApplication(a:Application,status:'assessment'|'approved'|'rejected'){selectedApplication.value=a;applicationAction.value=status;assessmentScore.value=80;assessmentNote.value='';applicationDialog.value=true;}
 async function reviewApplication(){await run(async()=>{await api.reviewApplication(selectedApplication.value!.id,{status:applicationAction.value,score:applicationAction.value==='approved'?assessmentScore.value:undefined,note:assessmentNote.value});await load(true);applicationDialog.value=false;ElMessage.success('申请状态已更新');});}
 function clearWorkspace(){staff.clear();roleDialog.value=false;orders.value=[];players.value=[];registeredUsers.value=[];applications.value=[];audit.value=[];dashboard.value=null;selectedOrder.value=null;orderDrawer.value=false;progressDrawer.value=false;customerDrawer.value=false;assignDialog.value=false;refundDialog.value=false;playerDialog.value=false;applicationDialog.value=false;catalogLoadedAt=0;}
@@ -157,11 +218,11 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
     <div class="main-shell"><header class="top-header"><div class="breadcrumb"><button class="sidebar-toggle" :aria-label="sidebarToggleLabel" :title="sidebarToggleLabel" :aria-expanded="sidebarExpanded" aria-controls="admin-sidebar" @click="toggleSidebar"><el-icon><Expand v-if="isCompactViewport||sidebarCollapsed"/><Fold v-else/></el-icon></button><span>运营管理</span><el-icon><ArrowRight/></el-icon><strong>{{pageLabel}}</strong></div><div class="header-actions"><div class="global-search"><el-icon><Search/></el-icon><input v-model="globalSearch" placeholder="搜索订单号、客户或成员" @keyup.enter="doSearch"/><kbd>↵</kbd></div><span class="environment"><i/> {{acceptanceMode?'内部验收':httpMode?'服务工作台':'模拟环境'}}</span><el-popover placement="bottom-end" :width="320" trigger="click"><template #reference><button class="notification-button" aria-label="查看待办提醒"><el-icon><Bell/></el-icon><i v-if="pendingRefunds.length"/></button></template><div class="notification-panel"><strong>待办提醒</strong><p>{{pendingRefunds.length}} 笔退款申请等待审核，{{dashboard?.unassigned||0}} 笔订单等待接单。</p><el-button size="small" @click="navigate('refunds')">查看退款售后</el-button><el-button size="small" @click="navigate('orders');statusFilter='waiting'">查看待派订单</el-button></div></el-popover><button class="header-avatar" aria-label="管理账号信息" title="管理账号信息" @click="roleDialog=true">{{staff.session?.name.slice(0,1)||'管'}}</button></div></header>
     <div v-if="!httpMode" class="demo-bar"><div><span class="demo-badge">DEMO</span> {{acceptanceMode?'内部验收：数据保存在服务器独立测试库，两端共享；收付款均为模拟。':'演示模式：所有收付款均为模拟，数据仅保存在当前浏览器。'}}</div><button @click="openMobile">打开 H5 联动体验 <el-icon><TopRight/></el-icon></button></div>
     <main class="main-content" v-loading="loading"><el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false"><el-button link @click="load()">重新加载</el-button></el-alert>
-      <div class="page-top"><div><div class="page-eyebrow">{{page==='dashboard'?'YOUR CLUB, AT A GLANCE':CLUB_NAME_EN+' / OPERATIONS'}}</div><h1>{{page==='dashboard'?'工作概览':pageLabel}}<span v-if="page==='dashboard'" class="greeting-sun">✳</span></h1><p>{{page==='dashboard'?`欢迎回来，${staff.session?.name||'管理员'}。这里是俱乐部今天的运营情况。`:({orders:'从下单到完成，让每一次服务都有迹可循。',products:'调整官方商品资料、售价和上架状态。',players:'管理成员资料、接单状态和平台抽佣。',customers:'统一管理注册用户，查看消费记录、入驻申请与专项考核进展。',refunds:'审核退款申请，核实服务记录并更新订单。',audit:'重要操作完整留痕，让协作更透明。'} as Record<string,string>)[page]}}</p></div><div class="page-top-actions"><span v-if="page==='dashboard'" class="today-date"><el-icon><Clock/></el-icon>{{formatDate}}</span><el-button v-if="page==='orders'" :icon="Download" @click="exportCsv()">导出订单</el-button><el-button :icon="Refresh" :loading="refreshing" @click="load(true)">{{page==='dashboard'?'刷新数据':'刷新'}}</el-button></div></div>
+      <div class="page-top"><div><div class="page-eyebrow">{{page==='dashboard'?'YOUR CLUB, AT A GLANCE':CLUB_NAME_EN+' / OPERATIONS'}}</div><h1>{{page==='dashboard'?'工作概览':pageLabel}}<span v-if="page==='dashboard'" class="greeting-sun">✳</span></h1><p>{{page==='dashboard'?`欢迎回来，${staff.session?.name||'管理员'}。这里是俱乐部今天的运营情况。`:({orders:'从下单到完成，让每一次服务都有迹可循。',products:'调整官方商品资料、售价和上架状态。',players:'管理注册用户、入驻审核、接单权限与平台抽佣。',refunds:'审核退款申请，核实服务记录并更新订单。',audit:'重要操作完整留痕，让协作更透明。'} as Record<string,string>)[page]}}</p></div><div class="page-top-actions"><span v-if="page==='dashboard'" class="today-date"><el-icon><Clock/></el-icon>{{formatDate}}</span><el-button v-if="page==='orders'" :icon="Download" @click="exportCsv()">导出订单</el-button><el-button :icon="Refresh" :loading="refreshing" @click="load(true)">{{page==='dashboard'?'刷新数据':'刷新'}}</el-button></div></div>
 
       <template v-if="page==='dashboard' && dashboard">
         <div class="stats-grid"><div class="stat-card revenue-card"><div class="stat-head">今日实收（元）<div class="stat-icon green"><el-icon><CreditCard/></el-icon></div></div><div class="stat-value"><span>¥</span>{{compactMoney(dashboard.todayRevenue)}}</div><div class="stat-foot"><span class="stat-note">已扣除已完成退款</span><span class="tiny-chart">▁▂▁▃▂▅▄▆▅█</span></div></div><div class="stat-card"><div class="stat-head">今日新增订单<div class="stat-icon purple"><el-icon><Tickets/></el-icon></div></div><div class="stat-value">{{dashboard.todayOrders}}<small>笔</small></div><div class="stat-foot"><span class="stat-chip purple-chip">{{dashboard.liveOrders}} 笔服务流转中</span><button @click="navigate('orders')">查看订单 <el-icon><ArrowRight/></el-icon></button></div></div><div class="stat-card"><div class="stat-head">在线成员<div class="stat-icon blue"><el-icon><UserFilled/></el-icon></div></div><div class="stat-value">{{dashboard.onlinePlayers}}<small>/ {{dashboard.totalPlayers}} 人</small></div><div class="stat-foot"><span class="stat-chip green-chip"><i/> {{dashboard.availablePlayers}} 位可立即接单</span><button @click="navigate('players')"><el-icon><ArrowRight/></el-icon></button></div></div><div class="stat-card"><div class="stat-head">待处理售后<div class="stat-icon orange"><el-icon><Service/></el-icon></div></div><div class="stat-value">{{dashboard.refundPending}}<small>笔</small></div><div class="stat-foot"><span class="stat-note">及时回应，安心服务</span><button class="orange-link" @click="navigate('refunds')">去处理 <el-icon><ArrowRight/></el-icon></button></div></div></div>
-        <div class="quick-actions"><button @click="navigate('orders');statusFilter='waiting'"><span class="quick-action-icon"><el-icon><Tickets/></el-icon></span><span>待分配订单<strong>{{dashboard.unassigned}} 笔</strong></span><el-icon><ArrowRight/></el-icon></button><button @click="navigate('refunds')"><span class="quick-action-icon purple-action"><el-icon><Service/></el-icon></span><span>待处理售后<strong>{{dashboard.refundPending}} 笔</strong></span><el-icon><ArrowRight/></el-icon></button><button @click="navigate('customers');customerFilter='onboarding'"><span class="quick-action-icon"><el-icon><User/></el-icon></span><span>入驻处理中<strong>{{pendingApplications.length}} 项申请</strong></span><el-icon><ArrowRight/></el-icon></button></div>
+        <div class="quick-actions"><button @click="navigate('orders');statusFilter='waiting'"><span class="quick-action-icon"><el-icon><Tickets/></el-icon></span><span>待分配订单<strong>{{dashboard.unassigned}} 笔</strong></span><el-icon><ArrowRight/></el-icon></button><button @click="navigate('refunds')"><span class="quick-action-icon purple-action"><el-icon><Service/></el-icon></span><span>待处理售后<strong>{{dashboard.refundPending}} 笔</strong></span><el-icon><ArrowRight/></el-icon></button><button @click="navigate('players');memberFilter='onboarding'"><span class="quick-action-icon"><el-icon><User/></el-icon></span><span>入驻处理中<strong>{{pendingApplications.length}} 项申请</strong></span><el-icon><ArrowRight/></el-icon></button></div>
         <div class="dashboard-middle"><section class="panel revenue-panel"><div class="panel-heading"><div><h2>经营趋势 <span>REVENUE OVERVIEW</span></h2><p>最近 7 天订单净收款，按订单创建日归集</p></div><span class="date-range">最近 7 天</span></div><div class="chart-legend"><span><i class="legend-dot"/>订单净收款</span><strong>¥{{compactMoney(dashboard.revenueTrend.reduce((n,d)=>n+d.revenue,0))}}</strong><span class="legend-muted">合计</span></div><div class="line-chart"><svg viewBox="0 0 640 232" role="img" aria-label="最近七天订单净收款趋势"><defs><linearGradient id="areaFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#8172de" stop-opacity=".23"/><stop offset="100%" stop-color="#8172de" stop-opacity=".01"/></linearGradient></defs><g v-for="i in 5" :key="i"><line x1="55" x2="610" :y1="200-(i-1)*40" :y2="200-(i-1)*40" stroke="#e9ebf0" stroke-dasharray="4 5"/><text x="0" :y="204-(i-1)*40" fill="#9b9eaa" font-size="10">{{compactMoney((i-1)*trendMax/4)}}</text></g><path :d="chartArea" fill="url(#areaFill)"/><polyline :points="trendPoints" fill="none" stroke="#8372df" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/><g v-for="(d,i) in dashboard.revenueTrend" :key="d.label"><circle :cx="55+i*90" :cy="192-d.revenue/trendMax*150" r="4" fill="#fff" stroke="#8372df" stroke-width="2"><title>{{d.label}}：¥{{money(d.revenue)}} / {{d.orders}} 笔</title></circle><text :x="55+i*90" y="226" text-anchor="middle" fill="#969aa7" font-size="10">{{d.label}}</text></g></svg></div></section><section class="panel distribution-panel"><div class="panel-heading"><div><h2>大家都在玩</h2><p>已付款订单的游戏分布</p></div><el-icon class="muted-icon"><TrendCharts/></el-icon></div><div class="donut-wrap"><div class="donut" :style="ringStyle"><div><strong>{{totalGameOrders}}</strong><span>已付款订单</span></div></div><span class="donut-decoration">✳</span></div><div class="game-legend"><div v-for="g in dashboard.gameDistribution" :key="g.name"><span class="legend-name"><i :style="{background:g.color}"/>{{g.name}}</span><strong>{{g.orders}} <small>笔</small></strong><span>{{Math.round(g.orders/(totalGameOrders||1)*100)}}%</span></div></div></section></div>
         <div class="dashboard-bottom"><section class="panel latest-panel"><div class="panel-heading"><div><h2>最新订单 <span class="count-soft">{{orders.length}}</span></h2><p>查看最新订单与处理进度</p></div><button class="panel-link" @click="navigate('orders')">全部订单 <el-icon><ArrowRight/></el-icon></button></div><el-table :data="dashboard.recentOrders" class="clean-table" @row-click="openOrder"><el-table-column label="订单 / 游戏" min-width="180"><template #default="{row}"><div class="table-game"><div class="game-tile" :style="{background:gameBy(row.gameId)?.color+'19',color:gameBy(row.gameId)?.color}">{{gameBy(row.gameId)?.short}}</div><div><strong>{{row.gameName}}</strong><small>{{row.id}}</small></div></div></template></el-table-column><el-table-column label="下单用户 / 成员" min-width="130"><template #default="{row}"><span class="table-person">{{row.bossName}}<span class="person-divider">/</span>{{row.playerName||'待接单'}}</span></template></el-table-column><el-table-column label="金额" width="92"><template #default="{row}"><strong class="table-money">¥{{money(row.amount)}}</strong></template></el-table-column><el-table-column label="状态" width="112"><template #default="{row}"><span class="status-badge" :class="row.refundStatus==='pending'?'refund':row.status"><i/>{{refundFrozen(row)?'售后处理中':statusLabels[row.status as keyof typeof statusLabels]}}</span></template></el-table-column><el-table-column label="" width="45"><template #default><el-icon class="muted-icon"><ArrowRight/></el-icon></template></el-table-column></el-table></section><section class="panel activity-panel"><div class="panel-heading"><div><h2>工作动态</h2><p>团队协作，实时留痕</p></div><el-icon class="muted-icon"><Clock/></el-icon></div><div class="activity-list"><div v-for="(a,i) in dashboard.activity.slice(0,4)" :key="a.id" class="activity-item"><div class="activity-dot" :class="'dot-'+i"><el-icon><component :is="i===0?Service:i===1?Select:i===2?User:Check"/></el-icon></div><div><strong>{{a.actor}} <span>{{a.action}}</span></strong><p>{{a.detail}}</p><small>{{time(a.at)}}</small></div></div><div v-if="!dashboard.activity.length" class="blank-text">暂时没有操作记录</div></div></section></div>
         <div class="dashboard-footer"><span><i/> {{acceptanceMode?'验收数据来自服务器测试库':httpMode?'服务数据由平台统一管理':'数据来自当前浏览器的模拟服务'}}</span><span><a v-if="icpBeian" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none;margin-right:12px">{{icpBeian}}</a>{{CLUB_NAME}} · 俱乐部工作台<span class="footer-star">✳</span></span></div>
@@ -173,23 +234,88 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
       </template>
 
       <ProductDesk v-else-if="page==='products'&&isAdmin" :products="adminProducts" :games="games" @saved="productSaved"/>
-      <WithdrawalDesk v-else-if="page==='withdrawals'&&canFinance"/><template v-else-if="page==='players'"><div class="summary-strip"><div><span>认证成员</span><strong>{{players.filter(p=>p.approved).length}}</strong></div><div><span>组队入驻</span><strong>{{players.filter(p=>p.approved&&p.qualifications.includes('hourly')).length}}</strong></div><div><span>护航入驻</span><strong>{{players.filter(p=>p.approved&&p.qualifications.includes('escort')).length}}</strong></div><div><span>可接单状态</span><strong class="purple-text">{{onlinePlayers.length}}</strong></div></div><section class="panel"><div class="table-tabs"><button v-for="f in [{id:'all',label:'全部成员'},{id:'online',label:'可接单'},{id:'rest',label:'休息中'}]" :key="f.id" :class="{active:playerFilter===f.id}" @click="playerFilter=f.id">{{f.label}}</button></div><div class="table-toolbar"><el-input v-model="query" :prefix-icon="Search" clearable placeholder="搜索昵称、技能或标签" class="search-input"/><el-select v-model="gameFilter" class="game-select"><el-option label="全部游戏" value="all"/><el-option v-for="g in games" :key="g.id" :label="g.name" :value="g.id"/></el-select><span class="result-count">共 {{filteredPlayers.length}} 位成员</span></div><el-table :data="filteredPlayers" empty-text="没有匹配的成员"><el-table-column label="成员" min-width="170"><template #default="{row}"><div class="table-game"><div class="player-avatar" :style="{background:row.color}">{{row.avatar}}</div><div><strong>{{row.name}}</strong><small>{{row.id.toUpperCase()}} · {{row.approved?'认证成员':'尚未入驻'}}</small></div></div></template></el-table-column><el-table-column label="擅长游戏" min-width="160"><template #default="{row}"><div class="game-tags"><span v-for="id in row.gameIds" :key="id">{{gameBy(id)?.name}}</span></div></template></el-table-column><el-table-column label="入驻项目" min-width="145"><template #default="{row}"><div class="game-tags"><span v-for="label in qualificationTags(row)" :key="label">{{label}}</span><span v-if="!row.qualifications.length">未开通</span></div></template></el-table-column><el-table-column label="平台抽佣" width="105"><template #default="{row}">{{(row.commissionBps??2000)/100}}%</template></el-table-column><el-table-column label="评分 / 历史订单" min-width="130"><template #default="{row}"><span class="rating-star">★</span> {{row.rating}}<div class="cell-sub">历史 {{row.completed}} 单</div></template></el-table-column><el-table-column label="接单状态" width="110"><template #default="{row}"><span class="status-badge" :class="!row.approved?'unpaid':row.available?'completed':'cancelled'"><i/>{{!row.approved?'未认证':row.available?'可接单':'休息中'}}</span></template></el-table-column><el-table-column label="操作" min-width="180"><template #default="{row}"><template v-if="isAdmin"><el-button link type="primary" :disabled="busy" @click="togglePlayer(row)">{{row.available?'暂停接单':'开启接单'}}</el-button><el-button link @click="editPlayer(row)">调整抽佣</el-button></template><span v-else class="cell-muted">只读查看</span></template></el-table-column></el-table><div class="panel-footnote">历史评分与订单数为档案展示指标；{{httpMode?'订单和报酬数据由服务端实时计算':'订单和报酬数据由模拟接口实时计算'}}。平台商品统一定价。默认抽佣20%，新比例在成员接单或加入协作时锁定。</div></section></template>
-
-      <template v-else-if="page==='customers'">
-        <div class="summary-strip"><div><span>注册用户</span><strong>{{allCustomers.length}}</strong></div><div><span>资料待审核</span><strong class="orange-text">{{applications.filter(a=>a.status==='pending').length}}</strong></div><div><span>专项考核中</span><strong class="purple-text">{{applications.filter(a=>a.status==='assessment').length}}</strong></div><div><span>已入驻用户</span><strong>{{allCustomers.filter(c=>c.qualifications.length).length}}</strong></div></div>
+      <WithdrawalDesk v-else-if="page==='withdrawals'&&canFinance"/>
+      <template v-else-if="page==='players'">
+        <div class="summary-strip">
+          <div><span>注册用户</span><strong>{{allMembers.length}}</strong></div>
+          <div><span>已入驻</span><strong>{{allMembers.filter(member=>member.profile).length}}</strong></div>
+          <div><span>入驻待处理</span><strong class="orange-text">{{pendingApplications.length}}</strong></div>
+          <div><span>可接单</span><strong class="purple-text">{{allMembers.filter(member=>member.profile?.available).length}}</strong></div>
+        </div>
         <section class="panel">
-          <div class="table-tabs"><button v-for="f in [{id:'all',label:'全部用户'},{id:'onboarding',label:'入驻处理中'},{id:'qualified',label:'已入驻'},{id:'ordinary',label:'普通用户'}]" :key="f.id" :class="{active:customerFilter===f.id}" @click="customerFilter=f.id">{{f.label}}</button></div>
-          <div class="table-toolbar"><el-input v-model="query" :prefix-icon="Search" class="search-input" clearable placeholder="搜索用户昵称或编号"/><span class="result-count">共 {{customers.length}} 位用户</span></div>
-          <el-table :data="customers" empty-text="没有找到匹配的用户">
-            <el-table-column label="用户" min-width="170"><template #default="{row}"><div class="table-game"><div class="customer-avatar">{{row.name.slice(0,1)}}</div><div><strong>{{row.name}}</strong><small>{{row.id}}</small></div></div></template></el-table-column>
-            <el-table-column label="入驻项目" min-width="140"><template #default="{row}"><div class="game-tags"><span v-for="label in row.qualificationTags" :key="label">{{label}}</span><span v-if="!row.qualifications.length" class="cell-muted">普通用户</span></div></template></el-table-column>
-            <el-table-column label="入驻情况" min-width="140"><template #default="{row}"><div v-for="a in row.applications.filter((a:Application)=>['pending','assessment'].includes(a.status))" :key="a.id" class="cell-sub onboarding-status">{{a.gameIds.map((id:string)=>gameBy(id)?.name||id).join('、')}} · {{a.serviceType==='escort'?'护航':'组队'}} · {{applicationLabels[a.status as Application['status']]}}</div><span v-if="!row.onboarding" class="cell-muted">{{row.applications.length?'申请已处理':'暂无进行中的申请'}}</span></template></el-table-column>
-            <el-table-column label="累计订单" prop="count" width="95"/>
-            <el-table-column label="累计净支付" min-width="120"><template #default="{row}"><strong>¥{{money(row.total)}}</strong></template></el-table-column>
-            <el-table-column label="最近下单" min-width="150"><template #default="{row}">{{row.last?time(row.last):'尚未下单'}}</template></el-table-column>
-            <el-table-column label="操作" min-width="215" fixed="right"><template #default="{row}"><el-button link type="primary" @click="customerId=row.id;customerDrawer=true">查看订单</el-button><el-button v-if="row.applications.length" link type="primary" @click="openProgress(row.id)">{{row.onboarding?'查看入驻进展':'入驻记录'}}</el-button></template></el-table-column>
+          <div class="table-tabs">
+            <button v-for="filter in memberFilters" :key="filter.id" type="button"
+              :class="{active:memberFilter===filter.id}" :aria-pressed="memberFilter===filter.id"
+              @click="memberFilter=filter.id">{{filter.label}}</button>
+          </div>
+          <div class="table-toolbar member-toolbar">
+            <el-input v-model="query" :prefix-icon="Search" class="search-input" clearable
+              aria-label="搜索成员" placeholder="搜索昵称、编号、游戏或标签"/>
+            <el-select v-model="gameFilter" class="game-select" aria-label="筛选游戏">
+              <el-option label="全部游戏" value="all"/>
+              <el-option v-for="game in games" :key="game.id" :label="game.name" :value="game.id"/>
+            </el-select>
+            <el-select v-model="acceptanceFilter" class="game-select" aria-label="筛选接单状态">
+              <el-option label="全部接单状态" value="all"/>
+              <el-option label="可接单" value="allowed"/>
+              <el-option label="已禁止接单" value="blocked"/>
+            </el-select>
+            <span class="result-count">共 {{filteredMembers.length}} 位用户</span>
+          </div>
+          <el-table :data="filteredMembers" row-key="id" empty-text="没有找到匹配的用户">
+            <el-table-column label="用户" min-width="170">
+              <template #default="{row}">
+                <div class="table-game">
+                  <div class="customer-avatar">{{row.name.slice(0,1)}}</div>
+                  <div><strong>{{row.name}}</strong><small>{{row.id}}</small></div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="入驻资格" min-width="160">
+              <template #default="{row}">
+                <div v-if="row.qualificationTags.length" class="game-tags">
+                  <span v-for="label in row.qualificationTags" :key="label">{{label}}</span>
+                </div>
+                <span v-else class="cell-muted">未开通</span>
+                <div v-for="a in row.pendingApplications" :key="a.id" class="cell-sub onboarding-status">
+                  {{a.gameIds.map((id:string)=>gameBy(id)?.name||id).join('、')}} · {{a.serviceType==='escort'?'护航':'组队'}} · {{applicationLabels[a.status as Application['status']]}}
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="接单状态" min-width="130">
+              <template #default="{row}">
+                <template v-if="row.profile">
+                  <span class="status-badge" :class="row.profile.available?'completed':'refund'"><i/>{{row.profile.available?'可接单':'已禁止接单'}}</span>
+                  <div class="cell-sub">平台抽佣 {{(row.profile.commissionBps??2000)/100}}%</div>
+                  <div class="cell-sub">评分 {{row.profile.rating}} · 服务 {{row.profile.completed}} 单</div>
+                </template>
+                <span v-else class="cell-muted">未入驻</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="消费记录" min-width="145">
+              <template #default="{row}">
+                <strong>{{row.count}} 单 · ¥{{money(row.total)}}</strong>
+                <div class="cell-sub">{{row.last?time(row.last):'尚未下单'}}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" :width="isAdmin?205:156">
+              <template #default="{row}">
+                <div class="member-actions">
+                  <el-button link type="primary" @click="customerId=row.id;customerDrawer=true">查看订单</el-button>
+                  <el-button v-if="row.applications.length" link type="primary" @click="openProgress(row.id)">
+                    {{row.pendingApplications.length?'查看入驻进展':'入驻记录'}}
+                  </el-button>
+                  <template v-if="isAdmin&&row.profile">
+                    <el-button link :type="row.profile.available?'danger':'primary'" :disabled="busy" @click="togglePlayer(row.profile)">
+                      {{row.profile.available?'禁止接单':'允许接单'}}
+                    </el-button>
+                    <el-button link :disabled="busy" @click="editPlayer(row.profile)">调整抽佣</el-button>
+                  </template>
+                  <el-button v-if="isAdmin" link type="danger" :disabled="busy" @click="deleteMember(row)">删除用户</el-button>
+                </div>
+              </template>
+            </el-table-column>
           </el-table>
-          <div class="panel-footnote">注册用户统一展示，未下单也可查看。组队和护航分别申请、分别考核；从用户行查看进展并处理对应申请。</div>
         </section>
       </template>
 
@@ -219,3 +345,10 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
     <el-drawer v-model="customerDrawer" :title="selectedCustomer?.name+'的订单'" size="600px"><div class="customer-drawer-summary"><div>累计订单<strong>{{selectedCustomer?.count}}</strong></div><div>累计净支付<strong>¥{{money(selectedCustomer?.total||0)}}</strong></div></div><el-table :data="customerOrders"><el-table-column label="订单" min-width="190"><template #default="{row}"><button class="order-id-link" @click="openOrder(row)">{{row.id}}</button><div class="cell-sub">{{row.gameName}} · {{statusLabels[row.status as keyof typeof statusLabels]}}</div></template></el-table-column><el-table-column label="金额" width="110"><template #default="{row}">¥{{money(row.amount)}}</template></el-table-column><el-table-column label="下单时间" min-width="150"><template #default="{row}">{{time(row.createdAt)}}</template></el-table-column></el-table></el-drawer>
   </div>
 </template>
+
+
+<style scoped>
+.member-toolbar { flex-wrap: wrap; }
+.member-actions { display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; }
+.member-actions .el-button { min-height: 28px; margin: 0; }
+</style>

@@ -7,6 +7,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import cn.normanclub.auth.*;
 import cn.normanclub.business.*;
 import cn.normanclub.business.Rows.*;
@@ -21,7 +24,12 @@ public class WalletService {
     private final WalletMapper db;private final CatalogMapper profiles;private final AuthMapper users;private final UserIdentityMapper identities;
     private final LedgerMapper ledger;private final Crypto crypto;private final Clock clock;private final AuditService audit;private final AbuseService abuse;private final PasswordEncoder passwords;
     private final long delay;
-    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,Environment env){
+    private final BankVerificationProvider bankVerifier;
+    private final TransactionTemplate bankTransaction;
+    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,Environment env,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions){
+        this.bankVerifier=bankVerifier;
+        bankTransaction=new TransactionTemplate(transactions);
+        bankTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.db=db;this.profiles=profiles;this.users=users;this.identities=identities;this.ledger=ledger;this.crypto=crypto;this.clock=clock;this.audit=audit;this.abuse=abuse;this.passwords=passwords;
         long hours=env.getProperty("club.wallet-hold-hours",Long.class,24L);require(hours>=0&&hours<=720,500,"钱包结算等待时间配置无效");delay=hours*3_600_000L;
     }
@@ -37,24 +45,91 @@ public class WalletService {
         for(int i=value.length()-1;i>=0;i--){int n=value.charAt(i)-'0';if(twice){n*=2;if(n>9)n-=9;}total+=n;twice=!twice;}return total%10==0;
     }
     private String plain(Inputs in,String name,int min,int max){String s=in.text(name,min,max);require(s.chars().noneMatch(Character::isISOControl),400,"字段包含无效字符");return s;}
-    private Map<String,Object> bankView(WalletMapper.Bank b){return b==null?null:map("bankName",b.bankName,"lastFour",b.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(b.holderCipher)),"updatedAt",b.updatedAt,"verification","manual_required");}
+    private Map<String,Object> bankView(WalletMapper.Bank b){return b==null?null:map("bankName",b.bankName,"lastFour",b.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(b.holderCipher)),"updatedAt",b.updatedAt,"verification",BankVerificationProvider.SOURCE.equals(b.verificationProvider)?"verified":"manual_required");}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> summary(Actor a){
         member(a);var b=db.balance(a.playerId(),clock.millis());
         return map("total",b.total,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"virtualPending",b.virtualPending,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
     }
-    @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> saveBank(Actor a,Map<String,Object> body){
-        Inputs in=new Inputs(body,"holder","bankName","bankNumber","password","consent");password(a,in.secret("password",1,72));member(a);
-        require(in.bool("consent"),400,"请同意收款信息处理说明");var id=identities.get(a.id());require(id!=null&&id.identitySubmittedAt!=null,409,"请先填写实名认证信息");
-        String holder=ResidentIdentity.name(plain(in,"holder",2,60));require(holder.equals(crypto.decrypt(id.realNameCipher)),400,"收款人姓名须与本人身份信息一致");
-        String number=plain(in,"bankNumber",16,19);require(bankNumber(number),400,"银行卡号码格式或校验位无效");require(db.active(a.playerId())==0,409,"存在处理中提现，暂不能更换收款账户");
-        WalletMapper.Bank bank=new WalletMapper.Bank();bank.playerId=a.playerId();bank.holderCipher=crypto.encrypt(holder);bank.numberCipher=crypto.encrypt(number);bank.bankName=plain(in,"bankName",2,80);bank.lastFour=number.substring(number.length()-4);bank.updatedAt=clock.millis();db.deleteBank(a.playerId());db.insertBank(bank);
-        audit.record(a.name(),"更新收款银行卡",a.playerId(),"仅格式检查与填报姓名一致性检查，付款前需人工核对本人账户");return bankView(bank);
+    Map<String,Object> verificationStatus(Actor actor) {
+        actor.user();
+        return map("enabled", bankVerifier.enabled());
+    }
+
+    public Map<String,Object> saveVerifiedBank(Actor actor, Map<String,Object> body) {
+        actor.user();
+        require(bankVerifier.enabled(), 503, "银行卡核验服务尚未开通");
+        var in = new Inputs(body, "holder", "bankName", "bankNumber", "password", "consent");
+        var form = bankForm(in);
+        String password = in.secret("password", 1, 72);
+        var original = bankTransaction.execute(status -> {
+            password(actor, password);
+            return verificationSnapshot(actor, form);
+        });
+        abuse.limit("bank-verification-user", actor.id(), 5, 86_400_000);
+        String residentId = ResidentIdentity.number(crypto.decrypt(original.identityCipher), clock);
+        bankVerifier.verify(form.holder, residentId, form.number);
+        return bankTransaction.execute(status -> {
+            var current = verificationSnapshot(actor, form);
+            require(original.equals(current), 409, "身份或收款账户已变更，请重新核验");
+            return saveVerifiedCard(actor, form);
+        });
+    }
+
+    private record BankForm(String holder, String bankName, String number) {
+        @Override public String toString() { return "BankForm[redacted]"; }
+    }
+
+    private record BankSnapshot(String identityCipher, String priorCardCipher) {
+        @Override public String toString() { return "BankSnapshot[redacted]"; }
+    }
+
+    private BankForm bankForm(Inputs in) {
+        require(in.bool("consent"), 400, "请同意收款信息处理说明");
+        String number = plain(in, "bankNumber", 16, 19);
+        require(bankNumber(number), 400, "银行卡号码格式或校验位无效");
+        return new BankForm(ResidentIdentity.name(plain(in, "holder", 2, 60)), plain(in, "bankName", 2, 80), number);
+    }
+
+    private UserIdentityMapper.Entry checkBankOwner(Actor a, BankForm form) {
+        member(a);
+        require(db.active(a.playerId()) == 0, 409, "存在处理中提现，暂不能更换收款账户");
+        var identity = identities.get(a.id());
+        require(identity != null && identity.identitySubmittedAt != null, 409, "请先填写实名认证信息");
+        require(form.holder.equals(crypto.decrypt(identity.realNameCipher)), 400, "收款人姓名须与本人身份信息一致");
+        return identity;
+    }
+
+    private BankSnapshot verificationSnapshot(Actor a, BankForm form) {
+        var user = users.lockUser(a.id());
+        require(user != null && !user.disabled, 403, "账号不可用");
+        var identity = checkBankOwner(a, form);
+        var session = users.lockSession(a.tokenHash());
+        require(session != null && session.bearer == a.bearer() && "user".equals(session.audience) && a.id().equals(session.accountId)
+            && session.expiresAt > clock.millis(), 401, "登录已失效，请重新登录");
+        var card = db.bank(a.playerId());
+        return new BankSnapshot(identity.idNumberCipher, card == null ? null : card.numberCipher);
+    }
+
+    private Map<String,Object> saveVerifiedCard(Actor a, BankForm form) {
+        var bank = new WalletMapper.Bank();
+        bank.playerId = a.playerId();
+        bank.holderCipher = crypto.encrypt(form.holder);
+        bank.numberCipher = crypto.encrypt(form.number);
+        bank.bankName = form.bankName;
+        bank.lastFour = form.number.substring(form.number.length()-4);
+        bank.updatedAt = clock.millis();
+        bank.verificationProvider = BankVerificationProvider.SOURCE;
+        db.deleteBank(a.playerId());
+        db.insertBank(bank);
+        audit.record(a.name(), "更新收款银行卡", a.playerId(), "已通过阿里云银行卡三要素核验");
+        return bankView(bank);
     }
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> withdraw(Actor a,Map<String,Object> body,String key){
         a.user();Inputs in=new Inputs(body,"amount","password");password(a,in.secret("password",1,72));Profile p=member(a);
         require(key!=null&&key.matches("[A-Za-z0-9_-]{8,80}"),400,"提现需要有效的 Idempotency-Key");long amount=in.integer("amount",100,5_000_000);
         var prior=db.request(a.id(),key);if(prior!=null){require(prior.amount==amount,409,"同一请求号不能用于不同提现金额");return view(prior);}
         abuse.limit("wallet-withdraw",a.id(),20,86_400_000);var bank=db.bank(a.playerId());require(bank!=null,409,"请先设置本人收款银行卡");
+        require(BankVerificationProvider.SOURCE.equals(bank.verificationProvider), 409, "请先核验本人收款银行卡再申请提现");
         require(db.balance(a.playerId(),clock.millis()).available>=amount,409,"可提现余额不足，待结算与模拟收入不能提现");
         WalletMapper.Withdrawal w=new WalletMapper.Withdrawal();w.id=Crypto.id("WD_");w.userId=a.id();w.playerId=p.id;w.playerName=p.name;w.requestKey=key;w.amount=amount;w.status="pending";w.holderCipher=bank.holderCipher;w.numberCipher=bank.numberCipher;w.bankName=bank.bankName;w.lastFour=bank.lastFour;w.createdAt=clock.millis();w.updatedAt=w.createdAt;db.insertWithdrawal(w);
         long left=amount;for(var i:db.available(p.id,clock.millis())){long part=Math.min(left,i.amount-i.frozen-i.paid);if(part<=0)continue;i.frozen+=part;db.updateIncome(i);db.allocate(w.id,i.incomeId,part);left-=part;if(left==0)break;}require(left==0,409,"钱包余额已更新，请重试");

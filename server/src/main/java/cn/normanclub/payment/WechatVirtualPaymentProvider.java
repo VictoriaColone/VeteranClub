@@ -122,7 +122,7 @@ class WechatVirtualPaymentProvider {
         requireOpenId(openId);
         coinsFor(expectedAmountFen);
         var response = client.queryProduction(config.appId, config.appSecret, config.appKey, openId, rechargeId);
-        JsonNode order = productionOrder(response, "order_id", rechargeId);
+        JsonNode order = productionOrder(response, "order_id", rechargeId, openId);
         if (order == null) return new Query("pending", null, -1, false, false, -1);
         int type = intField(order, "order_type");
         require(type == ORDINARY_PAYMENT || type == APPLE_PAYMENT, 502, "小程序充值单类型与本次请求不匹配");
@@ -149,7 +149,7 @@ class WechatVirtualPaymentProvider {
         require(validProviderId(wxRefundId) && amount > 0, 409, "微信端退款单号或退款金额无效");
         requireOpenId(openId);
         var response = client.queryProductionByWechatId(config.appId, config.appSecret, config.appKey, openId, wxRefundId);
-        JsonNode order = productionOrder(response, "wx_order_id", wxRefundId);
+        JsonNode order = productionOrder(response, "wx_order_id", wxRefundId, openId);
         if (order == null) return new RefundResult("processing", null);
         int type = intField(order, "order_type");
         require(type == ORDINARY_REFUND || type == APPLE_REFUND, 502, "小程序退款单类型与本次请求不匹配");
@@ -160,12 +160,13 @@ class WechatVirtualPaymentProvider {
         return new RefundResult("refunded", providerId(order, "wx_order_id"));
     }
 
-    private JsonNode productionOrder(JsonNode response, String idField, String id) {
+    private JsonNode productionOrder(JsonNode response, String idField, String id, String openId) {
         int code = intField(response, "errcode");
         if (code == DATA_GENERATING) return null;
         JsonNode order = response.path("order");
         require(code == 0 && id.equals(textField(order, idField)) && intField(order, "env_type") == PRODUCTION_RESPONSE_ENV,
             502, "小程序虚拟支付查单结果与本次请求不匹配");
+        require(!order.has("openid") || openId.equals(textField(order, "openid")), 502, "微信返回的付款身份与请求不一致");
         return order;
     }
 
@@ -178,12 +179,12 @@ class WechatVirtualPaymentProvider {
     }
 
     private static void requireRechargeId(String value) {
-        require(value != null && value.matches("C[a-f0-9]{31}"), 400, "小程序代币充值单号无效");
+        require(value != null && value.matches("[CW][a-f0-9]{31}"), 400, "小程序代币充值单号无效");
     }
 
     private static void requireCoinTradeId(String value) {
         requireTradeId(value);
-        require(!value.matches("C[a-f0-9]{31}"), 400, "充值单号不能用于小程序代币扣减或退还");
+        require(!value.matches("[CW][a-f0-9]{31}"), 400, "充值单号不能用于小程序代币扣减或退还");
     }
 
     private static int coinsFor(int amountFen) {

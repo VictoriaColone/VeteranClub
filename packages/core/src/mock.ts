@@ -129,10 +129,13 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
   }
   function dispatch(method:string,path:string,body:any={},token?:string):ApiResponse<unknown>{
     const db=read();expire(db);if(autoSettle(db))save(db);const {route,query:q}=parseMockPath(path);let data:unknown;
+    const closedAccounts=db.demoClosedAccounts??[];
     if(route==='/v1/auth/mock-login'&&method==='POST'){
       const roles:Role[]=['user','boss','player','admin','customer_service','finance'];check(roles.includes(body.role),'请选择有效的演示身份');
       const identities:Record<Role, Omit<Session,'token'|'role'>>={user:{userId:'u-boss',name:'林序',playerId:'p0'},boss:{userId:'u-boss',name:'林序'},player:{userId:'u-player',name:'岚',playerId:'p1'},admin:{userId:'u-admin',name:'陈安'},customer_service:{userId:'u-cs',name:'许知'},finance:{userId:'u-finance',name:'沈禾'}};
-      let identity=identities[body.role as Role];if(body.role==='user'&&body.accountId){const p=db.players.find(p=>p.userId===body.accountId);check(p,'演示账号不存在');identity={userId:p.userId,name:p.name,playerId:p.id};}const profile=db.players.find(p=>p.userId===identity.userId);const session:Session={token:id('mock-'),role:body.role,...identity,playerId:profile?.id};db.sessions.push(session);db.sessions=db.sessions.slice(-100);save(db);return {code:0,message:'模拟登录成功',data:session,requestId:id('req-')};
+      let identity=identities[body.role as Role];if(body.role==='user'&&body.accountId){const p=db.players.find(p=>p.userId===body.accountId);check(p,'演示账号不存在');identity={userId:p.userId,name:p.name,playerId:p.id};}
+      check(!closedAccounts.includes(identity.userId),'该账号已删除',403);
+      const profile=db.players.find(p=>p.userId===identity.userId);const session:Session={token:id('mock-'),role:body.role,...identity,playerId:profile?.id};db.sessions.push(session);db.sessions=db.sessions.slice(-100);save(db);return {code:0,message:'模拟登录成功',data:session,requestId:id('req-')};
     }
     if(route==='/v1/catalog/games'&&method==='GET')return {code:0,message:'ok',data:db.games,requestId:id('req-')};
     if(route==='/v1/club'&&method==='GET')return {code:0,message:'ok',data:db.settings,requestId:id('req-')};
@@ -194,13 +197,47 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       }
       data={userId:s.userId,nickname:s.name,avatar:avatars.user||'',escort:eligible?{avatar:avatars.escort||'',bio:profile.bio}:null};
     }
-    else if(route==='/v1/players'&&method==='GET'){data=db.players.filter(p=>(isStaff(s.role)||p.approved||p.userId===s.userId)&&(!q.get('gameId')||p.gameIds.includes(q.get('gameId')!))).map(p=>({...p,busy:db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))}));}
+    else if(route==='/v1/players'&&method==='GET'){data=db.players.filter(p=>!closedAccounts.includes(p.userId)&&(isStaff(s.role)||p.approved||p.userId===s.userId)&&(!q.get('gameId')||p.gameIds.includes(q.get('gameId')!))).map(p=>({...p,busy:db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))}));}
     else if(route==='/v1/admin/users'&&method==='GET'){
       check(isStaff(s.role),'无权查看用户资料',403);
       const users=new Map(db.players.map(p=>[p.userId,{id:p.userId,name:p.name,playerId:p.id}]));
       // Older demo orders may predate a separate user profile.
       for(const o of db.orders)if(!users.has(o.bossId))users.set(o.bossId,{id:o.bossId,name:o.bossName,playerId:''});
-      data=Array.from(users.values());
+      data=Array.from(users.values()).filter(user=>!closedAccounts.includes(user.id));
+    }
+    else if(/^\/v1\/admin\/users\/[A-Za-z0-9_-]+$/.test(route)&&method==='DELETE'){
+      can(s,'admin');
+      check(body?.confirm===true,'请确认删除用户');
+      const userId=route.split('/')[4];
+      const member=db.players.find(p=>p.userId===userId);
+      check(member||db.orders.some(o=>o.bossId===userId),'用户不存在',404);
+      if(!closedAccounts.includes(userId)){
+        const affected=(o:Order)=>o.bossId===userId||!!member
+          &&(o.preferredPlayerId===member.id||orderMembers(o).some(m=>m.playerId===member.id));
+        const pending=db.orders.some(o=>affected(o)&&(!['completed','cancelled'].includes(o.status)
+          ||['pending','processing'].includes(o.refundStatus)));
+        check(!pending,'请先处理未完成订单、售后或待确认支付，再删除用户',409);
+        check(!member||!db.settlements.some(item=>item.playerId===member.id&&item.status!=='paid'),'成员还有未结清收益',409);
+        if(member){
+          member.approved=false;
+          member.available=false;
+          member.qualifications=[];
+          member.qualificationGames={};
+          member.bio='';
+        }
+        for(const application of db.applications.filter(a=>a.userId===userId&&['pending','assessment'].includes(a.status))){
+          application.status='rejected';
+          application.reviewedAt=clock();
+          application.reviewNote='账号已删除';
+        }
+        delete avatarDb[userId];
+        if(db.demoIdentityAdults)delete db.demoIdentityAdults[userId];
+        db.sessions=db.sessions.filter(session=>session.userId!==userId);
+        db.demoClosedAccounts=[...closedAccounts,userId];
+        audit(db,s,'删除用户',userId,'撤销用户会话，保留历史订单和账务');
+        save(db);
+      }
+      data=null;
     }
     else if(route==='/v1/orders/grab'&&method==='POST'){
       check(profile&&!isStaff(s.role),'请使用用户账号抢单',403);check(['hourly','escort'].includes(body.serviceType),'请选择订单类型');check(profile.available,'平台暂未开启接单，请联系平台');check(profile.approved&&profile.qualifications.includes(body.serviceType),'请先通过对应类型考核',403);if(body.gameId)check(canServe(profile,body.serviceType,body.gameId),'尚未取得该游戏的接单资格',403);check(!db.orders.some(o=>orderMembers(o).some(m=>m.playerId===profile.id)&&['accepted','serving','confirming'].includes(o.status)),'你还有未完成订单，请先完成当前服务');
@@ -282,11 +319,12 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     }
     else if(route==='/v1/player/availability'&&method==='POST'){throw new ApiError(403,'接单状态由平台管理，用户不能修改');}
     else if(/^\/v1\/admin\/players\/[^/]+$/.test(route)&&method==='PATCH'){
-      can(s,'admin');const p=db.players.find(p=>p.id===route.split('/').pop());check(p,'队友不存在',404);
+      can(s,'admin');const p=db.players.find(p=>p.id===route.split('/').pop()&&!closedAccounts.includes(p.userId));check(p,'成员不存在',404);
       if(body.approved!==undefined){check(body.approved===false,'请通过入驻申请与考核流程授予资格');p.approved=false;p.qualifications=[];p.qualificationGames={};}if(body.available!==undefined){check(typeof body.available==='boolean','接单状态无效');p.available=body.available;}
       check(Object.keys(body).every(key=>['available','approved','commissionBps'].includes(key)),'成员设置字段无效');if(body.commissionBps!==undefined){check(Number.isInteger(body.commissionBps)&&body.commissionBps>=0&&body.commissionBps<=10000,'平台抽佣应为0%～100%，最多两位小数');p.commissionBps=body.commissionBps;}audit(db,s,'更新队友',p.name,`审核：${p.approved?'通过':'待审'}；可接单：${p.available?'是':'否'}；平台抽佣：${(p.commissionBps??DEFAULT_COMMISSION_BPS)/100}%`);save(db);data=p;
     }
     else if(route==='/v1/wallet'&&method==='GET'){check(profile,'用户资料不存在');data={total:0,pending:0,available:0,frozen:0,settled:0,simulation:db.settlements.filter(v=>v.playerId===s.playerId).reduce((n,v)=>n+v.amount,0),holdHours:24,bank:null,withdrawals:[],entries:[]};}
+    else if(route==='/v1/wallet/bank/verification'&&method==='GET'){data={enabled:false};}
     else if(route.startsWith('/v1/wallet/')&&method==='POST'){throw new ApiError(403,'交互演示不支持保存收款账户或真实提现');}
     else if(route==='/v1/admin/withdrawals'&&method==='GET'){can(s,'admin','finance');data=[];}
     else if(route==='/v1/player/wallet'&&method==='GET'){

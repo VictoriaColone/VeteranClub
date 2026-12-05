@@ -5,14 +5,14 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface AuthMapper {
-    class User { public String id,name;public boolean disabled; public long createdAt; }
+    class User { public String id,name;public boolean disabled; public long createdAt;public Long closedAt; }
     class Identity { public String id,userId,provider,appId,subjectHash,subjectCipher,maskedValue;public long createdAt; }
     class Staff { public String id,username,name,passwordHash,role,totpCipher;public boolean disabled;public long lastTotpStep,createdAt; }
     class Session { public String tokenHash,accountId,audience,csrfHash;public boolean bearer;public long expiresAt,lastSeenAt,createdAt; }
     class Sms { public String phoneHash,codeHash,purpose;public int attempts;public long sentAt,expiresAt;public boolean consumed; }
     class Challenge { public String tokenHash,staffId,setupCipher;public int attempts;public long expiresAt;public boolean consumed; }
-    @Select("SELECT id,name,disabled,created_at FROM club_user WHERE id=#{id}") User user(String id);
-    @Select("SELECT id,name,disabled,created_at FROM club_user WHERE id=#{id} FOR UPDATE") User lockUser(String id);
+    @Select("SELECT id,name,disabled,created_at,closed_at FROM club_user WHERE id=#{id}") User user(String id);
+    @Select("SELECT id,name,disabled,created_at,closed_at FROM club_user WHERE id=#{id} FOR UPDATE") User lockUser(String id);
     @Insert("INSERT INTO club_user(id,name,disabled,created_at) VALUES(#{id},#{name},FALSE,#{createdAt})") void insertUser(User user);
     @Select("SELECT password_hash FROM club_user WHERE id=#{id}") String userPassword(String id);
     @Select("SELECT password_hash FROM club_user WHERE id=#{id} FOR UPDATE") String latestUserPassword(String id);

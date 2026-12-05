@@ -5,7 +5,7 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface WalletMapper {
-    class Bank {public String playerId,holderCipher,numberCipher,bankName,lastFour;public long updatedAt;}
+    class Bank {public String playerId,holderCipher,numberCipher,bankName,lastFour,verificationProvider;public long updatedAt;}
     class Balance {public long total,pending,available,frozen,paid,simulation,virtualPending;}
     class Income {public String incomeId,orderId,playerId,fundMode;public long amount,frozen,paid,releaseAt;public boolean blocked;}
     class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
@@ -13,7 +13,7 @@ public interface WalletMapper {
     class Entry {public String id,playerId,fundMode,kind,referenceId;public long amount,createdAt;}
     @Select("SELECT * FROM member_bank_account WHERE player_id=#{id}") Bank bank(String id);
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{id}") void deleteBank(String id);
-    @Insert("INSERT INTO member_bank_account(player_id,holder_cipher,number_cipher,bank_name,last_four,updated_at) VALUES(#{playerId},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{updatedAt})") void insertBank(Bank b);
+    @Insert("INSERT INTO member_bank_account(player_id,holder_cipher,number_cipher,bank_name,last_four,updated_at,verification_provider) VALUES(#{playerId},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{updatedAt},#{verificationProvider})") void insertBank(Bank b);
     @Select("""
         SELECT COALESCE(SUM(CASE WHEN fund_mode='real' THEN amount ELSE 0 END),0) total,
                COALESCE(SUM(CASE WHEN fund_mode='real' AND (release_at>#{now} OR blocked=TRUE) THEN amount-frozen-paid ELSE 0 END),0) pending,

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { onHide, onLoad, onResize, onShow, onUnload } from '@dcloudio/uni-app';
-import { money, qualifiedGames, type EscortProfile, type Game, type Product, type ServiceType } from '@stellar/core';
+import { qualifiedGames, type EscortProfile, type Game, type Product, type ServiceType } from '@stellar/core';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import EscortAvatar from '../../components/EscortAvatar.vue';
 import { accountServiceAvailable, api, useIdentity } from '../../store';
 import { accountHeaderStyle, accountPageStyle, getPlatformLayout } from '../../services/platform';
 import { escortProducts, escortStatus } from '../../services/escort-catalog';
+import { orderAmount } from '../../services/mobile-amounts';
 import { useRecruitmentEntry } from '../../services/recruitment-entry';
 import { useButtonKeys } from '../../services/button-keys';
 
@@ -92,7 +93,7 @@ async function book() {
               <button v-for="item in options" :key="item.id" role="button" tabindex="0" hover-class="club-pressed"
                 class="product-row" :aria-pressed="choice?.id===item.id" :class="{chosen:choice?.id===item.id}" @tap="selected=item.id">
                 <view class="product-text"><text class="product-title">{{item.title}}</text><text>{{gameName(item.gameId)}}</text></view>
-                <text class="product-price">¥{{money(item.price)}}<text>/{{type==='hourly'?'小时':'份'}}</text></text>
+                <text class="product-price">{{orderAmount(item.price)}}<text>/{{type==='hourly'?'小时':'份'}}</text></text>
                 <view v-if="options.length>1" class="radio" :class="{selected:choice?.id===item.id}" aria-hidden="true"/>
               </button>
             </view>

@@ -37,7 +37,8 @@ public interface CatalogMapper {
     @Select("SELECT * FROM service_profile WHERE id=#{id}") Profile profile(String id);
     @Select("SELECT * FROM service_profile WHERE id=#{id} FOR UPDATE") Profile lockProfile(String id);
     @Select("SELECT COUNT(*) FROM club_user WHERE id=#{id} AND disabled=FALSE") int activeAccount(String id);
-    @Select("SELECT * FROM service_profile ORDER BY created_at DESC LIMIT 1000") List<Profile> profiles();
+    @Select("SELECT COUNT(*) FROM club_user WHERE id=#{id} AND closed_at IS NULL") int openAccount(String id);
+    @Select("SELECT p.* FROM service_profile p JOIN club_user u ON u.id=p.user_id WHERE u.closed_at IS NULL ORDER BY p.created_at DESC,p.id LIMIT 1000") List<Profile> profiles();
     @Insert("INSERT INTO service_profile(id,user_id,name,subtitle,game_ids,tags,rating,completed,price,commission_bps,color,avatar,available,approved,bio,created_at) VALUES(#{id},#{userId},#{name},#{subtitle},#{gameIds},#{tags},#{rating},#{completed},#{price},#{commissionBps},#{color},#{avatar},#{available},#{approved},#{bio},#{createdAt})") void insertProfile(Profile p);
     @Update("UPDATE service_profile SET name=#{name},game_ids=#{gameIds},price=#{price},commission_bps=#{commissionBps},available=#{available},approved=#{approved} WHERE id=#{id}") void updateProfile(Profile p);
     @Select("SELECT * FROM service_qualification WHERE player_id=#{id}") List<Qualification> qualifications(String id);
@@ -53,6 +54,7 @@ public interface CatalogMapper {
     @Update("UPDATE product SET title=#{title},description=#{description},task=#{task},price=#{price},active=#{active} WHERE id=#{id} AND seller_type='club'") void updateProduct(Product product);
     @Insert("INSERT INTO product(id,seller_type,seller_name,game_id,service_type,title,description,price,task,active,created_at) VALUES(#{id},'club',#{sellerName},#{gameId},#{serviceType},#{title},#{description},#{price},#{task},#{active},#{createdAt})") void insertProduct(Product p);
     @Select("<script>SELECT * FROM qualification_application <if test='!staff'>WHERE user_id=#{userId}</if> ORDER BY created_at DESC LIMIT 500</script>") List<Application> applications(boolean staff,String userId);
+    @Select("SELECT * FROM qualification_application WHERE id=#{id}") Application application(String id);
     @Select("SELECT * FROM qualification_application WHERE id=#{id} FOR UPDATE") Application lockApplication(String id);
     @Insert("INSERT INTO qualification_application(id,user_id,player_id,name,service_type,game_ids,introduction,status,active_key,created_at) VALUES(#{id},#{userId},#{playerId},#{name},#{serviceType},#{gameIds},#{introduction},#{status},#{activeKey},#{createdAt})") void insertApplication(Application a);
     @Update("UPDATE qualification_application SET status=#{status},active_key=#{activeKey},score=#{score},review_note=#{reviewNote},reviewed_at=#{reviewedAt} WHERE id=#{id}") void updateApplication(Application a);

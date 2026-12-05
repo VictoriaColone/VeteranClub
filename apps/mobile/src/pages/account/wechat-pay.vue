@@ -11,6 +11,7 @@ import { unresolvedPayment } from '../../services/payment-attempt';
 
 // #ifdef MP-WEIXIN
 import WechatVirtualPaymentSandbox from '../../components/WechatVirtualPaymentSandbox.vue';
+import { miniCashAmount, miniOrderAmount } from '../../services/mobile-amounts';
 import { requestWechatLoginCode } from '../../services/wechat-login';
 import { invokeWechatCoinRecharge, productionWechatPayment, readWechatCoinCheckout, type WechatCoinCheckout } from '../../services/wechat-virtual-payment';
 // #endif
@@ -45,6 +46,21 @@ const canPay = computed(() => !busy.value && !checking.value && enabled.value &&
   && !differentChannel.value && !expired.value && (!activeAttempt.value || activeAttempt.value.status === 'pending'));
 // #ifdef MP-WEIXIN
 const nativeMiniPayment = productionWechatPayment();
+const coinReceipt = ref<Pick<PaymentAttempt, 'id' | 'orderId'> | null>(null);
+const miniReceiptAmount = computed(() => {
+  const booking = order.value;
+  if (!booking) return '';
+  if (booking.paymentId) {
+    const receipt = coinReceipt.value;
+    return receipt?.orderId === booking.id && receipt.id === booking.paymentId
+      ? miniOrderAmount(booking.amount) : miniCashAmount(booking.amount);
+  }
+  const attempt = activeAttempt.value?.orderId === booking.id ? activeAttempt.value : null;
+  if (attempt?.channel === 'wechat_virtual' || (!attempt && booking.status === 'unpaid' && !booking.paidAt)) {
+    return miniOrderAmount(booking.amount);
+  }
+  return miniCashAmount(booking.amount);
+});
 const miniChannel = computed(() => channels.value?.find(item => item.channel === 'wechat_virtual'));
 const miniBound = ref<boolean | null>(null);
 const coinCheckout = ref<(WechatCoinCheckout & { attemptId: string }) | null>(null);
@@ -386,6 +402,9 @@ async function loadMiniOrder() {
 }
 
 function showMiniAttempt(attempt: PaymentAttempt | null) {
+  if (attempt?.channel === 'wechat_virtual' && attempt.orderId === order.value?.id) {
+    coinReceipt.value = { id: attempt.id, orderId: attempt.orderId };
+  }
   activeAttempt.value = attempt && { ...attempt, clientParams: undefined };
   if (attempt?.status !== 'pending' || coinCheckout.value?.attemptId !== attempt.id) coinCheckout.value = null;
   if (attempt?.status !== 'pending' || rechargeTicket.value?.id !== attempt.id) rechargeTicket.value = null;
@@ -706,6 +725,7 @@ watch(() => identity.session?.userId, (owner, previous) => {
   // #ifdef MP-WEIXIN
   miniRevision++;
   miniActionRevision++;
+  coinReceipt.value = null;
   clearAction();
   clearTimeout(timer);
   channels.value = null;
@@ -748,7 +768,12 @@ watch(() => identity.session?.userId, (owner, previous) => {
             <text class="receipt-label">订单金额</text>
             <text class="receipt-status">{{statusLabels[order.status]}}</text>
           </view>
+          <!-- #ifdef MP-WEIXIN -->
+          <view class="payment-total">{{miniReceiptAmount}}</view>
+          <!-- #endif -->
+          <!-- #ifdef H5 -->
           <view class="payment-total"><text class="currency">¥</text>{{money(order.amount)}}</view>
+          <!-- #endif -->
           <view class="receipt-details">
             <view class="receipt-name">{{order.productTitle || order.gameName}}</view>
             <view v-if="order.productTitle && order.gameName && order.productTitle !== order.gameName" class="receipt-game">{{order.gameName}}</view>
@@ -763,8 +788,8 @@ watch(() => identity.session?.userId, (owner, previous) => {
           <view class="payment-note" :class="{'notice-error':queryError && message !== loginRequired}" role="status" aria-live="polite">{{message}}</view>
           <!-- #ifdef MP-WEIXIN -->
           <view v-if="coinBalance && !queryError" class="coin-balance">
-            <view><text>应付金币</text><text>{{coinBalance.requiredCoins}}</text></view>
-            <view><text>当前余额</text><text>{{coinBalance.balanceCoins}}</text></view>
+            <view><text>本单应付</text><text>{{coinBalance.requiredCoins}} 金币</text></view>
+            <view><text>当前余额</text><text>{{coinBalance.balanceCoins}} 金币</text></view>
           </view>
           <!-- #endif -->
           <view class="payment-actions">
@@ -893,6 +918,9 @@ watch(() => identity.session?.userId, (owner, previous) => {
 .payment-actions button { width: 100%; min-height: 48px; margin: 0; padding: 10px 14px; font-size: 15px; line-height: 1.5; cursor: pointer; }
 .payment-actions button[disabled] { cursor: default; }
 .refresh-payment { background: transparent; color: var(--club-secondary); font-weight: 550; }
+.payment-actions .primary[disabled],
+.payment-actions .secondary[disabled] { background: var(--club-raised); color: var(--club-secondary); opacity: 1; }
+.payment-actions .refresh-payment[disabled] { background: transparent; color: var(--club-secondary); opacity: 1; }
 .copy-feedback { color: var(--club-primary); font-size: 14px; line-height: 1.6; }
 .manual-link { display: block; padding: 8px 0; color: var(--club-text); font-size: 14px; overflow-wrap: anywhere; user-select: all; }
 .order-code { padding: 4px 12px 12px; border-radius: var(--club-radius-sm); background: var(--club-bg); text-align: center; }

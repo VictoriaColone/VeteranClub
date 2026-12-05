@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ClubApi,type PaymentAttempt,type Transport,type WechatSandboxPayment} from '../packages/core/src';
-import {developmentWechatPayment,invokeWechatCoinRecharge,invokeWechatSandboxPayment,productionWechatPayment,readWechatCoinCheckout} from '../apps/mobile/src/services/wechat-virtual-payment';
+import {ClubApi,type PaymentAttempt,type Transport,type WechatSandboxPayment,type WechatWalletRecharge} from '../packages/core/src';
+import {developmentWechatPayment,invokeWechatCoinRecharge,invokeWechatSandboxPayment,invokeWechatWalletRecharge,productionWechatPayment,readWechatCoinCheckout,wechatWalletCoinCount} from '../apps/mobile/src/services/wechat-virtual-payment';
+import {createUniHttpTransport} from '../apps/mobile/src/services/transport';
 
 const payment:WechatSandboxPayment={
   attemptId:'sandbox-attempt',mode:'short_series_goods',
@@ -65,6 +66,47 @@ test('金币扣减需单独确认整元金额，已确认中的扣减可用独�
   assert.deepEqual(readWechatCoinCheckout(ready,order),{kind:'debit',requiredCoins:2,balanceCoins:4,shortageCoins:0});
   assert.deepEqual(readWechatCoinCheckout({...ready,clientParams:undefined,virtualAction:'debit_pending'},order),{kind:'debit_pending'});
   assert.throws(()=>readWechatCoinCheckout({...ready,amount:199},{...order,amount:199}),/金币支付金额无效/);
+});
+
+test('独立充值按同一笔服务端单号和金币数拉起原生支付',async()=>{
+  const id='W'+'a'.repeat(31);
+  const body={env:0,outTradeNo:id,attach:id,currencyType:'CNY',offerId:'offer',buyQuantity:30};
+  const ticket:WechatWalletRecharge={id,coins:30,status:'pending',createdAt:1,
+    clientParams:{mode:'short_series_coin',signData:JSON.stringify(body),paySig:payment.paySig,signature:payment.signature}};
+  const unused=()=>assert.fail('无效或已确认的充值单不能再次拉起微信');
+  assert.equal(await invokeWechatWalletRecharge(ticket,options=>{
+    assert.equal(options.signData,ticket.clientParams?.signData);
+    options.success();
+  }),'submitted');
+  for(const bad of [{...ticket,status:'paid' as const},{...ticket,id:'R'+'a'.repeat(31)},{...ticket,coins:31},
+    {...ticket,clientParams:{...ticket.clientParams!,signData:JSON.stringify({...body,attach:'unrelated'})}}]){
+    await assert.rejects(invokeWechatWalletRecharge(bad,unused),/充值(信息|参数)/);
+  }
+  assert.deepEqual([0,1,1000,1001,2.5,'30'].map(wechatWalletCoinCount),[false,true,true,false,false,false]);
+});
+
+test('独立充值走小程序钱包路由并保留原请求号',async()=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'uni');
+  const requests:{url:string;method:string;data:unknown;header:Record<string,string>}[]=[];
+  try{
+    Object.defineProperty(globalThis,'uni',{configurable:true,value:{
+      request(options:typeof requests[number]&{success:Function}){
+        requests.push(options);
+        options.success({statusCode:200,data:{code:0,data:{}}});
+      }
+    }});
+    const api=new ClubApi(createUniHttpTransport('https://example.com/api',true),
+      {userId:'u-buyer',name:'测试用户',role:'user',token:'test-token'});
+    await api.createWechatWalletRecharge(30,'fresh-code-1','req_same_key');
+    await api.createWechatWalletRecharge(30,'fresh-code-2','req_same_key');
+    assert.deepEqual(requests.map(({url,method,data,header})=>[url,method,data,header['Idempotency-Key'],header['X-Client-Type']]),[
+      ['https://example.com/api/v1/wallet/wechat-coins/recharges','POST',{coins:30,loginCode:'fresh-code-1'},'req_same_key','mini-program'],
+      ['https://example.com/api/v1/wallet/wechat-coins/recharges','POST',{coins:30,loginCode:'fresh-code-2'},'req_same_key','mini-program']
+    ]);
+  }finally{
+    if(previous)Object.defineProperty(globalThis,'uni',previous);
+    else Reflect.deleteProperty(globalThis,'uni');
+  }
 });
 
 test('正式付款重试使用原请求号及新的微信登录凭证',async()=>{

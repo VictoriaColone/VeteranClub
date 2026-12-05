@@ -27,7 +27,7 @@ export interface Order { productId?:string; productTitle?:string; serviceType:Se
 export interface Settlement { id: string; playerId: string; playerName: string; orderIds: string[]; amount: number; status: 'pending' | 'credited' | 'paid'; createdAt: number; paidAt?: number }
 export interface Audit { id: string; at: number; actor: string; action: string; target: string; detail: string }
 export interface ClubSettings { name: string; commissionBps: number; unpaidTimeoutMinutes: number; announcement: string; icpBeian?: string }
-export interface Database { schema: number; products?:Product[]; catalogRevision?:number; demoIdentityAdults?:Record<string,boolean>; profileAvatars?:Record<string,{user?:string;escort?:string}>; applications:Application[]; revision: number; games: Game[]; players: Player[]; orders: Order[]; settlements: Settlement[]; audit: Audit[]; settings: ClubSettings; sessions: Session[]; sequence: number }
+export interface Database { schema: number; products?:Product[]; catalogRevision?:number; demoIdentityAdults?:Record<string,boolean>; demoClosedAccounts?:string[]; profileAvatars?:Record<string,{user?:string;escort?:string}>; applications:Application[]; revision: number; games: Game[]; players: Player[]; orders: Order[]; settlements: Settlement[]; audit: Audit[]; settings: ClubSettings; sessions: Session[]; sequence: number }
 export interface OrderFilters { status?: string; gameId?: string; query?: string; scope?: 'mine' | 'hall' | 'all'; serviceType?:ServiceType; refund?: string }
 export interface OrderInput { productId?:string; serviceType?:ServiceType; task?:string; taskPrice?:number; gameId: string; region: string; playerId?: string; quantity: number; copies?:number; contactPhone:string; contactWechat?:string; note?: string }
 export interface Dashboard { todayRevenue: number; todayOrders: number; liveOrders: number; refundPending: number; onlinePlayers: number; totalPlayers: number; availablePlayers: number; unassigned: number; pendingPayout: number; revenueTrend: {label: string; revenue: number; orders: number}[]; gameDistribution: {name: string; orders: number; color: string}[]; recentOrders: Order[]; activity: Audit[] }
@@ -35,7 +35,16 @@ export interface Wallet { total: number; pending: number; settled: number; avail
 export type WithdrawalStatus='pending'|'approved'|'processing'|'paid'|'rejected'|'cancelled'|'failed';
 export interface Withdrawal {id:string;playerId:string;playerName:string;amount:number;status:WithdrawalStatus;bankName:string;lastFour:string;maskedHolder:string;reviewNote?:string;paymentReference?:string;paymentNote?:string;createdAt:number;updatedAt:number;paidAt?:number}
 export const withdrawalLabels:Record<WithdrawalStatus,string>={pending:'待审核',approved:'待付款',processing:'付款处理中',paid:'已付款',rejected:'未通过',cancelled:'已撤销',failed:'确认未付款'};
-export interface MemberWallet {total:number;pending:number;available:number;frozen:number;settled:number;simulation:number;virtualPending?:number;holdHours:number;bank?:{bankName:string;lastFour:string;maskedHolder:string;updatedAt:number;verification:'manual_required'};withdrawals:Withdrawal[];entries:{id:string;fundMode:'real'|'simulation'|'virtual_pending';kind:string;referenceId:string;amount:number;createdAt:number}[]}
+export interface WalletBank {bankName:string;lastFour:string;maskedHolder:string;updatedAt:number;verification:'manual_required'|'verified'}
+export interface WalletBankInput {holder:string;bankName:string;bankNumber:string;password:string;consent:boolean}
+export interface MemberWallet {total:number;pending:number;available:number;frozen:number;settled:number;simulation:number;virtualPending?:number;holdHours:number;bank?:WalletBank;withdrawals:Withdrawal[];entries:{id:string;fundMode:'real'|'simulation'|'virtual_pending';kind:string;referenceId:string;amount:number;createdAt:number}[]}
+export interface WechatWalletRecharge {
+  id:string;
+  coins:number;
+  status:'pending'|'paid'|'closed'|'review'|'refunded';
+  createdAt:number;
+  clientParams?:{mode:'short_series_coin';signData:string;paySig:string;signature:string};
+}
 export interface StorageAdapter { getItem(key: string): string | null; setItem(key: string, value: string): void }
 export interface ApiResponse<T> { code: number; message: string; data: T; requestId: string }
 export type Transport = <T>(method: string, path: string, body?: unknown, token?: string, idempotencyKey?:string) => Promise<T>;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed} from 'vue';
-import {money, orderUnits, serviceLabels, statusLabels, time, type Order} from '@stellar/core';
+import {orderUnits, serviceLabels, statusLabels, time, type Order} from '@stellar/core';
+import {cashAmount, orderAmount} from '../services/mobile-amounts';
 import type {orderIncome} from '../services/order-income';
 import {matchesPersonalOrderScope} from '../services/order-scope';
 
@@ -68,7 +69,7 @@ const emptyTitle = computed(() => {
       <view class="order-card-head">
         <view class="order-card-heading">
           <view class="order-card-title">{{ card.order.productTitle || `${card.order.gameName} · ${serviceLabels[card.order.serviceType]}` }}</view>
-          <view class="order-card-units">{{ orderUnits(card.order) }}<text v-if="!props.worker && card.order.serviceType === 'hourly'"> · ¥{{ money(card.order.unitPrice) }} / 小时</text></view>
+          <view class="order-card-units">{{ orderUnits(card.order) }}<text v-if="!props.worker && card.order.serviceType === 'hourly'"> · {{ orderAmount(card.order.unitPrice) }} / 小时</text></view>
         </view>
         <text class="order-card-status" :class="card.frozen ? 'is-hold' : `is-${card.order.status}`">
           {{ card.frozen ? '售后处理中' : statusLabels[card.order.status] }}
@@ -86,7 +87,7 @@ const emptyTitle = computed(() => {
       <view class="order-card-foot">
         <view v-if="!props.worker || card.income" class="order-card-total">
           <text class="order-card-total-label">{{ props.worker ? card.income?.amountLabel : '订单金额' }}</text>
-          <text class="order-card-amount">¥{{ money(props.worker ? (card.income?.amount ?? 0) : card.order.amount) }}</text>
+          <text class="order-card-amount">{{ props.worker ? cashAmount(card.income?.amount ?? 0) : orderAmount(card.order.amount) }}</text>
           <text v-if="card.income" class="order-card-income" :class="{'is-hold': card.income.status === 'frozen'}">{{ card.income.label }}</text>
         </view>
         <view class="order-card-actions">

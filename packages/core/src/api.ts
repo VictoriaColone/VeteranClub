@@ -2,7 +2,7 @@ import { createMockTransport, ApiError } from './mock';
 import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
-import type {MemberWallet,ProductUpdate,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,Withdrawal} from './types';
+import type {MemberWallet,ProductUpdate,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
 import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
@@ -85,6 +85,7 @@ export class ClubApi {
     });
   }
   users(){return this.request<ClubUser[]>('GET','/v1/admin/users');}
+  deleteUser(id:string){return this.request<null>('DELETE',`/v1/admin/users/${id}`,{confirm:true});}
   orders(filters:OrderFilters={}){const qs=Object.entries(filters).filter(([,v])=>v).map(([k,v])=>`${encodeURIComponent(k)}=${encodeURIComponent(v!)}`).join('&');return this.request<Order[]>('GET',`/v1/orders?${qs}`);}
   order(id:string){return this.request<Order>('GET',`/v1/orders/${id}`);}
   createOrder(input:OrderInput){return this.createIdempotent<Order>('/v1/orders',input);}
@@ -103,7 +104,15 @@ export class ClubApi {
   availability(available:boolean){return this.request<Player>('POST','/v1/player/availability',{available});}
   wallet(){return this.request<Wallet>('GET','/v1/player/wallet');}
   memberWallet(){return this.request<MemberWallet>('GET','/v1/wallet');}
-  saveBank(input:{holder:string;bankName:string;bankNumber:string;password:string;consent:boolean}){return this.request<MemberWallet['bank']>('POST','/v1/wallet/bank',input);}
+  walletBankVerification(){return this.request<{enabled:boolean}>('GET','/v1/wallet/bank/verification');}
+  saveVerifiedBank(input:WalletBankInput){return this.request<WalletBank>('POST','/v1/wallet/bank/verified',input);}
+  wechatCoinWalletCapability(){return this.request<{enabled:boolean}>('GET','/v1/wallet/wechat-coins/capability');}
+  wechatCoinWalletBalance(loginCode:string){return this.request<{balanceCoins:number}>('POST','/v1/wallet/wechat-coins/balance',{loginCode});}
+  createWechatWalletRecharge(coins:number,loginCode:string,idempotencyKey:string){
+    return this.request<WechatWalletRecharge>('POST','/v1/wallet/wechat-coins/recharges',{coins,loginCode},idempotencyKey);
+  }
+  wechatWalletRecharges(){return this.request<WechatWalletRecharge[]>('GET','/v1/wallet/wechat-coins/recharges');}
+  wechatWalletRecharge(id:string){return this.request<WechatWalletRecharge>('GET',`/v1/wallet/wechat-coins/recharges/${id}`);}
   withdraw(amount:number,password:string,key:string){return this.request<Withdrawal>('POST','/v1/wallet/withdrawals',{amount,password},key);}
   cancelWithdrawal(id:string){return this.request<Withdrawal>('POST',`/v1/wallet/withdrawals/${id}/cancel`);}
   withdrawals(){return this.request<Withdrawal[]>('GET','/v1/admin/withdrawals');}

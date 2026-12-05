@@ -1,4 +1,4 @@
-import type {Order, PaymentAttempt, WechatSandboxPayment} from '@stellar/core';
+import type {Order, PaymentAttempt, WechatSandboxPayment, WechatWalletRecharge} from '@stellar/core';
 
 type NativeOutcome='submitted'|'cancelled'|'unknown';
 type SignedPayment=Omit<WechatSandboxPayment,'attemptId'|'mode'>&{mode:'short_series_goods'|'short_series_coin'};
@@ -68,12 +68,30 @@ export async function invokeWechatCoinRecharge(
   attempt:PaymentAttempt,order:PendingOrder,nativePayment:NativePayment
 ):Promise<NativeOutcome>{
   const checkout=readWechatCoinCheckout(attempt,order);
-  const params=paymentParams(attempt.clientParams,'short_series_coin');
-  if(checkout.kind!=='recharge'||!params)throw new Error('当前充值信息已变化，请重新查询。');
+  if(checkout.kind!=='recharge')throw new Error('当前充值信息已变化，请重新查询。');
+  return invokeSignedCoinRecharge(attempt.clientParams,checkout.rechargeId,checkout.rechargeCoins,nativePayment);
+}
+
+export async function invokeWechatWalletRecharge(recharge:WechatWalletRecharge,nativePayment:NativePayment):Promise<NativeOutcome>{
+  if(recharge.status!=='pending'||!/^W[0-9a-f]{31}$/.test(recharge.id)||!wechatWalletCoinCount(recharge.coins)){
+    throw new Error('当前充值信息已变化，请重新查询。');
+  }
+  return invokeSignedCoinRecharge(recharge.clientParams,recharge.id,recharge.coins,nativePayment);
+}
+
+export function wechatWalletCoinCount(value:unknown):value is number {
+  return validCoinCount(value)&&value>=1&&value<=1000;
+}
+
+function invokeSignedCoinRecharge(
+  value:Partial<Record<keyof SignedPayment,unknown>>|undefined,id:string,coins:number,nativePayment:NativePayment
+):Promise<NativeOutcome>{
+  const params=paymentParams(value,'short_series_coin');
+  if(!params)throw new Error('当前充值信息已变化，请重新查询。');
   try{
     const data=JSON.parse(params.signData);
-    if(data?.env!==0||data.outTradeNo!==checkout.rechargeId||data.attach!==checkout.rechargeId||data.currencyType!=='CNY'
-      ||typeof data.offerId!=='string'||!data.offerId||data.buyQuantity!==checkout.rechargeCoins
+    if(data?.env!==0||data.outTradeNo!==id||data.attach!==id||data.currencyType!=='CNY'
+      ||typeof data.offerId!=='string'||!data.offerId||data.buyQuantity!==coins
       ||data.productId!==undefined||data.goodsPrice!==undefined||data.activitySellingPrice!==undefined)throw new Error();
   }catch{throw new Error('正式充值参数无效，请重新查询。');}
   return invokeNativePayment(params,nativePayment);

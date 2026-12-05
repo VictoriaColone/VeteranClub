@@ -19,12 +19,14 @@ final class WechatVirtualPushController {
     private final WechatVirtualPushConfig push;
     private final WechatVirtualPaymentProvider provider;
     private final PaymentService payments;
+    private final WechatCoinWalletService wallet;
 
     WechatVirtualPushController(WechatVirtualPushConfig push, WechatVirtualPaymentProvider provider,
-            PaymentService payments) {
+            PaymentService payments, WechatCoinWalletService wallet) {
         this.push = push;
         this.provider = provider;
         this.payments = payments;
+        this.wallet = wallet;
     }
 
     @GetMapping(produces = MediaType.TEXT_PLAIN_VALUE)
@@ -48,8 +50,9 @@ final class WechatVirtualPushController {
                 int quantity = integer(coin, "Quantity");
                 Integer actualFen = optionalInteger(coin, "ActualPrice");
                 require(quantity > 0 && (actualFen == null || actualFen >= 0), 400, "微信充值推送金额无效");
-                payments.confirmVirtualRecharge(reference(event, "OutTradeNo", true), reference(event, "OpenId", true),
-                        quantity, actualFen, reference(coin, "Attach", false));
+                String id = reference(event, "OutTradeNo", true), openId = reference(event, "OpenId", true), attach = reference(coin, "Attach", false);
+                if (WechatCoinWalletService.isWalletId(id)) wallet.confirm(id, openId, quantity, actualFen, attach);
+                else payments.confirmVirtualRecharge(id, openId, quantity, actualFen, attach);
                 yield acknowledge();
             }
             case "xpay_refund_notify" -> {
@@ -57,9 +60,10 @@ final class WechatVirtualPushController {
                 Integer actualFen = optionalInteger(event, "RefundFee");
                 require((actualFen == null || actualFen >= 0) && (!successful || actualFen != null && actualFen > 0),
                         400, "微信退款推送金额无效");
-                payments.confirmVirtualRechargeRefund(reference(event, "MchOrderId", true),
-                        reference(event, "OpenId", true), reference(event, "WxRefundId", successful), actualFen,
-                        successful, reference(event, "WxOrderId", successful));
+                String id = reference(event, "MchOrderId", true), openId = reference(event, "OpenId", true);
+                String refundId = reference(event, "WxRefundId", successful), wxOrderId = reference(event, "WxOrderId", successful);
+                if (WechatCoinWalletService.isWalletId(id)) wallet.refund(id, openId, refundId, actualFen, successful, wxOrderId);
+                else payments.confirmVirtualRechargeRefund(id, openId, refundId, actualFen, successful, wxOrderId);
                 yield acknowledge();
             }
             case "xpay_subscribe_ios_refund_query_notify" ->

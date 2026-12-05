@@ -5,6 +5,7 @@ import { money, type Game, type Product, type ServiceType } from '@stellar/core'
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import GameIcon from './GameIcon.vue';
 import {useButtonKeys} from '../services/button-keys';
+import {miniOrderAmount} from '../services/mobile-amounts';
 
 defineOptions({ options: { styleIsolation: 'apply-shared' } });
 useButtonKeys('.catalog-account[role="button"]');
@@ -105,7 +106,12 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
         <view v-if="product.serviceType === 'escort' && product.task" class="catalog-task">任务 · {{ product.task }}</view>
         <view class="catalog-card-footer">
           <view class="catalog-price">
+            <!-- #ifdef MP-WEIXIN -->
+            <text>{{ miniOrderAmount(product.price) }}</text>
+            <!-- #endif -->
+            <!-- #ifndef MP-WEIXIN -->
             <text class="catalog-currency">¥</text>{{ money(product.price) }}
+            <!-- #endif -->
             <text class="catalog-unit">/ {{ product.serviceType === 'hourly' ? '小时' : '份' }}</text>
           </view>
           <button class="catalog-book" hover-class="club-pressed" hover-stop-propagation @tap.stop="emit('book', product)">

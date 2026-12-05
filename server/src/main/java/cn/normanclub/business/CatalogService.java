@@ -132,14 +132,17 @@ public class CatalogService {
     public List<Map<String,Object>> applications(Actor a){return db.applications(a.staff(),a.id()).stream().map(this::applicationView).toList();}
     @Transactional public Map<String,Object> apply(Actor actor,Map<String,Object> body){
         Profile p=db.lockProfile(self(actor).id);Inputs in=new Inputs(body,"serviceType","gameIds","introduction");String type=type(in.text("serviceType",1,12));List<String> games=in.strings("gameIds",1);String gameId=games.getFirst();game(gameId);
+        require(p!=null&&db.activeAccount(actor.id())>0,403,"当前账号不可用");
         require(db.qualified(p.id,type,gameId)==0,409,"该游戏的该类型已取得资格");
         require(db.applications(false,actor.id()).stream().noneMatch(a->a.serviceType.equals(type)&&Set.of("pending","assessment").contains(a.status)&&strings(a.gameIds).contains(gameId)),409,"该游戏该类型已有申请正在审核或考核中");
         Application a=new Application();a.id=Crypto.id("AP_");a.userId=actor.id();a.playerId=p.id;a.name=p.name;a.serviceType=type;a.gameIds=encode(games);a.introduction=in.text("introduction",10,500);a.status="pending";a.activeKey=actor.id()+":"+type+":"+gameId;a.createdAt=clock.millis();db.insertApplication(a);audit.record(actor.name(),"提交入驻申请",a.id,game(gameId).get("name")+" · "+(type.equals("escort")?"护航资格":"组队资格"));return applicationView(a);
     }
     @Transactional public Map<String,Object> review(Actor actor,String id,Map<String,Object> body){
         actor.roles("admin");Inputs in=new Inputs(body,"status","score","note");String status=in.text("status",1,16),note=in.text("note",2,500);require(Set.of("assessment","approved","rejected").contains(status),400,"审核操作无效");
-        Application a=db.lockApplication(Inputs.identifier(id));require(a!=null,404,"申请不存在");require(Set.of("pending","assessment").contains(a.status),409,"该申请已处理");require(strings(a.gameIds).size()==1,409,"考核申请需按游戏分别处理");
-        Profile p=db.lockProfile(a.playerId);require(p!=null,404,"用户档案不存在");
+        var snapshot=db.application(Inputs.identifier(id));require(snapshot!=null,404,"申请不存在");
+        // Account retirement closes applications under the same member lock.
+        Profile p=db.lockProfile(snapshot.playerId);require(p!=null&&db.openAccount(p.userId)>0,404,"用户档案不存在");
+        Application a=db.lockApplication(id);require(a!=null,404,"申请不存在");require(Set.of("pending","assessment").contains(a.status),409,"该申请已处理");require(strings(a.gameIds).size()==1,409,"考核申请需按游戏分别处理");
         if(status.equals("assessment"))require(a.status.equals("pending"),409,"已进入专项考核");
         if(status.equals("approved")){
             require(a.status.equals("assessment"),409,"需先通过资料审核");a.score=in.integer("score",60,100);
@@ -150,8 +153,12 @@ public class CatalogService {
     }
     public Map<String,Object> availability(Actor actor,Map<String,Object> body){throw new ApiException(403,"接单状态由平台管理，用户不能修改");}
     @Transactional public Map<String,Object> updateProfile(Actor actor,String id,Map<String,Object> body){
-        actor.roles("admin");Inputs in=new Inputs(body,"available","approved","commissionBps");Profile p=db.lockProfile(Inputs.identifier(id));require(p!=null,404,"成员不存在");
+        actor.roles("admin");Inputs in=new Inputs(body,"available","approved","commissionBps");Profile p=db.lockProfile(Inputs.identifier(id));require(p!=null&&db.openAccount(p.userId)>0,404,"成员不存在");
         if(in.has("approved")){require(!in.bool("approved"),400,"必须通过入驻考核授予资格");p.approved=false;p.available=false;db.revoke(p.id);}
-        if(in.has("available")){p.available=in.bool("available");if(p.available)require(p.approved,403,"尚未取得接单资格");}if(in.has("commissionBps"))p.commissionBps=in.integer("commissionBps",0,10000);db.updateProfile(p);updates.changed();audit.record(actor.name(),"更新成员",p.id,"入驻、接单状态或抽佣已更新；平台抽佣 "+p.commissionBps+" 基点");return profileView(p);
+        if(in.has("available")){p.available=in.bool("available");if(p.available)require(p.approved,403,"尚未取得接单资格");}
+        if(in.has("commissionBps"))p.commissionBps=in.integer("commissionBps",0,10000);
+        db.updateProfile(p);updates.changed();
+        String action=in.has("available")?(p.available?"允许接单":"禁止接单"):"更新成员";
+        audit.record(actor.name(),action,p.id,"成员资格及平台抽佣状态已同步，平台抽佣 "+p.commissionBps+" 基点");return profileView(p);
     }
 }

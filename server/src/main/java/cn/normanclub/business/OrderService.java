@@ -121,12 +121,15 @@ public class OrderService {
     private boolean frozen(Order o){return Set.of("pending","processing").contains(o.refundStatus);}
     private void owner(Order o,Actor a){a.user();require(o.bossId.equals(a.id()),403,"只能操作自己下单的订单");}
     private void lead(Order o,Actor a){a.user();require(Objects.equals(o.playerId,a.playerId())&&a.playerId()!=null,403,"仅接单负责人可以操作");}
-    private void validMember(Order o,Profile p){require(p!=null&&p.available&&!p.userId.equals(o.bossId)&&services.qualified(p,o.serviceType,o.gameId),403,"成员未上线、资格不匹配或为下单用户本人");}
+    private void validMember(Order o,Profile p){
+        require(p!=null&&p.available,403,"该成员当前未获平台允许接单");
+        require(catalog.activeAccount(p.userId)>0&&!p.userId.equals(o.bossId)&&services.qualified(p,o.serviceType,o.gameId),403,"当前账号不可用、资格不匹配或为下单用户本人");
+    }
     private void add(Order o,Profile p,int position){Member m=new Member();m.orderId=o.id;m.playerId=p.id;m.name=p.name;m.position=position;m.commissionBps=o.memberCommission?p.commissionBps:null;db.addMember(m);}
     public void event(Order o,String actor,String label,String note){Event e=new Event();e.id=Crypto.id("ev_");e.orderId=o.id;e.at=clock.millis();e.actor=actor;e.label=label;e.note=note;db.event(e);}
     @Transactional public Map<String,Object> grab(Actor a,Map<String,Object> body){
         a.user();Inputs in=new Inputs(body,"serviceType","gameId");String type=CatalogService.type(in.text("serviceType",1,12)),game=in.optional("gameId",24);if(!game.isEmpty())CatalogService.game(game);
-        Profile p=catalog.profile(a.playerId());require(p!=null&&p.available&&p.approved&&db.busy(p.id)==null,409,"请确认已入驻、平台已开启接单且当前无未完成服务");
+        Profile p=catalog.profile(a.playerId());require(p!=null&&p.available&&p.approved&&db.busy(p.id)==null,409,"请确认已入驻、平台已允许接单且当前无未完成服务");
         for(Order candidate:pool.orders())if(!candidate.bossId.equals(a.id())&&type.equals(candidate.serviceType)&&(game.isEmpty()||game.equals(candidate.gameId))&&services.qualified(p,type,candidate.gameId)){
             Order current=db.lock(candidate.id);
             if(current==null||!current.status.equals("waiting")||current.paidAt==null||current.preferredPlayerId!=null||current.playerId!=null||frozen(current))continue;

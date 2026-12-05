@@ -69,6 +69,9 @@ club:
     scene-code: ${ALIYUN_PHONE_H5_SCENE_CODE:}
   phone-login:
     mini-enabled: ${WECHAT_PHONE_MINI_ENABLED:false}
+  bank-verification:
+    enabled: ${ALIYUN_BANK_VERIFICATION_ENABLED:false}
+    credentials-file: ${ALIYUN_BANK_VERIFICATION_CREDENTIALS_FILE:}
   wechat:
     enabled: ${CLUB_WECHAT_ENABLED:false}
     h5-enabled: ${CLUB_WECHAT_H5_ENABLED:false}

@@ -27,7 +27,8 @@ import {subscribeStatusChanges} from '../services/presence';
 import {receivableHallOrders,type HallScope} from '../services/hall-orders';
 import {assistantOptions} from '../services/assistant-options';
 import {currentWechatLoginChannel,restoreWechatCheckout,takeWechatCallback,WECHAT_UNBOUND} from '../services/wechat-login';
-import { CLUB_NAME, ApiError, CATALOG_TTL_MS, mobileRefreshResources, refreshDelay, canServe, money, compactMoney, statusLabels, serviceLabels, time, orderMembers, participantEarnings, orderSummary, orderUnits, orderCopies, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, type UserIdentity, type Game, type Player, type Order, type Settlement, type ClubSettings, type ServiceType, type Application, type Product } from '@stellar/core';
+import {cashAmount,miniOrderAmount,orderAmount} from '../services/mobile-amounts';
+import { CLUB_NAME, ApiError, CATALOG_TTL_MS, mobileRefreshResources, refreshDelay, canServe, money, statusLabels, serviceLabels, time, orderMembers, participantEarnings, orderSummary, orderUnits, orderCopies, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, type UserIdentity, type Game, type Player, type Order, type Settlement, type ClubSettings, type ServiceType, type Application, type Product } from '@stellar/core';
 defineOptions({options:{styleIsolation:'apply-shared'}});
 useButtonKeys('.club-nav-control[role="button"]');
 const props=defineProps<{personalView?:'orders';initialStatus?:string;flow?:ClubFlow}>();
@@ -574,7 +575,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 </view>
                 <view class="checkout-option-row">
                   <view><text class="checkout-label">{{checkoutType==='hourly'?'服务时长':'购买份数'}}</text>
-                    <text class="checkout-unit-price">¥{{compactMoney(checkoutPrice)}} / {{checkoutType==='hourly'?'小时':'份'}}</text>
+                    <text class="checkout-unit-price">{{orderAmount(checkoutPrice,true)}} / {{checkoutType==='hourly'?'小时':'份'}}</text>
                   </view>
                   <view class="quantity-control">
                     <uni-number-box v-if="checkoutType==='hourly'" v-model="quantity" :min="1" :max="8" background="#2b2d39" color="#f5f5f5" aria-label="服务时长"/>
@@ -604,10 +605,15 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <view class="flow-card flow-payment-card">
                 <view class="pay-icon"><uni-icons type="weixin" :size="37" color="#72e2a0"/></view>
                 <text class="flow-meta">{{selectedOrder.gameName}} · {{serviceLabels[selectedOrder.serviceType]}}</text>
+                <!-- #ifdef MP-WEIXIN -->
+                <view class="pay-amount">{{miniOrderAmount(selectedOrder.amount)}}</view>
+                <!-- #endif -->
+                <!-- #ifndef MP-WEIXIN -->
                 <view class="pay-amount"><text>¥</text>{{money(selectedOrder.amount)}}</view>
+                <!-- #endif -->
                 <template v-if="httpMode">
                   <template v-if="nativeCheckout">
-                    <view class="flow-meta">小程序支付暂未开通。</view>
+                    <view class="flow-meta">待付款订单保留 10 分钟。付款状态以收银台为准。</view>
                     <button hover-class="club-pressed" class="secondary full" :disabled="busy" @tap="requestPayment">查看支付详情</button>
                   </template>
                   <template v-else>
@@ -629,7 +635,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                   <text class="flow-status">{{refundFrozen(selectedOrder)?'售后处理中':statusLabels[selectedOrder.status]}}</text>
                 </view>
                 <view class="flow-id">{{selectedOrder.id}}</view>
-                <view class="flow-amount"><text>订单金额</text>¥{{money(selectedOrder.amount)}}</view>
+                <view class="flow-amount"><text>订单金额</text>{{orderAmount(selectedOrder.amount)}}</view>
               </view>
 
               <view class="flow-card">
@@ -656,7 +662,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 <view class="flow-headline"><view class="flow-card-title">{{selectedIncome.amountLabel}}</view>
                   <text class="flow-status">{{selectedIncome.label}}</text>
                 </view>
-                <view class="personal-income-amount">¥{{money(selectedIncome.amount)}}</view>
+                <view class="personal-income-amount">{{cashAmount(selectedIncome.amount)}}</view>
                 <view class="input-help">{{selectedOrder.memberCommission?'服务金额均分后，按各自锁定比例抽佣。这里显示你的净收入。':'这里显示扣除服务费后的个人净报酬。'}}</view>
                 <template v-if="selectedIncome.settlement">
                   <view class="detail-row"><text>结算记录</text><text>{{selectedIncome.settlement.id}}</text></view>
@@ -672,7 +678,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                     <text v-if="selectedOrder.memberCommission" class="member-commission">抽佣 {{(member.commissionBps??selectedOrder.commissionBps)/100}}%</text>
                   </view>
                   <text class="muted">{{member.playerId===me?.id?selectedIncome?.label:refundFrozen(selectedOrder)?'售后暂停结算':selectedOrder.status==='completed'?(selectedOrder.settlementStatus==='credited'?'已记账 · 待转账':selectedOrder.settlementStatus==='paid'||selectedOrder.timeline.some(e=>e.label==='系统自动结算完成（模拟）')?'已自动结算':'自动结算处理中'):'确认完成后结算'}}</text></view>
-                  <text class="lime">¥{{money(participantEarnings(selectedOrder,member.playerId))}}</text>
+                  <text class="lime">{{cashAmount(participantEarnings(selectedOrder,member.playerId))}}</text>
                   <button hover-class="club-pressed" v-if="i>0&&canEditTeam(selectedOrder)" class="text-button" :disabled="busy"
                     @tap="action('remove-assistant',selectedOrder,{playerId:member.playerId})">移除</button>
                 </view>
@@ -682,7 +688,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <view v-if="selectedOrder.refundStatus!=='none'" class="flow-card">
                 <view class="flow-card-title">售后进度</view>
                 <view class="detail-row"><text>当前状态</text><text>{{refundFrozen(selectedOrder)?'处理中':selectedOrder.refundStatus==='refunded'?(httpMode?'已原路退款':'已模拟退款'):'未通过'}}</text></view>
-                <view class="detail-row"><text>申请金额</text><text>¥{{money(selectedOrder.refundAmount||0)}}</text></view>
+                <view class="detail-row"><text>申请金额</text><text>{{cashAmount(selectedOrder.refundAmount||0)}}</text></view>
                 <view v-if="selectedOrder.refundReason" class="detail-row"><text>申请原因</text><text>{{selectedOrder.refundReason}}</text></view>
                 <view v-if="selectedOrder.refundReviewNote" class="detail-row"><text>处理说明</text><text>{{selectedOrder.refundReviewNote}}</text></view>
               </view>
@@ -721,7 +727,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <template v-else-if="refundMode==='cash'">
                 <view class="form-label">退款金额（元）</view>
                 <input v-model="refundAmount" class="form-input" placeholder-class="field-placeholder" :cursor-spacing="24" type="digit"/>
-                <view class="input-help">最高 ¥{{money(selectedOrder.amount)}}，支持部分退款。</view>
+                <view class="input-help">最高 {{cashAmount(selectedOrder.amount)}}，支持部分退款。</view>
               </template>
               <view v-else-if="refundMode==='checking'" class="input-help" role="status">正在查询原付款方式…</view>
               <view v-else class="input-help" role="status">暂时无法查询原付款方式。<button hover-class="club-pressed" class="secondary full" @tap="loadRefundMode(selectedOrder)">重新查询</button></view>
@@ -752,7 +758,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
           <ClubAccountOverview v-else-if="tab==='me'&&identity.session" :name="identity.profile?.nickname||identity.session.name"
             :avatar="workerView&&identity.profile?.escort?identity.profile.escort.avatar:identity.profile?.avatar" :bio="identity.profile?.escort?.bio"
             :role="identity.workspace" :can-work="canOpenWorkerView"
-            :shortcuts="orderShortcuts" :wallet-visible="canOpenWorkerView||settlements.length>0"
+            :shortcuts="orderShortcuts" :wallet-visible="isWeixinMiniProgram||canOpenWorkerView||settlements.length>0"
             :identity-status="userIdentity?.status==='self_declared'?'已提交':'未填写'" :busy="busy"
             @select-role="selectWorkspace" @open-orders="openOrders" @onboarding="openOnboarding" @wallet="openWallet"
             @identity="openRealName" @security="openAccountSecurity" @edit-profile="openAccountProfile" @help="openFlow('help')" @logout="logout"/>
@@ -765,7 +771,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
         </scroll-view>
 
         <view v-if="flow&&sheet==='checkout'&&selectedProduct" class="club-flow-footer">
-          <view class="total-price"><text>合计</text>¥{{money(checkoutTotal)}}</view>
+          <view class="total-price"><text>合计</text>{{orderAmount(checkoutTotal)}}</view>
           <button hover-class="club-pressed" class="primary" :disabled="busy" @tap="createOrder">{{busy?'提交中…':'提交招募'}}</button>
         </view>
         <view v-if="!personalView&&!flow" class="club-bottom-nav">

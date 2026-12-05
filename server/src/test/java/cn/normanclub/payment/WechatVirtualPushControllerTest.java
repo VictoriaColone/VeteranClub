@@ -22,7 +22,8 @@ class WechatVirtualPushControllerTest {
     private final WechatVirtualPushCodec codec = mock(WechatVirtualPushCodec.class);
     private final WechatVirtualPaymentProvider provider = mock(WechatVirtualPaymentProvider.class);
     private final PaymentService payments = mock(PaymentService.class);
-    private final WechatVirtualPushController controller = new WechatVirtualPushController(config, provider, payments);
+    private final WechatCoinWalletService wallet = mock(WechatCoinWalletService.class);
+    private final WechatVirtualPushController controller = new WechatVirtualPushController(config, provider, payments, wallet);
 
     @BeforeEach
     void configureSafeMode() {
@@ -73,6 +74,21 @@ class WechatVirtualPushControllerTest {
                 () -> controller.receive("1", "2", "signature", "aes", BODY)).status);
         assertEquals(403, assertThrows(ApiException.class,
                 () -> controller.receive("1", "2", "invalid", "aes", BODY)).status);
+        verifyNoInteractions(payments);
+    }
+
+    @Test void standaloneRechargeEventsNeverReachTheServiceOrderLedger() {
+        String id="W1234567890123456789012345678901";
+        event("""
+            {"MsgType":"event","Event":"xpay_coin_pay_notify","Env":0,"OpenId":"open-id","OutTradeNo":"%s","CoinInfo":{"Quantity":3}}
+            """.formatted(id));
+        assertEquals("success",controller.receive("1","2","signature","aes",BODY).getBody());
+        verify(wallet).confirm(id,"open-id",3,null,null);
+        event("""
+            {"MsgType":"event","Event":"xpay_refund_notify","OpenId":"open-id","MchOrderId":"%s","WxRefundId":"refund","WxOrderId":"order","RefundFee":300,"RetCode":0}
+            """.formatted(id));
+        assertEquals("success",controller.receive("1","2","signature","aes",BODY).getBody());
+        verify(wallet).refund(id,"open-id","refund",300,true,"order");
         verifyNoInteractions(payments);
     }
 

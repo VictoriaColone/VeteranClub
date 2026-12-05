@@ -77,6 +77,8 @@ class ServerIntegrationTest {
     @Autowired PlatformTransactionManager transactions;
     @Autowired cn.normanclub.wallet.WalletService wallets;
     @Autowired cn.normanclub.wallet.WalletMapper walletDb;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    cn.normanclub.wallet.BankVerificationProvider bankVerification;
     @Autowired StubGateway gateway;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean(name="wechatGateway")
     PaymentGateway webGateway;
@@ -395,6 +397,68 @@ class ServerIntegrationTest {
         clock.advance(60_001);auth.sendCode(user.phone,"192.0.2.187","register");var again=auth.smsRegister(user.phone,sms.codes.get(user.phone),PASSWORD,"192.0.2.187",true);
         assertNotEquals(user.actor.id(),again.session().get("userId"));var actor=auth.authenticate(again.token(),"user",true);assertDoesNotThrow(()->identities.submit(actor,identityInput(number)));
     }
+    @Test void adminDeleteRetiresDisabledUserOnlyAfterFundsAndOrdersAreResolved()throws Exception{
+        User target=user();
+        Order historical=create(target,"escort",100);
+        String id=target.actor.id(),path="/v1/admin/users/"+id;
+        var confirm=map("confirm",true);
+        String adminName=staffAccount("admin"), financeName=staffAccount("finance");
+        var adminLogin=request("POST","/v1/auth/staff/login",map("username",adminName,"password",PASSWORD),Map.of());
+        var financeLogin=request("POST","/v1/auth/staff/login",map("username",financeName,"password",PASSWORD),Map.of());
+        var adminHeaders=cookieHeaders(adminLogin,true);
+        assertEquals(401,request("DELETE",path,confirm,Map.of()).statusCode());
+        assertEquals(403,request("DELETE",path,confirm,bearer(target)).statusCode());
+        assertEquals(403,request("DELETE",path,confirm,cookieHeaders(financeLogin,true)).statusCode());
+        assertEquals(403,request("DELETE",path,confirm,cookieHeaders(adminLogin,false)).statusCode());
+        assertEquals(400,request("DELETE",path,map("confirm",false),adminHeaders).statusCode());
+        assertEquals(404,request("DELETE","/v1/admin/users/"+authDb.staffByUsername(financeName).id,confirm,adminHeaders).statusCode());
+        assertEquals(409,request("DELETE",path,confirm,adminHeaders).statusCode());
+        assertNotNull(auth.authenticate(target.token,"user",true));
+        orders.act(target.actor,historical.id,"cancel",Map.of());
+        String topup="W"+unique().substring(1);
+        jdbc.update("INSERT INTO wechat_coin_wallet_recharge(id,user_id,request_hash,app_id,offer_id,openid_cipher,coins,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                topup,id,"a".repeat(64),"wx0000000000000001","fixture",crypto.encrypt("fake-open-id"),1,"pending",clock.millis());
+        assertEquals(409,request("DELETE",path,confirm,adminHeaders).statusCode());
+        jdbc.update("UPDATE wechat_coin_wallet_recharge SET status='review' WHERE id=?",topup);
+        assertEquals(409,request("DELETE",path,confirm,adminHeaders).statusCode());
+        jdbc.update("UPDATE wechat_coin_wallet_recharge SET status='closed' WHERE id=?",topup);
+        admin.disableUser(operator,id,true);
+        assertEquals(200,request("DELETE",path,confirm,adminHeaders).statusCode());
+        assertEquals(200,request("DELETE",path,confirm,adminHeaders).statusCode());
+        assertNotNull(authDb.user(id).closedAt);
+        assertNull(auth.authenticate(target.token,"user",true));
+        assertNull(authDb.phone(crypto.digest("phone:"+target.phone)));
+        assertNull(identityDb.get(id).idNumberCipher);
+        assertEquals("cancelled",orderDb.order(historical.id).status);
+        assertEquals("closed",jdbc.queryForObject("SELECT status FROM wechat_coin_wallet_recharge WHERE id=?",String.class,topup));
+        assertFalse(admin.users(operator).stream().anyMatch(u->u.id.equals(id)));
+        assertFalse(catalog.profiles(operator,null).stream().anyMatch(p->id.equals(p.get("userId"))));
+        assertThrows(ApiException.class,()->admin.disableUser(operator,id,false));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE target=? AND action='删除用户账号'",Integer.class,id));
+    }
+    @Test void accountDeleteAndOrderCreationSerializeOnTheBuyerRow()throws Exception{
+        User buyer=user();var created=new CountDownLatch(1);var release=new CountDownLatch(1);
+        try(var executor=Executors.newFixedThreadPool(2)){
+            Future<Order> first=executor.submit(()->new TransactionTemplate(transactions).execute(status->{
+                Order order=create(buyer,"escort",100);
+                created.countDown();
+                try{assertTrue(release.await(10,TimeUnit.SECONDS));}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}
+                return order;
+            }));
+            assertTrue(created.await(10,TimeUnit.SECONDS));
+            var second=executor.submit(()->assertThrows(ApiException.class,
+                    ()->closure.deleteUser(operator,buyer.actor.id(),map("confirm",true))).status);
+            try{
+                release.countDown();
+                assertEquals(409,second.get(10,TimeUnit.SECONDS));
+                Order order=first.get(10,TimeUnit.SECONDS);
+                orders.act(buyer.actor,order.id,"cancel",Map.of());
+                closure.deleteUser(operator,buyer.actor.id(),map("confirm",true));
+                assertEquals(403,assertThrows(ApiException.class,()->create(buyer,"escort",100)).status);
+            }finally{release.countDown();}
+        }
+    }
     @Test void registrationContactUsesAuthenticatedSmsIdentityWithoutPuttingPhoneInSession()throws Exception{
         User one=user(),two=user();
         assertEquals(401,request("GET","/v1/auth/contact",null,Map.of()).statusCode());
@@ -613,7 +677,15 @@ class ServerIntegrationTest {
         catalog.updateProfile(operator,member.actor.playerId(),map("available",false));
         assertEquals(403,assertThrows(ApiException.class,()->catalog.availability(member.actor,map("available",true))).status);
         assertFalse(profiles.profile(member.actor.playerId()).available);
+        User buyer=user(),allowed=qualified("escort");
+        Order order=create(buyer,"escort",100);paid(buyer,order);
+        assertEquals(409,assertThrows(ApiException.class,()->orders.grab(member.actor,map("serviceType","escort","gameId","delta"))).status);
+        assertEquals(403,assertThrows(ApiException.class,()->orders.act(member.actor,order.id,"accept",Map.of())).status);
+        assertEquals(403,assertThrows(ApiException.class,()->orders.act(operator,order.id,"assign",map("playerId",member.actor.playerId()))).status);
+        orders.act(allowed.actor,order.id,"accept",Map.of());
+        assertEquals(403,assertThrows(ApiException.class,()->orders.act(allowed.actor,order.id,"add-assistant",map("playerId",member.actor.playerId()))).status);
         catalog.updateProfile(operator,member.actor.playerId(),map("available",true));assertTrue(profiles.profile(member.actor.playerId()).available);
+        assertDoesNotThrow(()->orders.act(allowed.actor,order.id,"add-assistant",map("playerId",member.actor.playerId())));
     }
     @Test void acceptingPublicOrPrivateOrderUpdatesReadOnlyStatusUntilServiceCompletes(){
         for(boolean invited:List.of(false,true)){
@@ -947,10 +1019,13 @@ class ServerIntegrationTest {
         // Isolated test database fixture only; no external payment request.
         if(real)jdbc.update("UPDATE payment_attempt SET channel='wechat' WHERE id=?",p.id);
         orders.act(member.actor,o.id,"accept",Map.of());orders.act(member.actor,o.id,"start",Map.of());orders.act(member.actor,o.id,"finish",map("taskCompleted",true,"note","钱包集成测试完成服务"));orders.act(buyer.actor,o.id,"confirm",Map.of());
-        return new WalletFixture(buyer,member,orderDb.order(o.id),p);
+        // Exercise settlement and withdrawal with an authenticated web member.
+        var web = auth.passwordLogin(member.phone(), PASSWORD, "192.0.2.42", false);
+        var webMember = new User(auth.authenticate(web.token(), "user", false), web.token(), member.phone());
+        return new WalletFixture(buyer,webMember,orderDb.order(o.id),p);
     }
     Actor finance(){var row=authDb.staffByUsername(staffAccount("finance"));return new Actor(row.id,row.name,row.role,null,"","staff",false);}
-    void bind(User member){wallets.saveBank(member.actor,map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true));}
+    void bind(User member){org.mockito.Mockito.when(bankVerification.enabled()).thenReturn(true);wallets.saveVerifiedBank(member.actor,map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true));}
     long available(User member){return ((Number)wallets.summary(member.actor).get("available")).longValue();}
     String withdrawal(User member,int amount,String key){return (String)wallets.withdraw(member.actor,map("amount",amount,"password",PASSWORD),key).get("id");}
     Map<String,Object> review(String note){return map("note",note,"password",PASSWORD);}
@@ -963,10 +1038,52 @@ class ServerIntegrationTest {
     }
     @Test void bankBindingIsEncryptedReauthenticatedAndNotShownToOtherUsers()throws Exception{
         var f=completedWallet(true,10000);String pid=f.member.actor.playerId();assertFalse(cn.normanclub.wallet.WalletService.bankNumber("0".repeat(16)));assertFalse(cn.normanclub.wallet.WalletService.bankNumber("4111111111111112"));
-        assertEquals(403,assertThrows(ApiException.class,()->wallets.saveBank(f.member.actor,map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password","wrong","consent",true))).status);assertNull(walletDb.bank(pid));
-        assertThrows(ApiException.class,()->wallets.saveBank(f.member.actor,map("holder","其他姓名","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true)));bind(f.member);
+        org.mockito.Mockito.when(bankVerification.enabled()).thenReturn(true);
+        assertEquals(403,assertThrows(ApiException.class,()->wallets.saveVerifiedBank(f.member.actor,map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password","wrong","consent",true))).status);assertNull(walletDb.bank(pid));
+        assertThrows(ApiException.class,()->wallets.saveVerifiedBank(f.member.actor,map("holder","其他姓名","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true)));bind(f.member);
         assertNotEquals("4111111111111111",walletDb.bank(pid).numberCipher);assertEquals("4111111111111111",crypto.decrypt(walletDb.bank(pid).numberCipher));String serialized=json.writeValueAsString(wallets.summary(f.member.actor));assertFalse(serialized.contains("4111111111111111"));assertFalse(serialized.contains("测试身份"));
-        assertNull(wallets.summary(f.buyer.actor).get("bank"));assertEquals(401,request("GET","/v1/wallet",null,Map.of()).statusCode());assertEquals(403,request("GET","/v1/admin/withdrawals",null,bearer(f.member)).statusCode());
+        assertNull(wallets.summary(f.buyer.actor).get("bank"));assertEquals(401,request("GET","/v1/wallet",null,Map.of()).statusCode());assertEquals(403,request("GET","/v1/admin/withdrawals",null,bearer(f.buyer)).statusCode());
+    }
+    @Test void nativeBankEndpointsRequireAuthenticationAndFailClosedWhenDisabled() throws Exception {
+        var member = user();
+        String status = "/v1/wallet/bank/verification";
+        assertEquals(401,request("GET",status,null,Map.of()).statusCode());
+        var result = request("GET",status,null,bearer(member));
+        assertEquals(200,result.statusCode());
+        assertTrue(data(result).path("enabled").isBoolean());
+        assertFalse(data(result).path("enabled").asBoolean());
+        assertEquals(409,request("POST","/v1/wallet/bank",Map.of(),bearer(member)).statusCode());
+        assertEquals(503,request("POST","/v1/wallet/bank/verified",Map.of(),bearer(member)).statusCode());
+    }
+    @Test void webBankVerificationRequiresTrustedOriginCsrfAndFreshConsent() throws Exception {
+        var member=user();
+        var login=auth.passwordLogin(member.phone(),PASSWORD,"192.0.2.41",false);
+        var headers=new HashMap<>(Map.of("Cookie","norman-user-session="+login.token(),
+            "X-Session-Audience","user","X-Client-Type","h5","Origin","http://127.0.0.1:4180"));
+        String verified="/v1/wallet/bank/verified";
+        var form=map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true);
+        var off=request("GET","/v1/wallet/bank/verification",null,headers);
+        assertEquals(200,off.statusCode());
+        assertFalse(data(off).get("enabled").asBoolean());
+        org.mockito.Mockito.when(bankVerification.enabled()).thenReturn(true);
+        assertEquals(403,request("POST",verified,form,headers).statusCode());
+        headers.put("X-CSRF-Token",login.csrf());
+        headers.put("Origin","https://other.example");
+        assertEquals(403,request("POST",verified,form,headers).statusCode());
+        headers.put("Origin","http://127.0.0.1:4180");
+        assertEquals(409,request("POST","/v1/wallet/bank",form,headers).statusCode());
+        form.put("consent",false);
+        assertEquals(400,request("POST",verified,form,headers).statusCode());
+        assertNull(walletDb.bank(member.actor().playerId()));
+        org.mockito.Mockito.verify(bankVerification,org.mockito.Mockito.never())
+            .verify(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString());
+        form.put("consent",true);
+        var response=request("POST",verified,form,headers);
+        assertEquals(200,response.statusCode());
+        assertEquals("verified",data(response).get("verification").asText());
+        assertFalse(response.body().contains("4111111111111111"));
+        assertEquals(409,request("POST","/v1/wallet/bank",form,headers).statusCode());
+        assertEquals("verified",data(request("GET","/v1/wallet",null,bearer(member))).get("bank").get("verification").asText());
     }
     @Test void withdrawalIsAtomicIdempotentAndCancelRestoresExactlyOnce(){
         var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String key=unique(),id=withdrawal(f.member,5000,key);assertEquals(id,withdrawal(f.member,5000,key));assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));

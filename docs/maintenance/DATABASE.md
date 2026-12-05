@@ -105,6 +105,8 @@ V8 为 `club_user` 增加 7 个可空字段，为 `sms_code` 增加 `purpose`。
 | V11 `V11__Wechat_login.java` | 创建公众号登录与绑定的一次性授权状态表 | RDS 管理员先执行 `db/schema/wechat-login-v11.sql`，应用核对并登记 |
 | V12 `V12__Account_avatars.java` | 新增账号头像表 | 既有账号可继续显示默认头像。[V12 字段](#v12-个人与护航头像) |
 | V13 `V13__Wechat_virtual_payments.java` | 新增金币扣款上下文表、充值单表及充值单索引 | DBA 预建后由应用核对并登记。[V13 字段与生产记录](#v13-小程序金币支付) |
+| V14 `V14__Wechat_coin_wallet_recharge.java` | 新增微信金币独立充值表 | DBA 预建后由应用核对并登记。 |
+| V15 `V15__Bank_verification.java` | 为成员银行卡新增可空核验来源字段 | DBA 预建后由应用核对并登记，保留旧卡。 |
 
 SQL迁移位于 [resources/db/migration](../../server/src/main/resources/db/migration/)，Java迁移位于 [java/db/migration](../../server/src/main/java/db/migration/)。
 
@@ -370,7 +372,7 @@ flowchart LR
 | `commission_bps` | `INT` | 非空；默认`2000` | CHECK | V7新增；管理员设置的成员平台抽佣，0～10000基点，2000=20%；加入订单时复制快照。 |
 | `color` | `VARCHAR(12)` | 非空；未设默认 | — | 头像/档案颜色，例如十六进制色值。 |
 | `avatar` | `VARCHAR(12)` | 非空；未设默认 | — | 头像字形/短标识，当前不是上传图片 URL。 |
-| `available` | `BOOLEAN` | 非空；默认`FALSE` | — | 平台接单启用标志，仅管理员能设置，打手无权修改；false 且无占单时显示暂停接单，不代表设备离线。 |
+| `available` | `BOOLEAN` | 非空；默认`FALSE` | — | 平台接单启用标志，仅管理员能设置。后台以「已禁止接单」表示 false，设备在线和订单占用另行判断。 |
 | `approved` | `BOOLEAN` | 非空；默认`FALSE` | — | 是否启用认证档案；false 时已有授权不能用于新发布/接单。 |
 | `bio` | `VARCHAR(500)` | 非空；未设默认 | — | 长介绍。 |
 | `created_at` | `BIGINT` | 非空；未设默认 | — | 档案创建时间。 |
@@ -1023,3 +1025,15 @@ V12 新增独立表，现有账号无需回填，空值显示默认头像。昵�
 2026-12-05 在隔离数据库验证 Flyway 登记 V13、充值单与付款尝试的关联、未确认扣币保留订单及钱包待对账状态。
 
 同日 15:43（上海时间）核验了生产库 AES-GCM 加密备份，覆盖 V12 的 34 张表、511 行。随后 DBA 通过 DMS 在原 RDS 执行两条建表语句和一条建索引语句。服务端先在 Flyway 仍为 V12 时核对所需结构，再启动新版后端。15:53:30 已确认生产 Flyway 登记 V13，随后切换网页前端。小程序金币收款继续关闭。[V13 建表文件](../../server/src/main/resources/db/schema/wechat-virtual-payments-v13.sql)
+
+### 2026-12-05 小程序钱包 V14 与 V15
+
+- V14 使用 `server/src/main/resources/db/schema/wechat-coin-wallet-v14.sql` 新增 `wechat_coin_wallet_recharge`。主键 `id` 为微信商户充值单号。行存账号 ID、请求号哈希、小程序 AppID、OfferID、加密 OpenID、整数金币数、状态、微信交易号、现金退款单号和创建时间。唯一约束覆盖账号与请求哈希、AppID 与交易号，以及 AppID 与退款单号。按本人账号和创建时间索引。状态为 `pending`、`paid`、`closed`、`review`、`refunded`。不回填原差额充值、订单或钱包流水。
+- V15 使用 `server/src/main/resources/db/schema/bank-verification-v15.sql` 在 `member_bank_account` 新增可空 `verification_provider VARCHAR(32)`。只在阿里云三要素核验成功后保存 `aliyun_bank_meta_3`，原银行卡以 NULL 保留，可从 H5 或小程序重新核验。两端新提现要求通过核验。历史提现卡快照和审核状态沿用现有记录。
+- 发布顺序为 DBA 备份并预建 V14 表和索引、执行 V15 列变更，再部署应用，由 Flyway 校验并登记迁移。应用账号沿用 DML 权限。最后更新小程序构建。
+- 2026-12-05 生产 RDS 手工快照 `3264714065` 成功后，在原库预建 V14/V15。核对新充值表为空、历史银行卡来源列为 NULL，并移除临时迁移账号。17:50（上海时间）主服务确认 Flyway 迁移至 V15。
+
+### 2026-12-05 后台用户删除与接单禁用
+
+- 复用 `club_user.closed_at` 与 `disabled` 实现账号关闭，已关闭账号从正常成员目录筛除。清理登录身份、授权状态、头像和收款银行卡等账号资料，保留账户主键以及订单、支付、钱包流水和提现历史中的关联。
+- 禁止接单复用 `service_profile.available`，只影响新业务的成员选择。此项变更无需新增迁移，既有数据保持原接单状态。

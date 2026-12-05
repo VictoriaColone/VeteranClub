@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { money, orderUnits, serviceLabels, type Order } from '@stellar/core';
+import { miniCashAmount } from '../services/mobile-amounts';
 import type { HallScope } from '../services/hall-orders';
 import GameIcon from './GameIcon.vue';
 import {useButtonKeys} from '../services/button-keys';
@@ -82,7 +83,12 @@ const scopes = [
         <view class="workbench-footer">
           <view class="workbench-income">
             <text class="workbench-meta">预计收入</text>
+            <!-- #ifdef MP-WEIXIN -->
+            <view class="workbench-amount">{{ miniCashAmount(order.earnings) }}</view>
+            <!-- #endif -->
+            <!-- #ifndef MP-WEIXIN -->
             <view class="workbench-amount"><text class="workbench-currency">¥</text>{{ money(order.earnings) }}</view>
+            <!-- #endif -->
           </view>
           <button class="workbench-claim" role="button" :tabindex="busy || !receiving ? -1 : 0" :aria-disabled="busy || !receiving"
             :disabled="busy || !receiving" hover-class="club-pressed" @tap="emit('accept', order)">

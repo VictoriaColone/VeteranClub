@@ -6134,11 +6134,90 @@
             "StaffCookie": []
           }
         ]
+      },
+      "delete": {
+        "summary": "删除普通用户账号",
+        "description": "仅平台管理员可操作。关闭登录、释放可重新绑定的登录身份并清理账号资料，保留历史订单、支付及账务。存在未完成订单、售后、未结清收入、在途提现或待确认交易时返回冲突。",
+        "security": [
+          {
+            "StaffCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "staff"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirm"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已删除，重复请求返回成功"
+          },
+          "400": {
+            "description": "缺少明确确认"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "需要管理员权限"
+          },
+          "404": {
+            "description": "用户不存在"
+          },
+          "409": {
+            "description": "仍有未完结业务或状态冲突"
+          },
+          "429": {
+            "description": "频率限制"
+          }
+        }
       }
     },
     "/v1/admin/players/{id}": {
       "patch": {
-        "summary": "成员抽佣、接单状态或撤销入驻",
+        "summary": "成员抽佣、禁止或恢复接单、撤销入驻",
+        "description": "available=false 表示平台禁止接单。成员无法自行恢复，已有订单继续履约。",
         "responses": {
           "200": {
             "description": "成功",
@@ -7398,7 +7477,7 @@
     "/v1/wallet": {
       "get": {
         "summary": "本人钱包：真实余额与模拟收入分离",
-        "description": "返回总额、待结算、可提、冻结、已付款。virtualPending 为待渠道对账的小程序虚拟支付收入，不计入可提现。银行卡脱敏，附最近200笔提现和100条流水。金额为整数分。",
+        "description": "返回总额、待结算、可提、冻结、已付款。virtualPending 为待渠道对账的小程序虚拟支付收入，不计入可提现。银行卡脱敏，verification 区分 verified（核验通过）和 manual_required（待人工核对），附最近200笔提现和100条流水。金额为整数分。",
         "responses": {
           "200": {
             "description": "成功",
@@ -7495,82 +7574,549 @@
         ]
       }
     },
-    "/v1/wallet/bank": {
-      "post": {
-        "summary": "加密保存本人收款卡并重新验证密码",
-        "description": "仅格式/Luhn和填报姓名一致性校验，不代表银行实名核验；处理中提现禁止换卡。",
+    "/v1/wallet/wechat-coins/capability": {
+      "get": {
+        "summary": "查询小程序独立充值能力",
+        "description": "查询现网微信金币支付能力开关。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "mini-program"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "参数校验",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "enabled"
+                          ],
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "401": {
-            "description": "认证失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
+            "description": "登录会话无效"
           },
           "403": {
-            "description": "无权限或封禁",
+            "description": "需要本人小程序会话或操作权限"
+          }
+        }
+      }
+    },
+    "/v1/wallet/wechat-coins/balance": {
+      "post": {
+        "summary": "查询微信金币余额",
+        "description": "使用新的 wx.login 凭据，并验证本人已绑定的小程序微信身份。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "mini-program"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "balanceCoins"
+                          ],
+                          "properties": {
+                            "balanceCoins": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
-          "409": {
-            "description": "状态／并发冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
+          "401": {
+            "description": "登录会话无效"
           },
-          "429": {
-            "description": "频率限制",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            }
+          "403": {
+            "description": "需要本人小程序会话或操作权限"
           },
           "503": {
-            "description": "渠道未配置或不可用",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+            "description": "金币渠道不可用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "loginCode"
+                ],
+                "properties": {
+                  "loginCode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "writeOnly": true
+                  }
                 }
               }
             }
           }
+        }
+      }
+    },
+    "/v1/wallet/wechat-coins/recharges": {
+      "get": {
+        "summary": "查看本人最近充值",
+        "description": "最多返回 10 笔，待确认和核对中的充值优先；只读取本地状态。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "mini-program"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "maxItems": 10,
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "coins",
+                              "status",
+                              "createdAt"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^W[0-9a-f]{31}$"
+                              },
+                              "coins": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "pending",
+                                  "paid",
+                                  "closed",
+                                  "review",
+                                  "refunded"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "integer",
+                                "format": "int64",
+                                "description": "Unix 毫秒"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "需要本人小程序会话或操作权限"
+          }
+        }
+      },
+      "post": {
+        "summary": "创建或重试小程序金币充值",
+        "description": "一元兑换一金币。重试同一请求号和金额，使用新的 wx.login 凭据。待确认时可返回微信端拉起参数；支付结果以服务端查询为准。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "mini-program"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,80}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "coins",
+                            "status",
+                            "createdAt"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^W[0-9a-f]{31}$"
+                            },
+                            "coins": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "paid",
+                                "closed",
+                                "review",
+                                "refunded"
+                              ]
+                            },
+                            "createdAt": {
+                              "type": "integer",
+                              "format": "int64",
+                              "description": "Unix 毫秒"
+                            },
+                            "clientParams": {
+                              "type": "object",
+                              "required": [
+                                "mode",
+                                "signData",
+                                "paySig",
+                                "signature"
+                              ],
+                              "properties": {
+                                "mode": {
+                                  "const": "short_series_coin"
+                                },
+                                "signData": {
+                                  "type": "string"
+                                },
+                                "paySig": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-fA-F]{64}$"
+                                },
+                                "signature": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-fA-F]{64}$"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "需要本人小程序会话或操作权限"
+          },
+          "400": {
+            "description": "充值数或请求号无效"
+          },
+          "409": {
+            "description": "请求号已用于其他金额"
+          },
+          "503": {
+            "description": "金币充值不可用"
+          }
         },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "coins",
+                  "loginCode"
+                ],
+                "properties": {
+                  "coins": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "loginCode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/wallet/wechat-coins/recharges/{id}": {
+      "get": {
+        "summary": "查询本人单笔充值",
+        "description": "对尚待确认的原单向微信查证，并返回服务端状态。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "mini-program"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^W[0-9a-f]{31}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "coins",
+                            "status",
+                            "createdAt"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^W[0-9a-f]{31}$"
+                            },
+                            "coins": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "paid",
+                                "closed",
+                                "review",
+                                "refunded"
+                              ]
+                            },
+                            "createdAt": {
+                              "type": "integer",
+                              "format": "int64",
+                              "description": "Unix 毫秒"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "需要本人小程序会话或操作权限"
+          },
+          "404": {
+            "description": "本人充值单不存在"
+          },
+          "429": {
+            "description": "查询太频繁"
+          },
+          "503": {
+            "description": "原充值渠道不可用"
+          }
+        }
+      }
+    },
+    "/v1/wallet/bank/verification": {
+      "get": {
+        "summary": "查询小程序收款卡实名核验可用性",
+        "description": "供已登录用户查询，支持 H5 Cookie 及小程序 Bearer。",
         "security": [
           {
             "UserCookie": []
@@ -7585,22 +8131,156 @@
             "in": "header",
             "schema": {
               "type": "string",
-              "enum": [
-                "user",
-                "staff"
-              ],
-              "default": "user"
+              "const": "user"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "enabled"
+                          ],
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "缺少钱包操作权限或 H5 CSRF 验证失败"
+          }
+        }
+      }
+    },
+    "/v1/wallet/bank/verified": {
+      "post": {
+        "summary": "实名核验并绑定本人收款卡",
+        "description": "供已登录用户在 H5 或小程序办理。用户主动同意后，使用现有身份资料中的姓名、身份证号及银行卡号做三要素核验。开户银行由用户选择。通过后加密保存，返回脱敏卡号。",
+        "security": [
+          {
+            "UserCookie": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "user"
             }
           },
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "description": "H5 Cookie 请求必填，取对应 norman-user-csrf / norman-staff-csrf Cookie",
+            "description": "H5 Cookie 写操作必填，读取 norman-user-csrf Cookie。",
             "schema": {
               "type": "string"
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "bankName",
+                            "lastFour",
+                            "maskedHolder",
+                            "updatedAt",
+                            "verification"
+                          ],
+                          "properties": {
+                            "bankName": {
+                              "type": "string"
+                            },
+                            "lastFour": {
+                              "type": "string"
+                            },
+                            "maskedHolder": {
+                              "type": "string"
+                            },
+                            "updatedAt": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "verification": {
+                              "const": "verified"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "缺少钱包操作权限或 H5 CSRF 验证失败"
+          },
+          "400": {
+            "description": "输入或同意状态无效"
+          },
+          "409": {
+            "description": "身份资料已变化或存在进行中的提现"
+          },
+          "422": {
+            "description": "未通过实名核验"
+          },
+          "429": {
+            "description": "操作过于频繁"
+          },
+          "503": {
+            "description": "银行卡实名核验服务不可用"
+          }
+        },
         "requestBody": {
           "required": true,
           "content": {
@@ -7608,16 +8288,19 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
+                "required": [
+                  "holder",
+                  "bankName",
+                  "bankNumber",
+                  "password",
+                  "consent"
+                ],
                 "properties": {
                   "holder": {
-                    "type": "string",
-                    "minLength": 2,
-                    "maxLength": 60
+                    "type": "string"
                   },
                   "bankName": {
-                    "type": "string",
-                    "minLength": 2,
-                    "maxLength": 80
+                    "type": "string"
                   },
                   "bankNumber": {
                     "type": "string",
@@ -7626,24 +8309,58 @@
                   },
                   "password": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 72,
                     "writeOnly": true
                   },
                   "consent": {
-                    "type": "boolean",
                     "const": true
                   }
-                },
-                "required": [
-                  "holder",
-                  "bankName",
-                  "bankNumber",
-                  "password",
-                  "consent"
-                ]
+                }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/wallet/bank": {
+      "post": {
+        "summary": "历史人工登记入口",
+        "description": "已停用。客户端需在新版钱包取得实名核验授权，并调用 /v1/wallet/bank/verified。",
+        "deprecated": true,
+        "security": [
+          {
+            "UserCookie": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "H5 Cookie 写操作必填，读取 norman-user-csrf Cookie。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "无权限或 CSRF 检查失败"
+          },
+          "409": {
+            "description": "请更新页面后重新核验银行卡"
           }
         }
       }
@@ -7651,7 +8368,7 @@
     "/v1/wallet/withdrawals": {
       "post": {
         "summary": "幂等申请提现并原子冻结",
-        "description": "",
+        "description": "H5 和小程序的新提现均要求本人已核验银行卡。",
         "responses": {
           "200": {
             "description": "成功",
