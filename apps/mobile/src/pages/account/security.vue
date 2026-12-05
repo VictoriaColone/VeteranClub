@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onUnmounted,ref,watch} from 'vue';
-import {onShow,onHide,onResize} from '@dcloudio/uni-app';
+import {onShow,onHide,onLoad,onResize} from '@dcloudio/uni-app';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import {accountServiceAvailable,api,useIdentity} from '../../store';
 import {accountHeaderStyle,accountPageStyle,getPlatformLayout,isWeixinMiniProgram} from '../../services/platform';
@@ -116,6 +116,7 @@ async function loadAccount(){
     bindingLoad.value='failed';
   }
 }
+onLoad(options=>{if(isWeixinMiniProgram&&options?.mode==='bind-wechat')mode.value='bind-wechat';});
 onShow(()=>{layout.value=getPlatformLayout();void loadAccount();});
 onResize(()=>{layout.value=getPlatformLayout();});
 onHide(()=>{pageRevision++;clear();phone.value='';});onUnmounted(()=>{pageRevision++;clear();phone.value='';if(timer)clearInterval(timer);});

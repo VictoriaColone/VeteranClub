@@ -40,7 +40,7 @@ public class WalletService {
     private Map<String,Object> bankView(WalletMapper.Bank b){return b==null?null:map("bankName",b.bankName,"lastFour",b.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(b.holderCipher)),"updatedAt",b.updatedAt,"verification","manual_required");}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> summary(Actor a){
         member(a);var b=db.balance(a.playerId(),clock.millis());
-        return map("total",b.total,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
+        return map("total",b.total,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"virtualPending",b.virtualPending,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
     }
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> saveBank(Actor a,Map<String,Object> body){
         Inputs in=new Inputs(body,"holder","bankName","bankNumber","password","consent");password(a,in.secret("password",1,72));member(a);
@@ -90,7 +90,12 @@ public class WalletService {
     /** No legacy backfill: only newly credited orders enter the new wallet. */
     public void credit(Order order,List<Member> members){
         members.stream().map(m->m.playerId).sorted().forEach(profiles::lockProfile);
-        var payment=ledger.payment(order.paymentId);String mode=payment!=null&&cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel)&&"paid".equals(payment.status)?"real":"simulation";
+        var payment=ledger.payment(order.paymentId);
+        String mode="simulation";
+        if(payment!=null&&"paid".equals(payment.status)){
+            if(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel))mode="virtual_pending";
+            else if(cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel))mode="real";
+        }
         for(var m:members){var income=ledger.income(order.id,m.playerId);if(income==null||db.income(income.id)!=null)continue;
             var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=clock.millis()+delay;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);
         }

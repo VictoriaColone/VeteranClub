@@ -2,6 +2,7 @@ package cn.normanclub.config;
 
 import java.net.URI;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -12,6 +13,7 @@ public class ClubConfig {
     public final List<String> allowedOrigins, trustedProxies;
     public final String smsProvider, smsSign, smsTemplate, smsOutbox, icpBeian;
     public final int smsDailyLimit;
+    private final Pattern miniReferer;
     public ClubConfig(Environment env) {
         development = env.getProperty("club.development", Boolean.class, false);
         cookieSecure = env.getProperty("club.cookie-secure", Boolean.class, true);
@@ -25,6 +27,11 @@ public class ClubConfig {
         smsOutbox = env.getProperty("club.sms-outbox", ".local/sms-outbox.jsonl");
         smsDailyLimit = env.getProperty("club.sms-daily-limit", Integer.class, 200);
         icpBeian = env.getProperty("club.icp-beian", "").trim();
+        String miniAppId = env.getProperty("club.wechat-login.mini-app-id", "").trim();
+        if (!miniAppId.isEmpty() && !miniAppId.matches("wx[0-9a-fA-F]{16}"))
+            throw new IllegalStateException("WECHAT_LOGIN_MINI_APP_ID 格式无效");
+        miniReferer = miniAppId.isEmpty() ? null
+            : Pattern.compile("https://servicewechat\\.com/" + miniAppId + "/(?:devtools|[0-9]+)/page-frame\\.html");
         if (icpBeian.length() > 80 || icpBeian.chars().anyMatch(c -> Character.isISOControl(c) || c == '<' || c == '>'))
             throw new IllegalStateException("CLUB_ICP_BEIAN 格式无效");
         if (!development && (!cookieSecure || smsProvider.equals("outbox")))
@@ -39,6 +46,10 @@ public class ClubConfig {
             case "outbox" -> development;
             default -> false;
         };
+    }
+
+    public boolean matchesMiniReferer(String referer) {
+        return miniReferer != null && referer != null && miniReferer.matcher(referer).matches();
     }
 
     private boolean origin(String value){

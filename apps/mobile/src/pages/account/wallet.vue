@@ -76,6 +76,7 @@ const entryLabel:Record<string,string>={credit:'订单收入',refund:'退款调�
           </template>
           <view v-if="demoMode" class="account-subpage-note wallet-simulation">本地钱包只展示模拟数据，不会收集银行卡号或提交提现。<text v-if="wallet.simulation">模拟收入 ¥{{money(wallet.simulation)}}</text></view>
           <view v-else-if="wallet.simulation" class="account-subpage-note wallet-simulation">另有模拟收入 ¥{{money(wallet.simulation)}}，仅供内部验收，不计入真实余额，不可提现。</view>
+          <view v-if="wallet.virtualPending" class="account-subpage-note wallet-reconciliation">小程序支付待渠道对账 ¥{{money(wallet.virtualPending)}}，对账期间不可提现。</view>
 
           <view class="wallet-section-title"><text>提现记录</text><text>最近200笔</text></view>
           <view class="account-subpage-group wallet-records">
@@ -100,7 +101,7 @@ const entryLabel:Record<string,string>={credit:'订单收入',refund:'退款调�
             <view v-if="!wallet.entries.length" class="account-subpage-feedback">暂无收支明细</view>
             <view v-for="e in wallet.entries" :key="e.id" class="wallet-record wallet-entry">
               <view>
-                <view>{{entryLabel[e.kind]||e.kind}}<text v-if="e.fundMode==='simulation'" class="wallet-demo">模拟</text></view>
+                <view>{{entryLabel[e.kind]||e.kind}}<text v-if="e.fundMode==='simulation'" class="wallet-demo">模拟</text><text v-else-if="e.fundMode==='virtual_pending'" class="wallet-demo">待渠道对账</text></view>
                 <view class="account-subpage-note">{{time(e.createdAt)}}</view>
               </view>
               <text class="wallet-record-amount" :class="{'wallet-amount-debit':e.amount<0}">{{e.amount<0?'−':''}}¥{{money(Math.abs(e.amount))}}</text>
@@ -171,6 +172,7 @@ const entryLabel:Record<string,string>={credit:'订单收入',refund:'退款调�
 .wallet-bank-copy { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; color: var(--club-text); font-size: 13px; overflow-wrap: anywhere; }
 .wallet-simulation { margin-top: 14px; padding: 12px 14px; border-radius: var(--club-radius-sm); background: var(--club-purple-bg); color: var(--club-purple); }
 .wallet-simulation > text { display: block; margin-top: 3px; }
+.wallet-reconciliation { margin-top: 14px; }
 .wallet-section-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 23px 2px 10px; font-size: 16px; font-weight: 650; }
 .wallet-section-title > text + text { color: var(--club-secondary); font-size: 11px; font-weight: 400; }
 .wallet-records { padding: 0 16px; }

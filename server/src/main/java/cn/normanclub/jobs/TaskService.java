@@ -23,4 +23,9 @@ public class TaskService {
         db.finish(t.id, state, clock.millis() + delaySeconds * 1000, reason);
     }
     public void blocked(Task t){db.finish(t.id,"blocked",clock.millis(),"渠道尚未接入；完成 SDK 接入后需恢复任务");}
+    public void flagReview(String type,String aggregate,String detail) {
+        Task t=new Task();t.id=Crypto.id("task_");t.type=type;t.aggregateId=aggregate;t.runAt=clock.millis();t.lastError=detail;
+        db.flagReview(t);
+    }
+    public void resolveReview(String type,String aggregate){db.resolveReview(type,aggregate);}
 }

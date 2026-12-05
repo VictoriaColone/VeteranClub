@@ -5,7 +5,7 @@ import { money, qualifiedGames, type EscortProfile, type Game, type Product, typ
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import EscortAvatar from '../../components/EscortAvatar.vue';
 import { accountServiceAvailable, api, useIdentity } from '../../store';
-import { accountHeaderStyle, accountPageStyle, getPlatformLayout, isWeixinMiniProgram } from '../../services/platform';
+import { accountHeaderStyle, accountPageStyle, getPlatformLayout } from '../../services/platform';
 import { escortProducts, escortStatus } from '../../services/escort-catalog';
 import { useRecruitmentEntry } from '../../services/recruitment-entry';
 import { useButtonKeys } from '../../services/button-keys';
@@ -24,12 +24,12 @@ const gameName=(id:string)=>games.value.find(game=>game.id===id)?.name || id;
 const qualifiedGameNames=computed(()=>{
   if(!member.value) return '';
   const supported=qualifiedGames(member.value,type.value);
-  return games.value.filter(game=>supported.includes(game.id) && (!isWeixinMiniProgram || game.id==='delta')).map(game=>game.name).join(' · ');
+  return games.value.filter(game=>supported.includes(game.id)).map(game=>game.name).join(' · ');
 });
 onLoad(query=>{
   const key=String(query?.id||''), game=String(query?.game||'all');
   if(/^[A-Za-z0-9_-]{1,48}$/.test(key) && /^[A-Za-z0-9_-]{1,24}$/.test(game) && ['hourly','escort'].includes(String(query?.type))){
-    id.value=key; gameId.value=isWeixinMiniProgram?'delta':game; type.value=query!.type as ServiceType;
+    id.value=key; gameId.value=game; type.value=query!.type as ServiceType;
   }
 });
 async function load() {

@@ -15,7 +15,6 @@ const props = defineProps<{
   search: string;
   games: Game[];
   products: Product[];
-  miniProgram: boolean;
   icpBeian?: string;
   guest?: boolean;
 }>();
@@ -66,7 +65,7 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
     </view>
 
     <view class="catalog-games" role="group" aria-label="按游戏筛选">
-      <button v-if="!miniProgram" class="catalog-game" :class="{ active: gameId === 'all' }"
+      <button class="catalog-game" :class="{ active: gameId === 'all' }"
         :aria-pressed="gameId === 'all'" hover-class="club-pressed" @tap="emit('game', 'all')">
         <view class="catalog-all-icon" aria-hidden="true"><view/><view/><view/><view/></view>
         <text>全部游戏</text>

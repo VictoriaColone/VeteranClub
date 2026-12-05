@@ -45,6 +45,15 @@ export class ClubApi {
   async staffLogin(username:string,password:string){const session=await this.request<Session>('POST','/v1/auth/staff/login',{username,password});this.session=session;return session;}
   paymentChannels(){return this.request<{channel:string;enabled:boolean;message:string}[]>('GET','/v1/payments/channels');}
   createPayment(orderId:string,channel:string){return this.createIdempotent<PaymentAttempt>(`/v1/orders/${orderId}/payment-attempts`,{channel});}
+  createWechatVirtualPayment(orderId:string,code:string,idempotencyKey:string){
+    return this.request<PaymentAttempt>('POST',`/v1/orders/${orderId}/payment-attempts`,{channel:'wechat_virtual',code},idempotencyKey);
+  }
+  debitWechatCoins(paymentId:string,code:string){
+    return this.request<PaymentAttempt>('POST',`/v1/payments/${paymentId}/wechat-virtual/debit`,{code});
+  }
+  refundWechatCoins(paymentId:string,code:string){
+    return this.request<PaymentAttempt>('POST',`/v1/payments/${paymentId}/wechat-virtual/refund`,{code});
+  }
   authorizeWechat(orderId:string){return this.request<{authorized:boolean;url?:string}>('POST','/v1/payments/wechat/authorize',{orderId});}
   paymentAttempts(orderId:string){return this.request<PaymentAttempt[]>('GET',`/v1/orders/${orderId}/payment-attempts`);}
   payment(id:string){return this.request<PaymentAttempt>('GET',`/v1/payments/${id}`);}

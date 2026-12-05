@@ -11,5 +11,11 @@ public interface TaskMapper {
     @Update("UPDATE background_task SET state='running',lease_until=#{lease},attempts=attempts+1 WHERE id=#{id}") void claim(String id,long lease);
     @Update("UPDATE background_task SET state=#{state},run_at=#{runAt},lease_until=NULL,last_error=#{error} WHERE id=#{id}") void finish(String id,String state,long runAt,String error);
     @Update("UPDATE background_task SET state='pending',attempts=0,run_at=#{runAt},lease_until=NULL,last_error=NULL WHERE id=#{id}") void awaitingChannel(String id,long runAt);
+    @Insert("""
+        INSERT INTO background_task(id,type,aggregate_id,state,run_at,attempts,last_error)
+        VALUES(#{id},#{type},#{aggregateId},'blocked',#{runAt},0,#{lastError}) ON DUPLICATE KEY UPDATE aggregate_id=#{aggregateId}
+        """) void flagReview(Task task);
+    @Update("UPDATE background_task SET state='done',last_error=NULL WHERE type=#{type} AND aggregate_id=#{aggregate}")
+    void resolveReview(String type,String aggregate);
     @Select("SELECT * FROM background_task WHERE state IN ('blocked','failed') ORDER BY run_at LIMIT 100") List<Task> problems();
 }

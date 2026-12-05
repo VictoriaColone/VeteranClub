@@ -10,10 +10,10 @@ assert.equal(project.compileType,'miniprogram');
 assert.match(project.appid,/^(wx[0-9a-f]{16}|touristappid)$/);
 assert.equal(project.setting.urlCheck,true,'保留合法域名校验');
 const entry = 'pages/index/index';
-const accountPages = ['orders','wallet','identity','security','wechat-pay'];
+const accountPages = ['orders','profile','wallet','identity','security','wechat-pay'];
 assert.equal(app.pages[0],entry,'首页需为默认启动页');
 assert.ok(!app.pages.includes('pages/account/products'),'小程序不应注册个人商品页面');
-for(const page of [entry,'pages/flow/index',...accountPages.map(name=>`pages/account/${name}`)]){
+for(const page of [entry,'pages/catalog/escort','pages/flow/index',...accountPages.map(name=>`pages/account/${name}`)]){
   assert.ok(app.pages.includes(page),`缺少原生页面：${page}`);
   for(const ext of ['.js','.json','.wxml']){
     assert.ok(existsSync(path.join(root,page+ext)),`缺少页面文件：${page+ext}`);

@@ -86,6 +86,31 @@ class WechatVirtualSandboxClientTest {
         assertTrue(requests.getAllValues().get(4).uri().getQuery().startsWith("access_token=second-token&"));
     }
 
+    @Test void sendsSignedProductionCashQueriesWithOnlyTheSelectedId() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        var token = response(200, "{\"access_token\":\"fixture-token\",\"expires_in\":7200}");
+        var result = response(200, "{\"errcode\":0}");
+        when(http.<byte[]>send(any(HttpRequest.class), any())).thenReturn(token, result, result);
+        var client = new WechatVirtualSandboxClient(Clock.fixed(NOW, ZoneOffset.UTC), json, http);
+        client.queryProduction(APP_ID, APP_SECRET, APP_KEY, OPEN_ID, PAYMENT_ID);
+        client.queryProductionByWechatId(APP_ID, APP_SECRET, APP_KEY, OPEN_ID, "wechat-refund-id");
+
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(3)).send(requests.capture(), any());
+        HttpRequest query = requests.getAllValues().get(1);
+        String queryBody = readBody(query);
+        assertEquals(0, json.readTree(queryBody).path("env").asInt(-1));
+        assertFalse(json.readTree(queryBody).has("wx_order_id"));
+        assertTrue(query.uri().getQuery().endsWith("pay_sig=" + WechatVirtualSandboxClient.hmac(APP_KEY, "/xpay/query_order&" + queryBody)));
+        HttpRequest externalRefund = requests.getAllValues().get(2);
+        String externalBody = readBody(externalRefund);
+        assertEquals("wechat-refund-id", json.readTree(externalBody).path("wx_order_id").asText());
+        assertFalse(json.readTree(externalBody).has("order_id"));
+        assertEquals(0, json.readTree(externalBody).path("env").asInt(-1));
+        assertTrue(externalRefund.uri().getQuery().endsWith("pay_sig="
+            + WechatVirtualSandboxClient.hmac(APP_KEY, "/xpay/query_order&" + externalBody)));
+    }
+
     @Test void transportFailureNeverExposesTokenOrRequestUri() throws Exception {
         HttpClient http = mock(HttpClient.class);
         var tokenResponse = response(200, "{\"access_token\":\"secret-token\",\"expires_in\":7200}");
@@ -99,6 +124,44 @@ class WechatVirtualSandboxClientTest {
         assertFalse(error.getMessage().contains("secret-token"));
         assertFalse(error.getMessage().contains("https://"));
         assertNull(error.getCause());
+    }
+
+    @Test void signsExactProductionCoinBodiesWithAppAndFreshUserKeys() throws Exception {
+        String sessionKey = "9hAb/NEYUlkaMBEsmFgzig==";
+        String userIp = "203.0.113.5";
+        HttpClient http = mock(HttpClient.class);
+        var token = response(200, "{\"access_token\":\"fixture-token\",\"expires_in\":7200}");
+        var result = response(200, "{\"errcode\":0}");
+        when(http.<byte[]>send(any(HttpRequest.class), any())).thenReturn(token, result, result, result);
+        var client = new WechatVirtualSandboxClient(Clock.fixed(NOW, ZoneOffset.UTC), json, http);
+        client.queryCoinBalance(APP_ID, APP_SECRET, APP_KEY, OPEN_ID, sessionKey, userIp);
+        client.debitCoins(APP_ID, APP_SECRET, APP_KEY, OPEN_ID, sessionKey, userIp, PAYMENT_ID, 68);
+        client.cancelCoinDebit(APP_ID, APP_SECRET, APP_KEY, OPEN_ID, sessionKey, userIp, PAYMENT_ID, "fixture-refund", 14);
+
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(4)).send(requests.capture(), any());
+        var balance = requests.getAllValues().get(1);
+        var debit = requests.getAllValues().get(2);
+        var cancel = requests.getAllValues().get(3);
+        assertEquals("/xpay/query_user_balance", balance.uri().getPath());
+        assertEquals("/xpay/currency_pay", debit.uri().getPath());
+        assertEquals("/xpay/cancel_currency_pay", cancel.uri().getPath());
+        for (HttpRequest request : java.util.List.of(balance, debit, cancel)) {
+            String body = readBody(request);
+            assertFalse(body.contains(sessionKey));
+            assertFalse(request.uri().toString().contains(sessionKey));
+            var data = json.readTree(body);
+            assertEquals(OPEN_ID, data.path("openid").asText());
+            assertEquals(userIp, data.path("user_ip").asText());
+            assertEquals(0, data.path("env").asInt(-1));
+            assertEquals("access_token=fixture-token&pay_sig=" + WechatVirtualSandboxClient.hmac(APP_KEY, request.uri().getPath() + "&" + body)
+                + "&signature=" + WechatVirtualSandboxClient.hmac(sessionKey, body), request.uri().getRawQuery());
+        }
+        assertEquals(68, json.readTree(readBody(debit)).path("amount").asInt());
+        var cancelBody = json.readTree(readBody(cancel));
+        assertEquals(14, cancelBody.path("amount").asInt());
+        assertEquals(PAYMENT_ID, cancelBody.path("pay_order_id").asText());
+        assertEquals("fixture-refund", cancelBody.path("order_id").asText());
     }
 
     @Test void matchesWechatPublishedSignatureExamples() {

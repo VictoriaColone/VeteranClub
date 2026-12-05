@@ -88,6 +88,13 @@ club:
     offer-id: ${WECHAT_VIRTUAL_SANDBOX_OFFER_ID:}
     app-key-file: ${WECHAT_VIRTUAL_SANDBOX_APP_KEY_FILE:}
     goods: ${WECHAT_VIRTUAL_SANDBOX_GOODS:}
+  wechat-virtual:
+    enabled: ${WECHAT_VIRTUAL_ENABLED:false}
+    checkout-enabled: ${WECHAT_VIRTUAL_CHECKOUT_ENABLED:true}
+    offer-id: ${WECHAT_VIRTUAL_OFFER_ID:}
+    app-key-file: ${WECHAT_VIRTUAL_APP_KEY_FILE:}
+    push-token-file: ${WECHAT_VIRTUAL_PUSH_TOKEN_FILE:}
+    push-aes-key-file: ${WECHAT_VIRTUAL_PUSH_AES_KEY_FILE:}
   manager-password-hash-file: ${CLUB_MANAGER_PASSWORD_HASH_FILE:}
   development: ${CLUB_DEVELOPMENT:false}
   encryption-key: ${CLUB_ENCRYPTION_KEY:}

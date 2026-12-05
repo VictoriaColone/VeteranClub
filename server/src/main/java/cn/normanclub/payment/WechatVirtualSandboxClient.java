@@ -26,6 +26,10 @@ public class WechatVirtualSandboxClient {
     private static final String API = "https://api.weixin.qq.com";
     private static final URI TOKEN_URI = URI.create(API + "/cgi-bin/stable_token");
     private static final String QUERY_PATH = "/xpay/query_order";
+    private static final String BALANCE_PATH = "/xpay/query_user_balance";
+    private static final String DEBIT_PATH = "/xpay/currency_pay";
+    private static final String CANCEL_DEBIT_PATH = "/xpay/cancel_currency_pay";
+    private static final int PRODUCTION = 0;
     private static final int SANDBOX = 1;
     private static final int MAX_RESPONSE_BYTES = 32_768;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
@@ -55,12 +59,53 @@ public class WechatVirtualSandboxClient {
         if (openId == null || openId.isBlank() || paymentId == null || paymentId.isBlank()) {
             throw new ApiException(400, "微信虚拟支付查单信息不完整");
         }
-        String body = json.writeValueAsString(json.createObjectNode().put("openid", openId)
-                .put("env", SANDBOX).put("order_id", paymentId));
+        return query(appId, appSecret, appKey, openId, paymentId, SANDBOX);
+    }
+
+    JsonNode queryProduction(String appId, String appSecret, String appKey, String openId, String orderId) {
+        return query(appId, appSecret, appKey, openId, orderId, PRODUCTION);
+    }
+
+    JsonNode queryProductionByWechatId(String appId, String appSecret, String appKey, String openId, String wechatOrderId) {
+        var body = json.createObjectNode().put("openid", openId).put("env", PRODUCTION).put("wx_order_id", wechatOrderId);
+        return postXpay(QUERY_PATH, body, appId, appSecret, appKey);
+    }
+
+    private JsonNode query(String appId, String appSecret, String appKey, String openId, String orderId, int env) {
+        var body = json.createObjectNode().put("openid", openId).put("env", env).put("order_id", orderId);
+        return postXpay(QUERY_PATH, body, appId, appSecret, appKey);
+    }
+
+    JsonNode queryCoinBalance(String appId, String appSecret, String appKey, String openId, String sessionKey, String userIp) {
+        var body = json.createObjectNode().put("openid", openId).put("env", PRODUCTION).put("user_ip", userIp);
+        return postXpay(BALANCE_PATH, body, appId, appSecret, appKey, sessionKey);
+    }
+
+    JsonNode debitCoins(String appId, String appSecret, String appKey, String openId, String sessionKey, String userIp,
+                        String debitId, int coins) {
+        var body = json.createObjectNode().put("openid", openId).put("env", PRODUCTION).put("user_ip", userIp)
+            .put("amount", coins).put("order_id", debitId);
+        return postXpay(DEBIT_PATH, body, appId, appSecret, appKey, sessionKey);
+    }
+
+    JsonNode cancelCoinDebit(String appId, String appSecret, String appKey, String openId, String sessionKey,
+                             String userIp, String debitId, String refundId, int coins) {
+        var body = json.createObjectNode().put("openid", openId).put("env", PRODUCTION).put("user_ip", userIp)
+            .put("pay_order_id", debitId).put("order_id", refundId).put("amount", coins);
+        return postXpay(CANCEL_DEBIT_PATH, body, appId, appSecret, appKey, sessionKey);
+    }
+
+    private JsonNode postXpay(String path, JsonNode payload, String appId, String appSecret, String appKey) {
+        return postXpay(path, payload, appId, appSecret, appKey, null);
+    }
+
+    private JsonNode postXpay(String path, JsonNode payload, String appId, String appSecret, String appKey, String sessionKey) {
+        String body = json.writeValueAsString(payload);
         String token = accessToken(appId, appSecret);
-        String signature = hmac(appKey, QUERY_PATH + "&" + body);
-        URI uri = URI.create(API + QUERY_PATH + "?access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8)
-                + "&pay_sig=" + signature);
+        String query = "?access_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8)
+            + "&pay_sig=" + hmac(appKey, path + "&" + body);
+        if (sessionKey != null) query += "&signature=" + hmac(sessionKey, body);
+        URI uri = URI.create(API + path + query);
         return post(uri, body);
     }
 
@@ -105,7 +150,7 @@ public class WechatVirtualSandboxClient {
     }
 
     private static ApiException unavailable() {
-        return new ApiException(502, "微信虚拟支付查单服务暂不可用");
+        return new ApiException(502, "微信虚拟支付服务暂不可用");
     }
 
     public static String hmac(String key, String message) {

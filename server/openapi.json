@@ -4397,18 +4397,28 @@
                       "wechat",
                       "wechat_h5",
                       "wechat_native",
+                      "wechat_virtual",
                       "alipay"
                     ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "仅用于 wechat_virtual。由小程序调用 wx.login 获取的新鲜一次性凭据。"
                   }
                 },
                 "required": [
                   "channel"
-                ]
+                ],
+                "if": { "properties": { "channel": { "const": "wechat_virtual" } } },
+                "then": { "required": ["code"] },
+                "else": { "not": { "required": ["code"] } }
               }
             }
           }
         },
-        "description": "创建支付尝试同样校验成年登记或已入驻资格。 历史个人商品或指定成员订单无法发起新的支付尝试。原有支付尝试仍可查询和对账。 wechat 用于微信内 JSAPI；wechat_h5 用于手机外部浏览器；wechat_native 用于电脑扫码。后两种方式无需 OAuth。"
+        "description": "创建支付尝试同样校验成年登记或已入驻资格。原有支付尝试仍可查询和对账。wechat 用于微信内 JSAPI，wechat_h5 用于手机外部浏览器，wechat_native 用于电脑扫码。wechat_virtual 用于小程序金币支付，需要本人 Bearer 会话、已绑定的小程序微信身份及新的 wx.login code。该操作查询金币余额，并在需要时签发独立的差额充值参数。"
       },
       "get": {
         "summary": "仅本人恢复支付尝试",
@@ -4641,6 +4651,97 @@
             }
           }
         ]
+      }
+    },
+    "/v1/payments/{id}/wechat-virtual/debit": {
+      "post": {
+        "summary": "确认用金币支付招募订单",
+        "description": "需要下单人的小程序 Bearer 会话、已绑定的小程序微信身份和新的 wx.login 凭据。服务端按固定单号执行或重试扣币。",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "X-Client-Type", "in": "header", "required": true, "schema": { "const": "mini-program" } }
+        ],
+        "requestBody": { "required": true, "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/MiniCoinAction" } }
+        } },
+        "responses": {
+          "200": { "description": "返回付款尝试；结果待确认时沿用原扣币单号", "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/PaymentAttemptEnvelope" } }
+          } },
+          "400": { "description": "请求参数错误" },
+          "401": { "description": "未登录" },
+          "403": { "description": "账号或微信身份不匹配" },
+          "404": { "description": "付款尝试不存在" },
+          "409": { "description": "订单或渠道状态冲突" },
+          "503": { "description": "小程序金币支付不可用" }
+        }
+      }
+    },
+    "/v1/payments/{id}/wechat-virtual/refund": {
+      "post": {
+        "summary": "授权执行已经审核通过的金币退款",
+        "description": "需要下单人的小程序 Bearer 会话和新的 wx.login 凭据。应退金币退回该微信身份的金币余额。",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "X-Client-Type", "in": "header", "required": true, "schema": { "const": "mini-program" } }
+        ],
+        "requestBody": { "required": true, "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/MiniCoinAction" } }
+        } },
+        "responses": {
+          "200": { "description": "返回退币处理后的付款尝试", "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/PaymentAttemptEnvelope" } }
+          } },
+          "400": { "description": "请求参数错误" },
+          "401": { "description": "未登录" },
+          "403": { "description": "账号或微信身份不匹配" },
+          "404": { "description": "付款尝试不存在" },
+          "409": { "description": "退款未获审核通过或渠道状态冲突" },
+          "503": { "description": "小程序退币不可用" }
+        }
+      }
+    },
+    "/v1/payments/wechat-virtual/push": {
+      "get": {
+        "security": [],
+        "summary": "验证微信小程序安全模式推送地址",
+        "parameters": [
+          { "name": "timestamp", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "nonce", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "signature", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "echostr", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "验证通过，原样返回 echostr", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "400": { "description": "验证参数错误" },
+          "403": { "description": "签名无效或过期" },
+          "503": { "description": "尚未配置推送凭据" }
+        }
+      },
+      "post": {
+        "security": [],
+        "summary": "接收微信小程序虚拟支付加密推送",
+        "description": "微信安全模式 JSON。服务端验签并核对接收方 AppID，再按充值单处理充值及退款通知。招募订单根据服务端扣币结果更新。",
+        "parameters": [
+          { "name": "timestamp", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "nonce", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "msg_signature", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "encrypt_type", "in": "query", "required": true, "schema": { "const": "aes" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["Encrypt"], "properties": { "Encrypt": { "type": "string" } } } } }
+        },
+        "responses": {
+          "200": { "description": "确认接收事件", "content": {
+            "text/plain": { "schema": { "const": "success" } },
+            "application/json": { "schema": { "type": "object", "required": ["ErrCode", "ErrMsg"],
+              "properties": { "ErrCode": { "const": 0 }, "ErrMsg": { "type": "string" } } } }
+          } },
+          "400": { "description": "推送格式错误" },
+          "403": { "description": "签名、接收方或时间无效" },
+          "503": { "description": "未启用，或事件尚待确认" }
+        }
       }
     },
     "/v1/payments/notify/wechat": {
@@ -7297,7 +7398,7 @@
     "/v1/wallet": {
       "get": {
         "summary": "本人钱包：真实余额与模拟收入分离",
-        "description": "总额、待结算、可提、冻结、已付款；银行卡脱敏，最近200笔提现和100条流水；金额整数分。",
+        "description": "返回总额、待结算、可提、冻结、已付款。virtualPending 为待渠道对账的小程序虚拟支付收入，不计入可提现。银行卡脱敏，附最近200笔提现和100条流水。金额为整数分。",
         "responses": {
           "200": {
             "description": "成功",
@@ -9648,6 +9749,7 @@
               "wechat",
               "wechat_h5",
               "wechat_native",
+              "wechat_virtual",
               "alipay"
             ]
           },
@@ -9658,6 +9760,20 @@
             "type": "string"
           }
         }
+      },
+      "MiniCoinAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1, "maxLength": 256, "description": "wx.login 一次性凭据" }
+        }
+      },
+      "PaymentAttemptEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Envelope" },
+          { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/PaymentAttempt" } } }
+        ]
       },
       "PaymentAttempt": {
         "type": "object",
@@ -9681,6 +9797,7 @@
               "wechat",
               "wechat_h5",
               "wechat_native",
+              "wechat_virtual",
               "alipay"
             ]
           },
@@ -9691,12 +9808,22 @@
           "status": {
             "type": "string"
           },
+          "virtualAction": {
+            "type": "string",
+            "enum": ["debit_pending", "debit_review"],
+            "description": "小程序金币扣币仍待确认。debit_pending 可以本人授权按原单号重试，debit_review 须由平台核对。"
+          },
+          "virtualRefundCoins": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "已审核通过，等待下单用户授权退回的金币数量。"
+          },
           "clientParams": {
             "type": [
               "object",
               "null"
             ],
-            "description": "仅 pending 时有值。JSAPI 为微信签名参数；H5 为 h5Url 和 expiresAt；Native 为 codeUrl 和 expiresAt。有效期为 Unix 毫秒。"
+            "description": "JSAPI 为微信签名参数，H5 为 h5Url 和 expiresAt，Native 为 codeUrl 和 expiresAt。小程序金币准备或扣币接口返回 kind（debit、recharge、recharge_pending 或 debit_pending）和适用的 requiredCoins、balanceCoins、shortageCoins。充值步骤返回 rechargeId 和适用的 rechargeCoins，可立即充值时还提供 short_series_coin 的 mode、signData、paySig 和 signature。有效期为 Unix 毫秒。"
           }
         }
       },

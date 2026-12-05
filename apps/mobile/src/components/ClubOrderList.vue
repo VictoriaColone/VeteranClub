@@ -15,6 +15,8 @@ const props = defineProps<{
   ownerId: string;
   playerId?: string;
   busy: boolean;
+  paymentLabel: string;
+  nativeCheckout?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +36,7 @@ const cards = computed(() => props.orders
       frozen,
       income: props.worker ? props.incomeById[order.id] : null,
       canPay: !props.worker && order.status === 'unpaid' && !frozen,
+      canReviewRefund: !!props.nativeCheckout && !props.worker && order.refundStatus === 'processing' && !!order.paymentId,
       canAddAssistant: props.worker && !!props.playerId && order.playerId === props.playerId
         && order.serviceType === 'escort' && order.status === 'accepted' && !frozen,
     };
@@ -96,7 +99,9 @@ const emptyTitle = computed(() => {
             hover-class="club-pressed"
             :disabled="props.busy"
             @tap.stop="emit('pay', card.order)"
-          >去付款</button>
+          >{{ props.paymentLabel }}</button>
+          <button v-if="card.canReviewRefund" class="order-action" hover-class="club-pressed" :disabled="props.busy"
+            @tap.stop="emit('pay', card.order)">查看退款进度</button>
           <button
             v-if="card.canAddAssistant"
             class="order-action"

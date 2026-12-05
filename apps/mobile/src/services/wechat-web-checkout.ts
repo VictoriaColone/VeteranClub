@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import type { PaymentAttempt } from '@stellar/core';
 import { readClubFlow } from './club-flow';
+export { unresolvedPayment } from './payment-attempt';
 
 export type WebPaymentChannel = 'wechat' | 'wechat_h5' | 'wechat_native';
 
@@ -25,11 +26,6 @@ export function webPaymentChannel(userAgent: string, maxTouchPoints: number): We
     || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
   if (!mobile) return 'wechat_native';
   return /\bMicroMessenger\//i.test(userAgent) ? 'wechat' : 'wechat_h5';
-}
-
-export function unresolvedPayment(attempts: PaymentAttempt[]): PaymentAttempt | null {
-  return attempts.find(item => ['paid', 'duplicate_paid', 'late_paid'].includes(item.status))
-    ?? attempts.find(item => ['creating', 'pending', 'unknown'].includes(item.status)) ?? null;
 }
 
 export function webActionDeadline(attempt: PaymentAttempt) {

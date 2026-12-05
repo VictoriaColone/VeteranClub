@@ -13,7 +13,7 @@ export interface Session { token: string; role: Role; userId: string; name: stri
 export interface WechatLoginStatus { miniProgram: boolean; h5: boolean }
 export interface UserIdentity { userId:string; status:'missing'|'self_declared'; adult:boolean; onboarded:boolean; maskedName:string; maskedIdNumber:string; submittedAt:number|null; consentVersion:string; verification:'not_verified'; canOrder:boolean }
 export interface UserIdentityInput { name:string; idNumber:string; consent:boolean; consentVersion:string; expectedUserId?:string }
-export interface PaymentAttempt { id:string; orderId:string; channel:string; amount:number; currency:string; status:string; clientParams?:Record<string,unknown> }
+export interface PaymentAttempt { id:string; orderId:string; channel:string; amount:number; currency:string; status:string; clientParams?:Record<string,unknown>; virtualRefundCoins?:number; virtualAction?:'debit_pending'|'debit_review' }
 export interface WechatSandboxPayment { attemptId:string; mode:'short_series_goods'; signData:string; paySig:string; signature:string }
 export interface WechatSandboxPaymentStatus { attemptId:string; status:'pending'|'paid'|'closed'|'refunded' }
 export interface Game { id: string; name: string; short: string; color: string; tagline: string; regions: string[] }
@@ -35,7 +35,7 @@ export interface Wallet { total: number; pending: number; settled: number; avail
 export type WithdrawalStatus='pending'|'approved'|'processing'|'paid'|'rejected'|'cancelled'|'failed';
 export interface Withdrawal {id:string;playerId:string;playerName:string;amount:number;status:WithdrawalStatus;bankName:string;lastFour:string;maskedHolder:string;reviewNote?:string;paymentReference?:string;paymentNote?:string;createdAt:number;updatedAt:number;paidAt?:number}
 export const withdrawalLabels:Record<WithdrawalStatus,string>={pending:'待审核',approved:'待付款',processing:'付款处理中',paid:'已付款',rejected:'未通过',cancelled:'已撤销',failed:'确认未付款'};
-export interface MemberWallet {total:number;pending:number;available:number;frozen:number;settled:number;simulation:number;holdHours:number;bank?:{bankName:string;lastFour:string;maskedHolder:string;updatedAt:number;verification:'manual_required'};withdrawals:Withdrawal[];entries:{id:string;fundMode:'real'|'simulation';kind:string;referenceId:string;amount:number;createdAt:number}[]}
+export interface MemberWallet {total:number;pending:number;available:number;frozen:number;settled:number;simulation:number;virtualPending?:number;holdHours:number;bank?:{bankName:string;lastFour:string;maskedHolder:string;updatedAt:number;verification:'manual_required'};withdrawals:Withdrawal[];entries:{id:string;fundMode:'real'|'simulation'|'virtual_pending';kind:string;referenceId:string;amount:number;createdAt:number}[]}
 export interface StorageAdapter { getItem(key: string): string | null; setItem(key: string, value: string): void }
 export interface ApiResponse<T> { code: number; message: string; data: T; requestId: string }
 export type Transport = <T>(method: string, path: string, body?: unknown, token?: string, idempotencyKey?:string) => Promise<T>;

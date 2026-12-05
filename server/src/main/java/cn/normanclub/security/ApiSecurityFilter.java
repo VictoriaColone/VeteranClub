@@ -23,13 +23,20 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
             require(Set.of("GET","POST","PATCH","DELETE","OPTIONS").contains(request.getMethod()),405,"请求方法不支持");
             require(request.getContentLengthLong()<=65_536,413,"请求内容过大");
             String origin=request.getHeader("Origin");require(origin==null||config.allowedOrigins.contains(origin),403,"请求来源不受信任");
+            String clientType=request.getHeader("X-Client-Type");
+            String path=request.getRequestURI();
+            // WeChat DevTools can attach cross-site metadata to native API requests. Use its fixed Referer
+            // to identify the transport only. Native requests must still authenticate with a user Bearer.
+            boolean nativeMini=origin==null&&"mini-program".equals(clientType)
+                &&"user".equals(request.getHeader("X-Session-Audience"))
+                &&path.startsWith("/v1/")&&!path.startsWith("/v1/admin/")&&!path.startsWith("/v1/auth/staff/")
+                &&config.matchesMiniReferer(request.getHeader("Referer"));
             // Browser metadata also covers login before a session/CSRF token exists.
             // Explicitly trusted cross-origin H5 deployments still use the origin allowlist.
             boolean oauthNavigation="GET".equals(request.getMethod())
                 &&Set.of("/v1/payments/wechat/oauth/callback","/v1/auth/wechat/h5/callback").contains(request.getRequestURI())
                 &&"navigate".equals(request.getHeader("Sec-Fetch-Mode"))&&"document".equals(request.getHeader("Sec-Fetch-Dest"));
-            require(oauthNavigation||!"cross-site".equals(request.getHeader("Sec-Fetch-Site"))||origin!=null&&config.allowedOrigins.contains(origin),403,"跨站请求不受信任");
-            String clientType=request.getHeader("X-Client-Type");
+            require(nativeMini||oauthNavigation||!"cross-site".equals(request.getHeader("Sec-Fetch-Site"))||origin!=null,403,"跨站请求不受信任");
             boolean h5Phone="POST".equals(request.getMethod())
                 &&Set.of("/v1/auth/phone/h5/token","/v1/auth/phone/h5/login").contains(request.getRequestURI());
             if(h5Phone)require("h5".equals(clientType),403,"请从用户平台发起手机号认证");
@@ -38,7 +45,7 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
             String audience="staff".equals(request.getHeader("X-Session-Audience"))?"staff":"user";
             String header=request.getHeader("Authorization");boolean bearer=header!=null&&header.startsWith("Bearer ");
             String token=bearer?header.substring(7):null;
-            if(!bearer&&request.getCookies()!=null)for(Cookie cookie:request.getCookies())if(cookie.getName().equals("norman-"+audience+"-session"))token=cookie.getValue();
+            if(!nativeMini&&!bearer&&request.getCookies()!=null)for(Cookie cookie:request.getCookies())if(cookie.getName().equals("norman-"+audience+"-session"))token=cookie.getValue();
             Actor actor=auth.authenticate(token,audience,bearer);
             if(actor!=null){
                 if(!Set.of("GET","OPTIONS").contains(request.getMethod())&&!actor.bearer())auth.csrf(actor,request.getHeader("X-CSRF-Token"));

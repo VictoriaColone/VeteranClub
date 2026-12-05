@@ -61,7 +61,7 @@ function listenWebViewport(add:boolean){
 const viewportStyle=computed(()=>platformLayout.value?{height:platformLayout.value.windowHeight+'px','--club-viewport-height':platformLayout.value.windowHeight+'px'}:webViewport.value?{height:webViewport.value.height+'px',width:webViewport.value.width+'px',top:webViewport.value.top+'px',left:webViewport.value.left+'px','--club-viewport-height':webViewport.value.height+'px'}:{});
 const appStyle=computed(()=>platformLayout.value?{'--club-safe-bottom':platformLayout.value.safeBottom+'px'}:{});
 const topbarStyle=computed(()=>platformLayout.value?{height:platformLayout.value.navHeight+'px',paddingTop:platformLayout.value.topPadding+'px',paddingRight:platformLayout.value.rightPadding+'px',paddingBottom:'8px'}:{});
-const tab=ref<'home'|'me'>('home'),selectedGame=ref(isWeixinMiniProgram?'delta':'all');
+const tab=ref<'home'|'me'>('home'),selectedGame=ref('all');
 const serviceType=ref<ServiceType>('hourly'),search=ref(''),statusFilter=ref('all');
 const workerView=computed(()=>identity.workspace==='worker');
 const activeMobileView=computed(()=>{
@@ -75,8 +75,6 @@ const selectedEscort=ref<EscortProfile|null>(null);
 const memberPicker=ref<InstanceType<typeof CheckoutMemberPicker>>();
 const catalogComponent=ref<InstanceType<typeof ClubCatalog>>();
 const userIdentity=ref<UserIdentity|null>(null);
-const isOpenGame=(gameId:string)=>!isWeixinMiniProgram||gameId==='delta';
-const availableGames=computed(()=>games.value.filter(game=>isOpenGame(game.id)));
 const hallScope=ref<HallScope>('public');
 const loading=ref(true),refreshing=ref(false),busy=ref(false),error=ref('');
 const wechatNotice=computed(()=>{
@@ -101,6 +99,7 @@ function trackContentScroll(event:{detail:{scrollTop:number}}){lastContentScroll
 function resetContentScroll(){contentScrollTop.value=lastContentScrollTop;void nextTick(()=>{contentScrollTop.value=0;lastContentScrollTop=0;});}
 const checkoutGame=ref('valorant'),checkoutType=ref<ServiceType>('hourly'),region=ref(''),quantity=ref(1),copies=ref(1),contactPhone=ref(''),contactWechat=ref(''),note=ref(''),agreed=ref(true);
 const refundReason=ref(''),refundAmount=ref(0),finishNote=ref(''),taskConfirmed=ref(false),applyType=ref<ServiceType>('hourly'),applyGame=ref('delta'),introduction=ref('');
+const refundMode=ref<'cash'|'coins'|'checking'|'unavailable'>('cash');
 const now=ref(Date.now()),toast=ref('');let toastTimer:ReturnType<typeof setTimeout>;let interval:ReturnType<typeof setTimeout>;let ticker:ReturnType<typeof setInterval>;
 const me=computed(()=>players.value.find(p=>p.userId===identity.session?.userId));
 const isMine=(o:Order)=>o.bossId===identity.session?.userId;
@@ -108,14 +107,14 @@ const isLead=(o:Order)=>o.playerId===me.value?.id;
 const isInvited=(o:Order)=>!!me.value&&o.status==='waiting'&&o.preferredPlayerId===me.value.id;
 const canReceiveOrders=computed(()=>{
   const profile=me.value;
-  return !!profile&&availableGames.value.some(game=>canServe(profile,'hourly',game.id)||canServe(profile,'escort',game.id));
+  return !!profile&&games.value.some(game=>canServe(profile,'hourly',game.id)||canServe(profile,'escort',game.id));
 });
 const receiving=computed(()=>receivingOrders(me.value));
 const canOpenWorkerView=computed(()=>canReceiveOrders.value||orders.value.some(order=>
   matchesPersonalOrderScope(order,'assigned',identity.session?.userId,me.value?.id)));
 watch(canOpenWorkerView,allowed=>{if(!allowed)identity.workspace='buyer';});
-const displayProducts=computed(()=>products.value.filter(p=>p.active&&isOpenGame(p.gameId)&&p.serviceType===serviceType.value&&(selectedGame.value==='all'||p.gameId===selectedGame.value)&&[p.title,p.sellerName,gameName(p.gameId),p.description].join(' ').toLowerCase().includes(search.value.toLowerCase())));
-const displayHall=computed(()=>receivableHallOrders(hallScope.value==='public'?hall.value:orders.value,hallScope.value,me.value,identity.session?.userId).filter(order=>isOpenGame(order.gameId)));
+const displayProducts=computed(()=>products.value.filter(p=>p.active&&p.serviceType===serviceType.value&&(selectedGame.value==='all'||p.gameId===selectedGame.value)&&[p.title,p.sellerName,gameName(p.gameId),p.description].join(' ').toLowerCase().includes(search.value.toLowerCase())));
+const displayHall=computed(()=>receivableHallOrders(hallScope.value==='public'?hall.value:orders.value,hallScope.value,me.value,identity.session?.userId));
 const roleOrders=computed(()=>orders.value.filter(order=>
   matchesPersonalOrderScope(order,workerView.value?'assigned':'created',identity.session?.userId,me.value?.id)));
 const baseFilters=[{value:'all',label:'全部'},{value:'waiting',label:'待接单'},{value:'accepted',label:'待服务'},
@@ -266,9 +265,11 @@ function resetAccountView(){
 }
 async function logout(){await run(()=>identity.logout());}
 function openWallet(){uni.navigateTo({url:'/pages/account/wallet'});}
+const nativeCheckout=isWeixinMiniProgram&&httpMode;
+function paymentUrl(orderId:string){return '/pages/account/wechat-pay?orderId='+encodeURIComponent(orderId);}
 function requestPayment(){
-  if(!httpMode||isWeixinMiniProgram||!selectedOrder.value)return;
-  uni.navigateTo({url:'/pages/account/wechat-pay?orderId='+encodeURIComponent(selectedOrder.value.id)});
+  if(!httpMode||!selectedOrder.value)return;
+  uni.navigateTo({url:paymentUrl(selectedOrder.value.id)});
 }
 
 let checkoutAttempt=0;
@@ -313,7 +314,7 @@ async function initializeFlow(){
     selectedEscort.value=null;
     if(!await checkOrdering())return;
     const item=products.value.find(product=>product.id===flow.id);
-    if(!item?.active||!isOpenGame(item.gameId))throw new Error('商品已下架或不存在');
+    if(!item?.active)throw new Error('商品已下架或不存在');
     if(flow.playerId){
       const session=identity.session;
       const member=await api.escort(flow.playerId);
@@ -334,18 +335,19 @@ async function initializeFlow(){
   }else if(flow.kind==='onboarding'||flow.kind==='help')sheet.value=flow.kind;
 }
 function openFlow(kind:ClubFlowKind,id?:string,part?:'assistants',replace=false){
-  const url='/pages/flow/index?kind='+kind+(id?'&id='+encodeURIComponent(id):'')+(part?'&part='+part:'');
+  const url=nativeCheckout&&kind==='pay'&&id?paymentUrl(id):
+    '/pages/flow/index?kind='+kind+(id?'&id='+encodeURIComponent(id):'')+(part?'&part='+part:'');
   if(replace)uni.redirectTo({url,fail:()=>uni.reLaunch({url})});
   else uni.navigateTo({url});
 }
 async function book(item:Product){
   if(busy.value||recruitment.checking.value)return;
-  if(!item.active||!isOpenGame(item.gameId)){notify('商品已下架或不存在');return;}
+  if(!item.active){notify('商品已下架或不存在');return;}
   try{await recruitment.enter(item.id);}
   catch(cause){notify(cause instanceof Error?cause.message:'暂时无法确认招募资格，请重试');}
 }
 async function createOrder(){await run(async()=>{
-  const product=selectedProduct.value;if(!product||!isOpenGame(product.gameId))return;
+  const product=selectedProduct.value;if(!product)return;
   if(!agreed.value){notify('请先确认服务说明');return;}
   if(!validContactPhone(contactPhone.value)){notify('请填写有效联系电话（手机或座机）');return;}
   if(!await checkOrdering())return;
@@ -359,7 +361,7 @@ async function createOrder(){await run(async()=>{
 });}
 
 function payOrder(order:Order){
-  if(!flow){openFlow('pay',order.id);return;}
+  if(!flow||nativeCheckout){openFlow('pay',order.id);return;}
   selectedOrder.value=order;sheet.value='pay';
 }
 function openOrder(order:Order){
@@ -373,7 +375,6 @@ function openAssistants(order:Order){
 async function action(name:string,o=selectedOrder.value,body?:unknown){
   if(!o)return;
   if(name==='accept'){
-    if(!isOpenGame(o.gameId)){notify('该游戏暂未开放接单');return;}
     const reason=receivingBlockReason(me.value);
     if(reason){notify(reason);return;}
   }
@@ -387,16 +388,32 @@ async function action(name:string,o=selectedOrder.value,body?:unknown){
       'demo-elapse':'已模拟完成约定时长'} as Record<string,string>)[name]||'操作成功');
   });
 }
-function refund(o:Order){selectedOrder.value=o;refundReason.value='';refundAmount.value=o.amount/100;sheet.value='refund';}
+function refund(o:Order){
+  selectedOrder.value=o;refundReason.value='';refundAmount.value=o.amount/100;sheet.value='refund';
+  refundMode.value='cash';
+  if(nativeCheckout&&o.paymentId)void loadRefundMode(o);
+}
+async function loadRefundMode(o:Order){
+  const owner=identity.session?.userId;
+  if(!nativeCheckout||!o.paymentId||!owner||o.bossId!==owner)return;
+  refundMode.value='checking';
+  const current=()=>sheet.value==='refund'&&selectedOrder.value?.id===o.id&&identity.session?.userId===owner;
+  try{
+    const payment=await api.payment(o.paymentId);
+    if(!current())return;
+    if(payment.orderId!==o.id||payment.id!==o.paymentId||payment.status!=='paid')throw new Error('付款记录无效');
+    refundMode.value=payment.channel==='wechat_virtual'?'coins':'cash';
+  }catch{if(current())refundMode.value='unavailable';}
+}
 function finish(o:Order){selectedOrder.value=o;finishNote.value='';taskConfirmed.value=false;sheet.value='finish';}
 function openApply(type:ServiceType,gameId?:string){
-  const target=gameId||(selectedGame.value!=='all'?selectedGame.value:availableGames.value.find(g=>!gameQualified(type,g.id))?.id)||availableGames.value[0]?.id;
-  if(!target||!isOpenGame(target))return;
+  const target=gameId||(selectedGame.value!=='all'?selectedGame.value:games.value.find(g=>!gameQualified(type,g.id))?.id)||games.value[0]?.id;
+  if(!target)return;
   if(gameQualified(type,target)){notify('已通过该游戏的对应考核');return;}
   if(applicationPending(type,target)){sheet.value=null;openOnboarding();notify('该游戏该类型正在审核或考核中');return;}
   applyType.value=type;applyGame.value=target;introduction.value='';sheet.value='apply';
 }
-async function submitApplication(){if(!isOpenGame(applyGame.value))return;await run(async()=>{await api.apply({serviceType:applyType.value,gameIds:[applyGame.value],introduction:introduction.value});await load(true);sheet.value=null;openOnboarding();notify('已提交'+gameName(applyGame.value)+(applyType.value==='escort'?'护航':'组队')+'考核申请');});}
+async function submitApplication(){await run(async()=>{await api.apply({serviceType:applyType.value,gameIds:[applyGame.value],introduction:introduction.value});await load(true);sheet.value=null;openOnboarding();notify('已提交'+gameName(applyGame.value)+(applyType.value==='escort'?'护航':'组队')+'考核申请');});}
 
 function navigate(next:'home'|'me'){tab.value=next;resetContentScroll();}
 function selectWorkspace(next:ClubWorkspace){
@@ -523,7 +540,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <button hover-class="club-pressed" class="secondary full" @tap="leaveScreen">返回</button>
             </view>
             <view v-else-if="sheet==='onboarding'" class="sheet-content flow-section onboarding-sheet"><view class="qualification-explainer">按游戏分别申请组队、护航入驻，通过对应考核后即可接单。</view>
-            <view v-for="g in availableGames" :key="g.id" class="qualification-game"><view class="qualification-game-title"><GameIcon :game-id="g.id" :size="22"/><text>{{g.name}}</text><text>独立考核</text></view><view class="qualification-directions">
+            <view v-for="g in games" :key="g.id" class="qualification-game"><view class="qualification-game-title"><GameIcon :game-id="g.id" :size="22"/><text>{{g.name}}</text><text>独立考核</text></view><view class="qualification-directions">
               <view v-for="type in (['hourly','escort'] as ServiceType[])" :key="type" class="qualification-cell" :class="{certified:gameQualified(type,g.id)}"><view class="qualification-cell-heading">{{type==='escort'?'护航入驻':'组队入驻'}}</view><text class="qualification-state">{{qualificationState(type,g.id)}}</text>
                 <view v-if="applicationFor(type,g.id)?.reviewNote" class="qualification-feedback">{{applicationFor(type,g.id)?.reviewNote}}<text v-if="applicationFor(type,g.id)?.score!==undefined"> · {{applicationFor(type,g.id)?.score}} 分</text></view>
                 <view v-if="gameQualified(type,g.id)" class="qualification-access">可接单</view><button hover-class="club-pressed" v-else class="secondary small" :disabled="applicationPending(type,g.id)" @tap="openApply(type,g.id)">{{applicationPending(type,g.id)?'审核考核中':applicationFor(type,g.id)?'重新申请':'申请入驻'}}</button>
@@ -589,7 +606,10 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 <text class="flow-meta">{{selectedOrder.gameName}} · {{serviceLabels[selectedOrder.serviceType]}}</text>
                 <view class="pay-amount"><text>¥</text>{{money(selectedOrder.amount)}}</view>
                 <template v-if="httpMode">
-                  <view v-if="isWeixinMiniProgram" class="flow-meta">小程序正式支付暂未开放。</view>
+                  <template v-if="nativeCheckout">
+                    <view class="flow-meta">小程序支付暂未开通。</view>
+                    <button hover-class="club-pressed" class="secondary full" :disabled="busy" @tap="requestPayment">查看支付详情</button>
+                  </template>
                   <template v-else>
                     <view class="flow-meta">待付款订单保留 10 分钟。支付结果以服务端确认为准。</view>
                     <button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="requestPayment">进入收银台</button>
@@ -678,7 +698,8 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 <button hover-class="club-pressed" class="secondary" @tap="openFlow('help')">联系客服</button>
                 <template v-if="isMine(selectedOrder)">
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="secondary" :disabled="busy" @tap="action('cancel')">取消订单</button>
-                  <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="primary" @tap="payOrder(selectedOrder)">去付款</button>
+                  <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="primary" @tap="payOrder(selectedOrder)">{{nativeCheckout?'查看支付':'去付款'}}</button>
+                  <button hover-class="club-pressed" v-if="nativeCheckout&&selectedOrder.refundStatus==='processing'&&selectedOrder.paymentId" class="secondary" @tap="payOrder(selectedOrder)">查看退款进度</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='confirming'&&!refundFrozen(selectedOrder)" class="primary" :disabled="busy" @tap="action('confirm')">确认完成</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.paidAt&&selectedOrder.status!=='cancelled'&&['none','rejected'].includes(selectedOrder.refundStatus)&&selectedOrder.settlementStatus!=='paid'" class="secondary" @tap="refund(selectedOrder)">申请退款</button>
                 </template>
@@ -691,7 +712,24 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
             </view>
             <view v-else-if="sheet==='assistants'&&selectedOrder" class="sheet-content flow-section"><view class="sheet-sub">仅展示已通过该游戏护航考核、平台已开启接单且空闲的成员。开始服务后锁定名单。</view><view class="assistant-search"><uni-icons type="search" :size="18" color="#999faf"/><input v-model="assistantSearch" aria-label="搜索副手" placeholder="搜索成员昵称、标签" placeholder-class="field-placeholder" :maxlength="60"/><button hover-class="club-pressed" v-if="assistantSearch" class="text-button" aria-label="清空搜索" @tap="assistantSearch=''"><uni-icons type="clear" :size="16" color="#999faf"/></button></view><view class="assistant-count">{{assistantCandidates.length}} 位可添加成员</view><view class="assistant-list"><view v-for="p in assistantCandidates" :key="p.id" class="assistant-row"><view class="assistant-avatar" :style="{background:p.color+'25',color:p.color}">{{p.name.slice(0,1)}}</view><view class="assistant-info"><text>{{p.name}}</text><text>{{p.tags.join(' · ')||p.subtitle}}</text></view><button hover-class="club-pressed" class="secondary small" :disabled="busy" :aria-label="'添加副手'+p.name" @tap="action('add-assistant',selectedOrder,{playerId:p.id})">添加</button></view></view><view v-if="!assistantCandidates.length" class="empty">{{assistantSearch?'没有找到匹配成员':'暂无可添加成员'}}</view><view class="input-help">{{selectedOrder.memberCommission?'服务金额先均分，再按每位成员加入时的比例抽佣。':'此旧订单沿用原有净报酬均分规则。'}}</view></view>
             <view v-else-if="sheet==='apply'" class="sheet-content flow-section"><view class="sheet-title">申请入驻 · {{gameName(applyGame)}}{{applyType==='escort'?'护航':'组队'}}</view><view class="sheet-sub">提交申请 → 资料审核 → 专项考核 → 开通接单</view><view class="apply-scope"><GameIcon :game-id="applyGame" :size="24"/><view>{{gameName(applyGame)}}<text>{{applyType==='escort'?'护航 · 按任务验收':'组队 · 按时长履约'}}</text></view></view><view class="form-label">游戏经验与服务说明</view><textarea v-model="introduction" class="text-area" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" placeholder="介绍你的游戏经验、擅长内容及可参加考核的时间，至少 10 字。" :maxlength="500"/><view class="simulation-note">本次仅申请入驻{{gameName(applyGame)}}的{{applyType==='escort'?'护航':'组队'}}服务。通过后可接取该游戏该类型的订单，其他游戏或服务类型需要另行考核。</view><button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="submitApplication">提交申请</button></view>
-            <view v-else-if="sheet==='refund'&&selectedOrder" class="sheet-content flow-section"><view class="sheet-sub">俱乐部会核实服务记录并处理你的申请。</view><view class="form-label">退款金额（元）</view><input v-model="refundAmount" class="form-input" placeholder-class="field-placeholder" :cursor-spacing="24" type="digit"/><view class="input-help">最高 ¥{{money(selectedOrder.amount)}}，支持部分退款。</view><view class="form-label">退款原因 </view><textarea v-model="refundReason" class="text-area" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" placeholder="可补充遇到的问题，也可以直接提交售后" :maxlength="200"/><button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="action('refund',selectedOrder,{amount:Math.round(Number(refundAmount)*100),reason:refundReason})">提交退款申请</button></view>
+            <view v-else-if="sheet==='refund'&&selectedOrder" class="sheet-content flow-section">
+              <view class="sheet-sub">俱乐部会核实服务记录并处理你的申请。</view>
+              <template v-if="refundMode==='coins'">
+                <view class="form-label">申请退回 {{selectedOrder.amount/100}} 金币</view>
+                <view class="input-help">金币订单仅支持全额退款。审核通过后可在小程序确认退回金币。</view>
+              </template>
+              <template v-else-if="refundMode==='cash'">
+                <view class="form-label">退款金额（元）</view>
+                <input v-model="refundAmount" class="form-input" placeholder-class="field-placeholder" :cursor-spacing="24" type="digit"/>
+                <view class="input-help">最高 ¥{{money(selectedOrder.amount)}}，支持部分退款。</view>
+              </template>
+              <view v-else-if="refundMode==='checking'" class="input-help" role="status">正在查询原付款方式…</view>
+              <view v-else class="input-help" role="status">暂时无法查询原付款方式。<button hover-class="club-pressed" class="secondary full" @tap="loadRefundMode(selectedOrder)">重新查询</button></view>
+              <view class="form-label">退款原因</view>
+              <textarea v-model="refundReason" class="text-area" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" placeholder="可补充遇到的问题，也可以直接提交售后" :maxlength="200"/>
+              <button hover-class="club-pressed" class="primary full" :disabled="busy||refundMode==='checking'||refundMode==='unavailable'"
+                @tap="action('refund',selectedOrder,{amount:refundMode==='coins'?selectedOrder.amount:Math.round(Number(refundAmount)*100),reason:refundReason})">提交退款申请</button>
+            </view>
             <view v-else-if="sheet==='finish'&&selectedOrder" class="sheet-content flow-section"><view class="sheet-title">{{selectedOrder.serviceType==='escort'?'提交任务验收':'提交服务记录'}}</view><view class="sheet-sub">提交后由下单用户确认，随后系统自动结算净报酬。</view><view v-if="selectedOrder.serviceType==='escort'" class="detail-note">任务项：{{orderUnits(selectedOrder)}}</view><view class="form-label">完成记录</view><textarea v-model="finishNote" class="text-area" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" :placeholder="selectedOrder.serviceType==='escort'?'说明任务达成情况及验收依据':'说明已完成的服务时长与情况'" :maxlength="200"/><button hover-class="club-pressed" v-if="selectedOrder.serviceType==='escort'" class="agreement" @tap="taskConfirmed=!taskConfirmed"><view class="checkmark" :class="{checked:taskConfirmed}">{{taskConfirmed?'✓':''}}</view><text>确认已完成全部 {{orderCopies(selectedOrder)}} 份约定任务</text></button><button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="action('finish',selectedOrder,{note:finishNote,taskCompleted:taskConfirmed})">提交完成</button></view>
             <view v-else-if="sheet==='help'" class="sheet-content flow-section"><view class="sheet-sub">服务遇到问题，可在订单详情申请售后。</view><view class="help-card"><uni-icons type="headphones" :size="35" color="#d9fd88"/><view><view>俱乐部服务支持</view><text>{{httpMode?'可通过俱乐部现有客服渠道联系工作人员。':'当前为交互演示，真实客服尚未接入。'}}</text></view></view><view class="detail-bio">组队订单按约定时长完成；护航订单按指定任务验收。新用户默认尚未入驻。每个游戏的组队与护航分别申请入驻，通过对应考核后即可接取对应订单。</view><view class="sheet-footnote">订单处理进展可在订单详情的售后进度中查看。</view></view>
             <!-- #ifdef MP-WEIXIN -->
@@ -708,6 +746,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
           <view v-else class="club-page-content" :class="{'club-page-standalone':personalView}">
           <ClubOrderList v-if="personalView&&identity.session" :orders="displayOrders" :filters="orderFilters" :status="statusFilter"
             :worker="workerView" :income-by-id="orderIncomeById" :owner-id="identity.session.userId" :player-id="me?.id" :busy="busy"
+            :payment-label="nativeCheckout?'查看支付':'去付款'" :native-checkout="nativeCheckout"
             @filter="selectStatus" @open="openOrder" @pay="payOrder" @assistants="openAssistants" @browse="browse"/>
           <SmsLogin v-else-if="tab==='me'&&!identity.session" :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>
           <ClubAccountOverview v-else-if="tab==='me'&&identity.session" :name="identity.profile?.nickname||identity.session.name"
@@ -719,8 +758,8 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
             @identity="openRealName" @security="openAccountSecurity" @edit-profile="openAccountProfile" @help="openFlow('help')" @logout="logout"/>
           <ClubHall v-else-if="workerView&&identity.session" :scope="hallScope" :orders="displayHall" :receiving="receiving" :busy="busy"
             :unavailable-reason="receivingBlockReason(me)||undefined" @select-scope="hallScope=$event" @accept="action('accept',$event)"/>
-          <ClubCatalog v-else ref="catalogComponent" :guest="guestHome" @account="navigate('me')" :service-type="serviceType" :game-id="selectedGame" :search="search" :games="availableGames"
-            :products="displayProducts" :mini-program="isWeixinMiniProgram" :icp-beian="icpBeian" @service="serviceType=$event" @game="selectedGame=$event"
+          <ClubCatalog v-else ref="catalogComponent" :guest="guestHome" @account="navigate('me')" :service-type="serviceType" :game-id="selectedGame" :search="search" :games="games"
+            :products="displayProducts" :icp-beian="icpBeian" @service="serviceType=$event" @game="selectedGame=$event"
             @search="search=$event" @book="book"/>
           </view>
         </scroll-view>

@@ -135,7 +135,7 @@ Redis 保存公共招募候选订单 ID，缓存有效期为 5 秒。缓存命�
 
 ## 微信登录配置
 
-2026-12-05 公网渠道接口显示 H5 和小程序两端微信登录均关闭，公网数据库已部署 V11。新环境启用前须部署 V11。RDS 应用账号若只有数据读写权限，由 DBA 先在目标库执行 [V11 建表 SQL](../server/src/main/resources/db/schema/wechat-login-v11.sql)，再启动应用登记迁移。
+2026-12-05 公网渠道接口显示服务号网页微信登录已启用，小程序微信登录仍关闭。公网数据库已登记 V12。新环境至少需要 V11 的微信绑定表。RDS 应用账号若只有数据读写权限，由 DBA 预建该表，再启动应用登记迁移。[V11 建表 SQL](../server/src/main/resources/db/schema/wechat-login-v11.sql)
 
 | 环境变量 | 配置 |
 |---|---|
@@ -171,6 +171,12 @@ curl --fail --silent --show-error "https://www.veteranclub.icu/$name" | cmp - "$
 
 服务端固定签发 `env=1`，金额、数量和归属来自本人订单服务端快照。同一个请求编号可恢复签名或重查。服务端仅通过微信官方查询接口确认沙箱结果。沙箱不提交发货或退款，不写入业务订单、正式支付尝试和钱包。
 
+### 小程序现网金币支付配置
+
+复用小程序微信登录配置。配置 `WECHAT_VIRTUAL_OFFER_ID`、`WECHAT_VIRTUAL_APP_KEY_FILE`、`WECHAT_VIRTUAL_PUSH_TOKEN_FILE` 和 `WECHAT_VIRTUAL_PUSH_AES_KEY_FILE`。使用同一小程序的现网物料和消息推送凭据。宿主机通过 systemd 加密凭据挂载密钥文件。从生产服务的出口核对能否获取微信稳定版接口调用凭据，收到 `40164` 时核对小程序的服务器 IP 白名单。
+
+V13 就绪后可先配置 `WECHAT_VIRTUAL_CHECKOUT_ENABLED=false`，启用 `WECHAT_VIRTUAL_ENABLED=true` 接收安全模式 JSON 推送。核对推送握手、充值及扣币和退币真机流程后，再开放新交易。详见[微信小程序联调](WEIXIN.md#小程序正式虚拟支付)与[数据库维护手册](maintenance/DATABASE.md#v13-小程序金币支付)。
+
 ## 短信配置
 
 本地 `CLUB_DEVELOPMENT=true` 且 `SMS_PROVIDER=outbox` 才允许写收件箱；正式环境检测到此组合会拒绝启动。生产缺少配置或发送失败，返回 503，不创建可登录的验证码。
@@ -186,7 +192,7 @@ PNVS 仅用于中国内地手机号。注册与登录使用赠送模板 `100001`
 
 ## 支付接口与公网渠道状态
 
-2026-12-05，微信 JSAPI、H5、Native 三种支付适配已部署。公网已启用电脑 Native 和主服务的后台任务，三项微信支付渠道中仅 `wechat_native` 返回可用。使用微信官方零资金回显验证了商户请求、微信应答与异步通知的签名及新 APIv3 密钥解密。真实收款、入账和原路退款待验收。支付宝仍为预留。
+2026-12-05，微信 JSAPI、H5、Native 三种支付适配已部署。公网已启用 `wechat` 和 `wechat_native`，手机外部浏览器的 `wechat_h5` 关闭。已使用微信官方零资金回显验证商户请求、微信应答与异步通知的签名及新 APIv3 密钥解密。真实收款、入账和原路退款待验收。
 
 - `GET /v1/payments/channels`：渠道状态。
 - `POST /v1/orders/{id}/payment-attempts`：创建幂等支付尝试；渠道停用时返回 503，订单仍为待支付。

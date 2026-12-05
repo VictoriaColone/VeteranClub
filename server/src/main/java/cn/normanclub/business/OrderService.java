@@ -82,11 +82,36 @@ public class OrderService {
             case "remove-assistant" -> {Inputs in=new Inputs(body,"playerId");lead(o,a);require(o.serviceType.equals("escort")&&o.status.equals("accepted")&&!frozen(o),409,"当前不可变更协作成员");String pid=in.text("playerId",1,48);require(!pid.equals(o.playerId)&&db.members(o.id).stream().anyMatch(m->m.playerId.equals(pid)),400,"只能移除已加入的副手");db.removeMember(o.id,pid);db.releaseMember(o.id,pid);event(o,a.name(),"已移除副手",null);}
             case "start" -> {new Inputs(body);lead(o,a);require(o.status.equals("accepted")&&!frozen(o),409,"当前无法开始服务");o.status="serving";o.startedAt=clock.millis();event(o,a.name(),"服务已开始",null);}
             case "finish" -> {Inputs in=new Inputs(body,"note","taskCompleted");lead(o,a);require(o.status.equals("serving")&&!frozen(o),409,"当前无法提交完成");if(o.serviceType.equals("escort")){require(in.bool("taskCompleted"),400,"请确认任务已经达成");o.taskCompleted=true;}else require(o.startedAt!=null&&clock.millis()-o.startedAt>=o.quantity*(long)o.copies*3_600_000L,409,"约定时长尚未完成");o.status="confirming";event(o,a.name(),"服务已结束，等待用户确认",in.text("note",2,200));}
-            case "confirm" -> {new Inputs(body);owner(o,a);if(o.status.equals("completed"))return views.view(o,a);require(o.status.equals("confirming")&&!frozen(o),409,"当前无法确认完成");o.status="completed";o.finishedAt=clock.millis();db.release(o.id);ledger.credit(o);event(o,a.name(),"用户确认完成","系统已计算成员报酬并记入钱包，结算等待结束后可申请提现");}
-            case "cancel" -> {new Inputs(body);if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.status.equals("unpaid"),409,"已付款订单请申请售后退款");require(payments.payments(o.id).stream().noneMatch(p->Set.of("creating","pending","unknown").contains(p.status)),409,"支付结果待确认，请稍后再试");o.status="cancelled";event(o,a.name(),"订单已取消",null);}
-            case "refund" -> {Inputs in=new Inputs(body,"amount","reason");if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.paidAt!=null&&!o.status.equals("cancelled")&&Set.of("none","rejected").contains(o.refundStatus)&&(o.settlementId==null||wallets.refundable(o)),409,"该订单已提现或正在提现，请联系客服处理退款");Refund r=new Refund();r.id=Crypto.id("RF_");r.orderId=o.id;r.paymentId=o.paymentId;r.amount=in.integer("amount",1,o.amount);r.reason=in.optional("reason",200);if(r.reason.isEmpty())r.reason="用户申请售后";r.status="pending";r.createdAt=clock.millis();payments.insertRefund(r);o.refundId=r.id;o.refundAmount=r.amount;o.refundReason=r.reason;o.refundStatus="pending";event(o,a.name(),"已申请退款",r.reason);}
+            case "confirm" -> {
+                new Inputs(body);owner(o,a);if(o.status.equals("completed"))return views.view(o,a);
+                require(o.status.equals("confirming")&&!frozen(o),409,"当前无法确认完成");
+                o.status="completed";o.finishedAt=clock.millis();db.release(o.id);ledger.credit(o);
+                Payment payment=payments.payment(o.paymentId);
+                String note=payment!=null&&cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)
+                    ? "成员报酬已记入钱包，等待小程序支付对账"
+                    : "系统已计算成员报酬并记入钱包，结算等待结束后可申请提现";
+                event(o,a.name(),"用户确认完成",note);
+            }
+            case "cancel" -> {new Inputs(body);if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.status.equals("unpaid"),409,"已付款订单请申请售后退款");require(payments.payments(o.id).stream().noneMatch(p->Set.of("creating","pending","unknown").contains(p.status)
+                && !(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(p.channel) && "pending".equals(p.status))),409,"支付结果待确认，请稍后再试");o.status="cancelled";event(o,a.name(),"订单已取消",null);}
+            case "refund" -> {Inputs in=new Inputs(body,"amount","reason");if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.paidAt!=null&&!o.status.equals("cancelled")&&Set.of("none","rejected").contains(o.refundStatus)&&(o.settlementId==null||wallets.refundable(o)),409,"该订单已提现或正在提现，请联系客服处理退款");Refund r=new Refund();r.id=Crypto.id("RF_");r.orderId=o.id;r.paymentId=o.paymentId;r.amount=in.integer("amount",1,o.amount);
+                var payment=payments.payment(o.paymentId);
+                if (payment!=null && cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)) {
+                    cn.normanclub.payment.WechatVirtualPaymentGateway.coins(r.amount);
+                    require(r.amount==o.amount,409,"小程序金币订单只支持全额退还原金币");
+                }
+                r.reason=in.optional("reason",200);if(r.reason.isEmpty())r.reason="用户申请售后";r.status="pending";r.createdAt=clock.millis();payments.insertRefund(r);o.refundId=r.id;o.refundAmount=r.amount;o.refundReason=r.reason;o.refundStatus="pending";event(o,a.name(),"已申请退款",r.reason);}
             case "review-refund" -> {Inputs in=new Inputs(body,"approve","note");a.roles("admin","finance");require(o.refundStatus.equals("pending"),409,"该退款已经处理");Refund r=payments.lockRefund(o.refundId);require(r!=null,409,"退款记录缺失");r.reviewNote=in.text("note",2,500);r.reviewedAt=clock.millis();o.refundReviewNote=r.reviewNote;
-                if(in.bool("approve")){r.status="processing";o.refundStatus="processing";tasks.enqueue("REFUND",r.id,clock.millis());event(o,a.name(),"退款审核通过，等待渠道处理",r.reviewNote);}else{r.status="rejected";o.refundStatus="rejected";ledger.credit(o);event(o,a.name(),"退款申请未通过",r.reviewNote);}payments.updateRefund(r);}
+                if(in.bool("approve")){
+                    r.status="processing";o.refundStatus="processing";
+                    var payment=payments.payment(r.paymentId);
+                    if (payment!=null && cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)) {
+                        event(o,a.name(),"退款审核通过，等待用户授权退还金币",r.reviewNote);
+                    } else {
+                        tasks.enqueue("REFUND",r.id,clock.millis());
+                        event(o,a.name(),"退款审核通过，等待渠道处理",r.reviewNote);
+                    }
+                }else{r.status="rejected";o.refundStatus="rejected";ledger.credit(o);event(o,a.name(),"退款申请未通过",r.reviewNote);}payments.updateRefund(r);}
             default -> throw new ApiException(404,"接口不存在");
         }
         if(Set.of("refund","review-refund").contains(action))wallets.refundState(o,db);
@@ -111,7 +136,16 @@ public class OrderService {
     }
     @Transactional public boolean closeExpired(String id){
         Order o=db.lock(id);if(o==null||!o.status.equals("unpaid"))return true;if(o.expiresAt>clock.millis())return false;
-        if(payments.payments(id).stream().anyMatch(p->Set.of("creating","pending","unknown").contains(p.status)))return false;
+        // A cash top-up never pays this order, but an unresolved coin debit must keep it reserved.
+        var attempts=payments.payments(id);
+        var unresolved=attempts.stream().filter(p->cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(p.channel)
+            &&"unknown".equals(p.status)).findFirst().orElse(null);
+        if (unresolved!=null) {
+            tasks.flagReview("VIRTUAL_DEBIT_REVIEW",unresolved.id,"订单期限已过，金币扣减结果待核对原单号");
+            return false;
+        }
+        if(attempts.stream().anyMatch(p->!cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(p.channel)
+            &&Set.of("creating","pending","unknown").contains(p.status)))return false;
         o.status="cancelled";require(db.update(o)==1,409,"订单状态冲突");event(o,"系统","超时未支付，订单已关闭",null);audit.record("系统","自动关闭订单",id,"待支付已满 10 分钟");return true;
     }
 }

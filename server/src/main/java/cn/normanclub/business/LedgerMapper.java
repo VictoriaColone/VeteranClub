@@ -21,6 +21,7 @@ public interface LedgerMapper {
     @Select("SELECT payment_id FROM payment_notification WHERE event_key=#{key}") String notificationPayment(String key);
     @Insert("INSERT INTO payment_notification(event_key,payment_id,received_at) VALUES(#{key},#{payment},#{now})") void notification(String key,String payment,long now);
     @Select("SELECT * FROM refund_request WHERE id=#{id} FOR UPDATE") Refund lockRefund(String id);
+    @Select("SELECT * FROM refund_request WHERE id=#{id}") Refund refundRequest(String id);
     @Insert("INSERT INTO refund_request(id,order_id,payment_id,amount,status,reason,created_at) VALUES(#{id},#{orderId},#{paymentId},#{amount},#{status},#{reason},#{createdAt})") void insertRefund(Refund r);
     @Update("UPDATE refund_request SET status=#{status},review_note=#{reviewNote},reviewed_at=#{reviewedAt},channel_refund_id=#{channelRefundId} WHERE id=#{id}") void updateRefund(Refund r);
 }

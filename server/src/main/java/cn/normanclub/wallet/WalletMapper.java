@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 public interface WalletMapper {
     class Bank {public String playerId,holderCipher,numberCipher,bankName,lastFour;public long updatedAt;}
-    class Balance {public long total,pending,available,frozen,paid,simulation;}
+    class Balance {public long total,pending,available,frozen,paid,simulation,virtualPending;}
     class Income {public String incomeId,orderId,playerId,fundMode;public long amount,frozen,paid,releaseAt;public boolean blocked;}
     class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
     class Allocation {public String incomeId;public long amount;}
@@ -14,7 +14,16 @@ public interface WalletMapper {
     @Select("SELECT * FROM member_bank_account WHERE player_id=#{id}") Bank bank(String id);
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{id}") void deleteBank(String id);
     @Insert("INSERT INTO member_bank_account(player_id,holder_cipher,number_cipher,bank_name,last_four,updated_at) VALUES(#{playerId},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{updatedAt})") void insertBank(Bank b);
-    @Select("SELECT COALESCE(SUM(CASE WHEN fund_mode='real' THEN amount ELSE 0 END),0) total,COALESCE(SUM(CASE WHEN fund_mode='real' AND (release_at>#{now} OR blocked=TRUE) THEN amount-frozen-paid ELSE 0 END),0) pending,COALESCE(SUM(CASE WHEN fund_mode='real' AND release_at<=#{now} AND blocked=FALSE THEN amount-frozen-paid ELSE 0 END),0) available,COALESCE(SUM(CASE WHEN fund_mode='real' THEN frozen ELSE 0 END),0) frozen,COALESCE(SUM(CASE WHEN fund_mode='real' THEN paid ELSE 0 END),0) paid,COALESCE(SUM(CASE WHEN fund_mode='simulation' THEN amount ELSE 0 END),0) simulation FROM wallet_income WHERE player_id=#{id}") Balance balance(String id,long now);
+    @Select("""
+        SELECT COALESCE(SUM(CASE WHEN fund_mode='real' THEN amount ELSE 0 END),0) total,
+               COALESCE(SUM(CASE WHEN fund_mode='real' AND (release_at>#{now} OR blocked=TRUE) THEN amount-frozen-paid ELSE 0 END),0) pending,
+               COALESCE(SUM(CASE WHEN fund_mode='real' AND release_at<=#{now} AND blocked=FALSE THEN amount-frozen-paid ELSE 0 END),0) available,
+               COALESCE(SUM(CASE WHEN fund_mode='real' THEN frozen ELSE 0 END),0) frozen,
+               COALESCE(SUM(CASE WHEN fund_mode='real' THEN paid ELSE 0 END),0) paid,
+               COALESCE(SUM(CASE WHEN fund_mode='simulation' THEN amount ELSE 0 END),0) simulation,
+               COALESCE(SUM(CASE WHEN fund_mode='virtual_pending' THEN amount ELSE 0 END),0) virtual_pending
+        FROM wallet_income WHERE player_id=#{id}
+        """) Balance balance(String id,long now);
     @Select("SELECT * FROM wallet_income WHERE player_id=#{id} AND fund_mode='real' AND release_at<=#{now} AND blocked=FALSE AND amount>frozen+paid ORDER BY release_at,income_id FOR UPDATE") List<Income> available(String id,long now);
     @Select("SELECT * FROM wallet_income WHERE order_id=#{id} ORDER BY player_id") List<Income> orderIncome(String id);
     @Select("SELECT * FROM wallet_income WHERE income_id=#{id} FOR UPDATE") Income income(String id);

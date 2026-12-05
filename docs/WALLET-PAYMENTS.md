@@ -48,7 +48,7 @@ flowchart LR
 
 普通个体工商户可以申请微信内浏览器的公众号 JSAPI 支付权限。君茂竞技的这一适配使用微信支付 APIv3。网页授权域名在微信公众平台配置，支付页目录在微信支付商户平台配置，两项都须通过审核或配置校验。[普通商户接入权限](https://pay.wechatpay.cn/doc/v3/merchant/4015459054) · [JSAPI 开发指引](https://pay.wechatpay.cn/doc/v3/merchant/4012791870)
 
-小程序虚拟支付增加了独立开发沙箱，覆盖道具直购签名、原生拉起及服务端查单。微信把电竞陪玩列为虚拟支付场景，具体组队和护航玩法仍须通过真实类目审核。现网发货和退款未接入，虚拟支付的商户资金结算和提现也不提供按成员或成员银行卡分款。[虚拟支付业务运营指南](https://developers.weixin.qq.com/community/minihome/doc/00002cf077cd4810fee42f4b865c01) · [虚拟支付产品文档](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)
+微信把电竞陪玩列为小程序虚拟支付场景。按「1 金币＝1 元」计算服务订单需要的金币。余额不足时用户可先充值差额，之后确认扣币完成该订单。招募订单退款审核通过后将金币退回用户余额。现金充值单独记录、查单及对账。当前生产金币渠道关闭。虚拟支付收入在钱包显示为待渠道对账，对账期间不可提现。真机联调和商户结算核对完成后再对公众开放。[虚拟支付业务运营指南](https://developers.weixin.qq.com/community/minihome/doc/00002cf077cd4810fee42f4b865c01) · [虚拟支付产品文档](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)
 
 主机部署可通过 systemd `EnvironmentFile` 或服务进程环境注入 [server/.env.example](../server/.env.example) 中的 `CLUB_WECHAT_*` 变量。本机启动脚本默认读取项目根目录下的 `.local/server.env`，也可通过 `CLUB_ENV_FILE` 指定受保护的独立配置文件。`CLUB_WECHAT_ENABLED` 默认 `false`。把支付凭证存放在服务账号可读的绝对路径文件中，限制权限（例如 `0600`）。支付私钥、APIv3 密钥、服务号 AppSecret 均通过文件路径配置。
 

@@ -36,6 +36,7 @@ import static cn.normanclub.business.Rows.map;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "club.development=true","club.cookie-secure=false","club.jobs-enabled=false","club.allowed-origins=http://127.0.0.1:4180",
+    "club.wechat-login.mini-app-id=wx0000000000000001",
     "club.sms-daily-limit=2000","club.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","club.hash-key=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
     "logging.file.name=target/integration.log"})
 @Import(ServerIntegrationTest.Fixtures.class)
@@ -79,6 +80,8 @@ class ServerIntegrationTest {
     @Autowired StubGateway gateway;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean(name="wechatGateway")
     PaymentGateway webGateway;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    cn.normanclub.payment.WechatVirtualPaymentGateway virtualGateway;
     @LocalServerPort int port;
     final Actor operator=new Actor("integration-operator","测试管理员","admin",null,"","staff",false);
     record User(Actor actor,String token,String phone) { }
@@ -713,6 +716,50 @@ class ServerIntegrationTest {
     @Test void disabledPaymentPortsCannotBeUsedToFakePaidOrders()throws Exception{
         User buyer=user();Order o=create(buyer,"escort",100);assertThrows(ApiException.class,()->orders.act(buyer.actor,o.id,"pay",Map.of()));assertThrows(ApiException.class,()->payments.create(buyer.actor,o.id,map("channel","wechat"),unique()));assertEquals(503,request("POST","/v1/payments/notify/wechat",Map.of(),Map.of()).statusCode());assertEquals("unpaid",orderDb.order(o.id).status);assertTrue(ledgerDb.payments(o.id).isEmpty());
     }
+    @Test void confirmedCoinsStayOutOfWithdrawableWalletAndUncertainDebitPreventsExpiry() {
+        org.mockito.Mockito.doReturn(true).when(virtualGateway).configured();
+        org.mockito.Mockito.doReturn("virtual-offer-fixture").when(virtualGateway).merchantId();
+        User buyer=user(),member=qualified("escort");
+        Order order=create(buyer,"escort",100), uncertain=create(buyer,"escort",100), rechargeOnly=create(buyer,"escort",100);
+        Payment accepted=insertVirtualAttempt(order,"unknown"), unresolved=insertVirtualAttempt(uncertain,"unknown"),
+            recharge=insertVirtualAttempt(rechargeOnly,"pending");
+        assertThrows(ApiException.class,()->payments.acceptVerified(virtualAuthorization(recharge)));
+        payments.acceptVerified(virtualAuthorization(accepted));
+        payments.acceptVerified(virtualAuthorization(accepted));
+        assertEquals("waiting",orderDb.order(order.id).status);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM payment_notification WHERE payment_id=?",Integer.class,accepted.id));
+        assertThrows(ApiException.class,()->orders.act(buyer.actor,order.id,"refund",map("amount",99,"reason","优惠积分不能部分撤销")));
+        orders.act(member.actor,order.id,"accept",Map.of());
+        orders.act(member.actor,order.id,"start",Map.of());
+        orders.act(member.actor,order.id,"finish",map("taskCompleted",true,"note","小程序订单已履约"));
+        orders.act(buyer.actor,order.id,"confirm",Map.of());
+        assertEquals(80,ledgerDb.income(order.id,member.actor.playerId()).amount);
+        clock.advance(172_800_000L);
+        var wallet=wallets.summary(member.actor);
+        assertEquals(80L,wallet.get("virtualPending"));
+        assertEquals(0L,wallet.get("available"));
+        assertEquals(0L,wallet.get("simulation"));
+
+        assertFalse(orders.closeExpired(uncertain.id));
+        assertEquals("unpaid",orderDb.order(uncertain.id).status);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM background_task WHERE type='VIRTUAL_DEBIT_REVIEW' AND state='blocked' AND aggregate_id=?",Integer.class,unresolved.id));
+        assertTrue(orders.closeExpired(rechargeOnly.id));
+        assertEquals("cancelled",orderDb.order(rechargeOnly.id).status);
+    }
+
+    private Payment insertVirtualAttempt(Order order,String status) {
+        var payment=new Payment();
+        payment.id=unique();payment.channel="wechat_virtual";payment.orderId=order.id;payment.userId=order.bossId;
+        payment.requestKey=unique();payment.amount=order.amount;payment.currency="CNY";payment.status=status;
+        payment.createdAt=clock.millis();payment.updatedAt=payment.createdAt;
+        ledgerDb.insertPayment(payment);
+        return payment;
+    }
+
+    private PaymentGateway.VerifiedPayment virtualAuthorization(Payment payment) {
+        String reference="xpay:"+payment.id;
+        return new PaymentGateway.VerifiedPayment("wechat_virtual",payment.id,reference,"virtual-offer-fixture",payment.amount,"CNY",reference);
+    }
     @Test void callbackEventsCannotBeReusedForAnotherPaymentOrAlterAnExistingTransaction(){
         User buyer=user();Order one=create(buyer,"escort",100),two=create(buyer,"escort",100);
         String a=(String)payments.create(buyer.actor,one.id,map("channel","test"),unique()).get("id"),b=(String)payments.create(buyer.actor,two.id,map("channel","test"),unique()).get("id"),event=unique();
@@ -767,6 +814,59 @@ class ServerIntegrationTest {
         assertEquals(200,request("GET","/v1/club",null,Map.of("Sec-Fetch-Site","same-origin")).statusCode());
         assertEquals(400,request("POST","/v1/auth/sms/send",map("phone","invalid"),Map.of("X-Client-Type","h5","Origin","http://127.0.0.1:4180","Sec-Fetch-Site","same-origin")).statusCode());
         User nativeUser=user();assertEquals(200,request("GET","/v1/auth/session",null,bearer(nativeUser)).statusCode());
+    }
+    Map<String,String> miniRuntimeHeaders(){
+        return new HashMap<>(Map.of("X-Client-Type","mini-program","X-Session-Audience","user","Sec-Fetch-Site","cross-site",
+            "Referer","https://servicewechat.com/wx0000000000000001/devtools/page-frame.html"));
+    }
+    @Test void trustedMiniRuntimeSupportsPublicReadsAndBearerSessions()throws Exception{
+        Map<String,String> mini=miniRuntimeHeaders();
+        assertEquals(200,request("GET","/v1/catalog/games",null,mini).statusCode());
+        assertEquals(200,request("GET","/v1/auth/phone/channels",null,mini).statusCode());
+        assertEquals(401,request("GET","/v1/auth/session",null,mini).statusCode());
+        mini.put("Referer","https://servicewechat.com/wx0000000000000001/0/page-frame.html");
+        User account=rawUser();
+        var login=request("POST","/v1/auth/password/login",map("phone",account.phone,"password",PASSWORD),mini);
+        assertEquals(200,login.statusCode());
+        assertTrue(login.headers().allValues("Set-Cookie").isEmpty());
+        mini.put("Authorization","Bearer "+data(login).path("token").asText());
+        var session=request("GET","/v1/auth/session",null,mini);
+        assertEquals(200,session.statusCode());
+        assertEquals(account.actor.id(),data(session).path("userId").asText());
+    }
+    @Test void miniRuntimeRejectsUntrustedMetadataAndStaffRoutes()throws Exception{
+        for(var overrides:List.of(
+            Map.of("Origin","https://other.example"),Map.of("Origin","null"),
+            Map.of("X-Client-Type","h5"),Map.of("X-Session-Audience","staff"),
+            Map.of("Referer","https://servicewechat.com/wx0000000000000002/devtools/page-frame.html"),
+            Map.of("Referer","https://servicewechat.com.other.example/wx0000000000000001/devtools/page-frame.html"),
+            Map.of("Referer","https://servicewechat.com/wx0000000000000001/unknown/page-frame.html"))){
+            Map<String,String> mini=miniRuntimeHeaders();mini.putAll(overrides);
+            assertEquals(403,request("GET","/v1/catalog/games",null,mini).statusCode(),overrides.toString());
+        }
+        for(String required:List.of("Referer","X-Client-Type","X-Session-Audience")){
+            Map<String,String> mini=miniRuntimeHeaders();mini.remove(required);
+            assertEquals(403,request("GET","/v1/catalog/games",null,mini).statusCode(),required);
+        }
+        assertEquals(403,request("GET","/v1/admin/users",null,miniRuntimeHeaders()).statusCode());
+        assertEquals(403,request("POST","/v1/auth/staff/login",Map.of(),miniRuntimeHeaders()).statusCode());
+    }
+    @Test void miniRuntimeIgnoresCookieSessionsWhileSameOriginBrowserKeepsCsrf()throws Exception{
+        User account=rawUser();
+        Map<String,String> browser=new HashMap<>(Map.of("X-Client-Type","h5","X-Session-Audience","user",
+            "Sec-Fetch-Site","same-origin","Origin","http://127.0.0.1:4180"));
+        var login=request("POST","/v1/auth/password/login",map("phone",account.phone,"password",PASSWORD),browser);
+        assertEquals(200,login.statusCode());
+        String sessionCookie=login.headers().allValues("Set-Cookie").stream().map(value->value.split(";",2)[0])
+            .filter(value->value.startsWith("norman-user-session=")).findFirst().orElseThrow();
+        browser.put("Cookie",sessionCookie);
+        assertEquals(200,request("GET","/v1/auth/session",null,browser).statusCode());
+        assertEquals(403,request("POST","/v1/auth/logout",Map.of(),browser).statusCode());
+
+        Map<String,String> mini=miniRuntimeHeaders();mini.put("Cookie",sessionCookie);
+        assertEquals(401,request("GET","/v1/auth/session",null,mini).statusCode());
+        assertEquals(401,request("POST","/v1/auth/logout",Map.of(),mini).statusCode());
+        assertEquals(200,request("GET","/v1/auth/session",null,browser).statusCode());
     }
     @Test void automaticIpBanSurvivesFailedBusinessTransaction(){
         String ip="192.0.2.242";for(int i=0;i<20;i++)abuse.loginFailed(ip);

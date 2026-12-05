@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ClubApi,type Transport,type WechatSandboxPayment} from '../packages/core/src';
-import {developmentWechatPayment,invokeWechatSandboxPayment} from '../apps/mobile/src/services/wechat-virtual-payment';
+import {ClubApi,type PaymentAttempt,type Transport,type WechatSandboxPayment} from '../packages/core/src';
+import {developmentWechatPayment,invokeWechatCoinRecharge,invokeWechatSandboxPayment,productionWechatPayment,readWechatCoinCheckout} from '../apps/mobile/src/services/wechat-virtual-payment';
 
 const payment:WechatSandboxPayment={
   attemptId:'sandbox-attempt',mode:'short_series_goods',
@@ -19,6 +19,7 @@ test('只有支持原生接口的小程序开发版可以执行沙箱支付',()=
       };
       Object.defineProperty(globalThis,'wx',{value:native,configurable:true});
       const invoke=developmentWechatPayment();
+      assert.equal(typeof productionWechatPayment(),'function');
       if(version==='develop')assert.equal(typeof invoke,'function');
       else assert.equal(invoke,null);
     }
@@ -26,6 +27,62 @@ test('只有支持原生接口的小程序开发版可以执行沙箱支付',()=
     if(previous)Object.defineProperty(globalThis,'wx',previous);
     else Reflect.deleteProperty(globalThis,'wx');
   }
+});
+
+test('正式小程序只拉起经确认的同一笔金币充值，签名字符串原样传递',async()=>{
+  const attempt:PaymentAttempt={
+    id:'official-attempt',orderId:'NC_TEST',channel:'wechat_virtual',amount:200,currency:'CNY',status:'pending',
+    clientParams:{kind:'recharge',rechargeId:'recharge-plan-id',requiredCoins:2,balanceCoins:1,shortageCoins:1,rechargeCoins:2,
+      mode:'short_series_coin',paySig:payment.paySig,signature:payment.signature,
+      signData:'{ "env": 0, "outTradeNo": "recharge-plan-id", "attach": "recharge-plan-id", "currencyType": "CNY", "offerId": "test-offer", "buyQuantity": 2 }'}
+  };
+  const order={id:attempt.orderId,amount:attempt.amount,status:'unpaid' as const};
+  assert.equal(await invokeWechatCoinRecharge(attempt,order,options=>{
+    assert.equal(options.mode,'short_series_coin');
+    assert.equal(options.signData,attempt.clientParams?.signData);
+    assert.equal(options.paySig,payment.paySig);
+    assert.equal(options.signature,payment.signature);
+    options.success();
+  }),'submitted');
+  assert.equal(await invokeWechatCoinRecharge(attempt,order,options=>options.fail({errCode:-2})),'cancelled');
+  assert.equal(await invokeWechatCoinRecharge(attempt,order,options=>options.fail({errCode:-15002})),'unknown');
+  const unused=()=>assert.fail('不匹配/非正式的参数不能发起原生充值');
+  for(const [from,to] of [['"env": 0','"env": 1'],['recharge-plan-id','other-attempt'],['"buyQuantity": 2','"buyQuantity": 1']]){
+    const signData=String(attempt.clientParams?.signData).replace(from,to);
+    const malformed={...attempt,clientParams:{...attempt.clientParams,signData}};
+    await assert.rejects(invokeWechatCoinRecharge(malformed,order,unused),/正式充值参数无效/);
+  }
+  await assert.rejects(invokeWechatCoinRecharge({...attempt,channel:'wechat'},order,unused),/订单付款信息已变化/);
+  await assert.rejects(invokeWechatCoinRecharge(attempt,{...order,id:'another-order'},unused),/订单付款信息已变化/);
+  const pending={...attempt,clientParams:{...attempt.clientParams,kind:'recharge_pending'}};
+  await assert.rejects(invokeWechatCoinRecharge(pending,order,unused),/充值信息已变化/);
+});
+
+test('金币扣减需单独确认整元金额，已确认中的扣减可用独立状态恢复',()=>{
+  const ready:PaymentAttempt={id:'coin-attempt',orderId:'NC_TEST',channel:'wechat_virtual',amount:200,currency:'CNY',status:'pending',
+    clientParams:{kind:'debit',requiredCoins:2,balanceCoins:4,shortageCoins:0}};
+  const order={id:ready.orderId,amount:200,status:'unpaid' as const};
+  assert.deepEqual(readWechatCoinCheckout(ready,order),{kind:'debit',requiredCoins:2,balanceCoins:4,shortageCoins:0});
+  assert.deepEqual(readWechatCoinCheckout({...ready,clientParams:undefined,virtualAction:'debit_pending'},order),{kind:'debit_pending'});
+  assert.throws(()=>readWechatCoinCheckout({...ready,amount:199},{...order,amount:199}),/金币支付金额无效/);
+});
+
+test('正式付款重试使用原请求号及新的微信登录凭证',async()=>{
+  const calls:unknown[][]=[];
+  const transport:Transport=async <T>(...args:Parameters<Transport>)=>{
+    calls.push(args);
+    return {} as T;
+  };
+  const api=new ClubApi(transport,{userId:'u-buyer',name:'测试用户',role:'user',token:'test-token'});
+  for(const code of ['fresh-code-1','fresh-code-2'])await api.createWechatVirtualPayment('NC_TEST',code,'stable-key');
+  await api.debitWechatCoins('coin-attempt','debit-code');
+  await api.refundWechatCoins('coin-attempt','refund-code');
+  assert.deepEqual(calls,[
+    ['POST','/v1/orders/NC_TEST/payment-attempts',{channel:'wechat_virtual',code:'fresh-code-1'},'test-token','stable-key'],
+    ['POST','/v1/orders/NC_TEST/payment-attempts',{channel:'wechat_virtual',code:'fresh-code-2'},'test-token','stable-key'],
+    ['POST','/v1/payments/coin-attempt/wechat-virtual/debit',{code:'debit-code'},'test-token',undefined],
+    ['POST','/v1/payments/coin-attempt/wechat-virtual/refund',{code:'refund-code'},'test-token',undefined],
+  ]);
 });
 
 test('沙箱原生接口保留支付签名原串，拒绝外部环境，区分取消及未确认',async()=>{
