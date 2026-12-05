@@ -696,3 +696,9 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 ### 2026-12-05 小程序安全模式推送应答
 
 充值通知 `xpay_coin_pay_notify` 和现金退款通知 `xpay_refund_notify` 在验签、解密和业务处理成功后返回 HTTP 200、`text/plain` 和正文 `success`。微信安全模式允许使用这个免加密的确认回包。签名错误、消息无效或业务处理失败时返回错误状态。[微信消息推送](https://developers.weixin.qq.com/miniprogram/dev/framework/server-ability/message-push.html) · [微信虚拟支付通知](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)
+
+### 2026-12-05 生产启用小程序登录和虚拟支付回调
+
+16:32（上海时间），公网后端滚动切换至 `2a82dc3`，数据库沿用 Flyway V13。小程序 AppSecret、现网 AppKey 和两项消息推送凭据通过 systemd 加密保存并挂载到应用。小程序微信登录和绑定接口已启用，小程序手机号授权保持关闭。服务号网页授权、JSAPI 和 Native 扫码状态已复核。
+
+微信公众平台供自建服务使用的入口为「开发 → 开发管理 → 消息推送」。生产地址为 `https://www.veteranclub.icu/api/v1/payments/wechat-virtual/push`，使用安全模式和 JSON。公网验证了正确签名的 GET 原样回显、错误签名返回 HTTP 403，以及加密 JSON 非交易通知返回 HTTP 200 和 `success`。微信后台提交结果及真实充值、扣币、退币待验收，生产金币收银仍关闭。配置值保存在项目所有者的私有配置文件中。[腾讯云开发自建回调说明](https://raw.githubusercontent.com/TencentCloudBase/CloudBase-AI-Toolkit/main/config/source/skills/cloudbase-wechat-integration/references/virtual-payment.md)
