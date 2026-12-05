@@ -459,6 +459,35 @@ class ServerIntegrationTest {
             }finally{release.countDown();}
         }
     }
+    @Test void accountDeleteAndBuyerRefundSerializeOnTheBuyerRow()throws Exception{
+        var fixture=completedWallet(true,100);
+        var refund=map("amount",1,"reason","测试退款");
+        var prepared=new CountDownLatch(1);var commit=new CountDownLatch(1);
+        try(var executor=Executors.newFixedThreadPool(2)){
+            var first=executor.submit(()->new TransactionTemplate(transactions).executeWithoutResult(status->{
+                orders.act(fixture.buyer.actor,fixture.order.id,"refund",refund);
+                prepared.countDown();
+                try{assertTrue(commit.await(10,TimeUnit.SECONDS));}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException(e);}
+            }));
+            try{
+                assertTrue(prepared.await(10,TimeUnit.SECONDS));
+                var second=executor.submit(()->{
+                    try{closure.deleteUser(operator,fixture.buyer.actor.id(),map("confirm",true));return 200;}
+                    catch(ApiException error){return error.status;}
+                });
+                assertThrows(TimeoutException.class,()->second.get(250,TimeUnit.MILLISECONDS));
+                commit.countDown();
+                first.get(10,TimeUnit.SECONDS);
+                assertEquals(409,second.get(10,TimeUnit.SECONDS));
+                assertEquals("pending",orderDb.order(fixture.order.id).refundStatus);
+            }finally{commit.countDown();}
+        }
+        var deleted=completedWallet(true,100);
+        closure.deleteUser(operator,deleted.buyer.actor.id(),map("confirm",true));
+        assertEquals(403,assertThrows(ApiException.class,()->orders.act(deleted.buyer.actor,deleted.order.id,"refund",refund)).status);
+        assertEquals("none",orderDb.order(deleted.order.id).refundStatus);
+    }
     @Test void registrationContactUsesAuthenticatedSmsIdentityWithoutPuttingPhoneInSession()throws Exception{
         User one=user(),two=user();
         assertEquals(401,request("GET","/v1/auth/contact",null,Map.of()).statusCode());

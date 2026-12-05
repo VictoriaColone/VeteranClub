@@ -94,7 +94,14 @@ public class OrderService {
             }
             case "cancel" -> {new Inputs(body);if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.status.equals("unpaid"),409,"已付款订单请申请售后退款");require(payments.payments(o.id).stream().noneMatch(p->Set.of("creating","pending","unknown").contains(p.status)
                 && !(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(p.channel) && "pending".equals(p.status))),409,"支付结果待确认，请稍后再试");o.status="cancelled";event(o,a.name(),"订单已取消",null);}
-            case "refund" -> {Inputs in=new Inputs(body,"amount","reason");if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.paidAt!=null&&!o.status.equals("cancelled")&&Set.of("none","rejected").contains(o.refundStatus)&&(o.settlementId==null||wallets.refundable(o)),409,"该订单已提现或正在提现，请联系客服处理退款");Refund r=new Refund();r.id=Crypto.id("RF_");r.orderId=o.id;r.paymentId=o.paymentId;r.amount=in.integer("amount",1,o.amount);
+            case "refund" -> {Inputs in=new Inputs(body,"amount","reason");
+                if(!Set.of("admin","customer_service").contains(a.role())){
+                    owner(o,a);
+                    // Serialize a user's new refund and account retirement while retaining order-first locking.
+                    var buyer=users.lockUser(a.id());
+                    require(buyer!=null&&!buyer.disabled,403,"当前账号暂不可用");
+                }
+                require(o.paidAt!=null&&!o.status.equals("cancelled")&&Set.of("none","rejected").contains(o.refundStatus)&&(o.settlementId==null||wallets.refundable(o)),409,"该订单已提现或正在提现，请联系客服处理退款");Refund r=new Refund();r.id=Crypto.id("RF_");r.orderId=o.id;r.paymentId=o.paymentId;r.amount=in.integer("amount",1,o.amount);
                 var payment=payments.payment(o.paymentId);
                 if (payment!=null && cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)) {
                     cn.normanclub.payment.WechatVirtualPaymentGateway.coins(r.amount);
