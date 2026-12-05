@@ -702,3 +702,9 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 16:32（上海时间），公网后端滚动切换至 `2a82dc3`，数据库沿用 Flyway V13。小程序 AppSecret、现网 AppKey 和两项消息推送凭据通过 systemd 加密保存并挂载到应用。小程序微信登录和绑定接口已启用，小程序手机号授权保持关闭。服务号网页授权、JSAPI 和 Native 扫码状态已复核。
 
 微信公众平台供自建服务使用的入口为「开发 → 开发管理 → 消息推送」。生产地址为 `https://www.veteranclub.icu/api/v1/payments/wechat-virtual/push`，使用安全模式和 JSON。公网验证了正确签名的 GET 原样回显、错误签名返回 HTTP 403，以及加密 JSON 非交易通知返回 HTTP 200 和 `success`。微信后台提交结果及真实充值、扣币、退币待验收，生产金币收银仍关闭。配置值保存在项目所有者的私有配置文件中。[腾讯云开发自建回调说明](https://raw.githubusercontent.com/TencentCloudBase/CloudBase-AI-Toolkit/main/config/source/skills/cloudbase-wechat-integration/references/virtual-payment.md)
+
+### 2026-12-05 公网开放小程序金币收银
+
+项目所有者确认微信后台消息推送通过验证。16:41（上海时间），在同一后端构建 `2a82dc3` 上启用金币收银开关。公网按原小程序请求头验证 `wechat_virtual` 已启用，JSAPI、Native 和健康检查正常。匿名开单、扣币和退币请求均返回 HTTP 401，签名 GET 和加密非交易 POST 回调复测通过。
+
+真机充值、扣币及退款仍待验收。需要暂停新收银时关闭 `WECHAT_VIRTUAL_CHECKOUT_ENABLED`，保留虚拟支付服务、回调和后台任务以处理已经发起的交易。此次沿用 Flyway V13，产品版本为 **1.0.1**。
