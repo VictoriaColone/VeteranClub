@@ -3,6 +3,8 @@ package cn.normanclub.business;
 import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import cn.normanclub.common.ApiResponse;
 import cn.normanclub.common.ClubBrand;
@@ -22,6 +24,24 @@ public class ClubController {
         return ApiResponse.ok(payload,r);
     }
     @GetMapping("/catalog/games") ApiResponse<?> games(HttpServletRequest r){return ApiResponse.ok(CatalogService.GAMES,r);}
+    @GetMapping("/catalog/escorts") ApiResponse<?> escorts(@AuthenticationPrincipal Actor a,
+            @RequestParam(required=false) String gameId,@RequestParam(required=false) String serviceType,
+            @RequestParam(required=false) String query,HttpServletRequest r){
+        return ApiResponse.ok(catalog.escorts(a,gameId,serviceType,query),r);
+    }
+    @GetMapping("/catalog/escorts/{id}") ApiResponse<?> escort(@AuthenticationPrincipal Actor a,@PathVariable String id,HttpServletRequest r){
+        return ApiResponse.ok(catalog.escort(a,id),r);
+    }
+    @GetMapping("/catalog/escorts/{id}/avatar") ResponseEntity<byte[]> escortAvatar(@PathVariable String id){
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).body(catalog.escortAvatar(id));
+    }
+    @GetMapping("/admin/products") ApiResponse<?> adminProducts(@AuthenticationPrincipal Actor actor,HttpServletRequest request) {
+        return ApiResponse.ok(catalog.adminProducts(actor),request);
+    }
+    @PatchMapping("/admin/products/{id}") ApiResponse<?> updateProduct(@AuthenticationPrincipal Actor actor,@PathVariable String id,
+            @RequestBody Map<String,Object> body,HttpServletRequest request) {
+        return ApiResponse.ok(catalog.updateProduct(actor,id,body),request);
+    }
     @GetMapping("/players") ApiResponse<?> players(@AuthenticationPrincipal Actor a,@RequestParam(required=false)String gameId,HttpServletRequest r){return ApiResponse.ok(catalog.profiles(a,gameId),r);}
     @GetMapping(value="/players/events",produces="text/event-stream") org.springframework.web.servlet.mvc.method.annotation.SseEmitter presence(@AuthenticationPrincipal Actor a,jakarta.servlet.http.HttpServletResponse response){response.setHeader("X-Accel-Buffering","no");return catalog.presence(a);}
     @GetMapping("/products") ApiResponse<?> products(@RequestParam(defaultValue="public")String scope,HttpServletRequest r){

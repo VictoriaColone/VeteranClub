@@ -1,5 +1,7 @@
 # 部署说明
 
+君茂竞技公网 H5 使用 `https://www.veteranclub.icu/`，管理后台使用 `https://www.veteranclub.icu/home/admin`。阿里云宿主机的入口、同源 API 和部署记录见[前端维护手册](maintenance/FRONTEND.md)与[后端维护手册](maintenance/BACKEND.md)。
+
 真实服务端、数据库与 HTTPS 容器部署使用 [服务端说明](SERVER.md) 和 `deploy/compose.yml`；以下是原浏览器 Mock Demo 的纯静态托管方式，不能用于真实登录与交易。
 
 ## 静态 Demo

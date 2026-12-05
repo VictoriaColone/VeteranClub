@@ -15,7 +15,12 @@ test('目录仅提供俱乐部商品，无资格用户可购买、不能篡改�
   await buyer.act(o.id,'pay');assert.equal((await member.orders({scope:'hall'})).length,0); // 仅组队资格不能看护航单。
   await member.login('user','u-escort');assert.ok((await member.orders({scope:'hall'})).some(p=>p.id===o.id));
   const again=await buyer.createOrder({contactPhone:'13800000000',productId:item.id,serviceType:'escort',gameId:'delta',region:'国服',quantity:1});assert.notEqual(again.id,o.id);
-  await assert.rejects(buyer.createOrder({contactPhone:'13800000000',productId:item.id,serviceType:'escort',gameId:'delta',region:'国服',quantity:1,playerId:'p-escort'}),/定向下单/);
+  const invitation=await buyer.createOrder({contactPhone:'13800000000',productId:item.id,serviceType:'escort',gameId:'delta',region:'国服',quantity:1,playerId:'p-escort'});
+  assert.equal(invitation.preferredPlayerId,'p-escort');
+  await buyer.act(invitation.id,'pay');
+  assert.ok((await member.orders()).some(p=>p.id===invitation.id));
+  assert.ok(!(await member.orders({scope:'hall'})).some(p=>p.id===invitation.id));
+  await assert.rejects(buyer.createOrder({contactPhone:'13800000000',productId:item.id,serviceType:'escort',gameId:'delta',region:'国服',quantity:1,playerId:'p-hourly'}),/无法接受/);
 });
 
 for(const reason of [undefined,'','退'])test(`售后原因 ${JSON.stringify(reason)} 可直接进入审核并移出公共池`,async()=>{

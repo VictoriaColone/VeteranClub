@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { ApiError, ClubApi, type Session } from '@stellar/core';
+import { ApiError, ClubApi, type AccountProfile, type Session } from '@stellar/core';
 import { getMobileTransport } from './services/transport';
 import { isWeixinMiniProgram } from './services/platform';
 export const httpMode=import.meta.env.VITE_API_MODE==='http';
@@ -13,18 +13,51 @@ export const useIdentity=defineStore('identity',()=>{
   const persistSession=isWeixinMiniProgram&&httpMode;
   const saved=persistSession?uni.getStorageSync(key):null;
   const session=ref<Session|null>(saved||null);api.session=session.value;
+  const profile=ref<AccountProfile|null>(null);
+  let profileRevision=0;
   const workspace=ref<ClubWorkspace>('buyer');
   let revision=0;
   let loginPending=false;
   function save(value:Session|null){
     revision++;
-    if(value?.userId!==session.value?.userId)workspace.value='buyer';
+    if(value?.userId!==session.value?.userId){
+      workspace.value='buyer';
+      profileRevision++;
+      profile.value=null;
+    }
     session.value=value;
     api.session=value;
     if(persistSession){
       if(value)uni.setStorageSync(key,value);
       else uni.removeStorageSync(key);
     }
+  }
+  async function refreshProfile(){
+    const userId=session.value?.userId;
+    if(!userId)return null;
+    const request=profileRevision;
+    let result:AccountProfile;
+    try{result=await api.accountProfile();}
+    catch(cause){
+      if(userId===session.value?.userId&&request===profileRevision&&cause instanceof ApiError&&cause.code===401)save(null);
+      throw cause;
+    }
+    if(userId!==session.value?.userId||request!==profileRevision)return profile.value;
+    if(result.userId!==userId){
+      profile.value=null;
+      await restore();
+      throw new Error('账号已变化，请重新加载资料。');
+    }
+    profile.value=result;
+    return result;
+  }
+  function applySavedProfile(result:AccountProfile){
+    const current=session.value;
+    if(!current||current.userId!==result.userId)return false;
+    profileRevision++;
+    profile.value=result;
+    save({...current,name:result.nickname});
+    return true;
   }
   async function restore(){
     if(!accountServiceAvailable)return null;
@@ -51,5 +84,5 @@ export const useIdentity=defineStore('identity',()=>{
   }
   async function logout(){try{await api.logout();}catch(error){if(!(error instanceof ApiError&&error.code===401))throw error;}save(null);}
   function clear(){save(null);}
-  return {session,workspace,phoneLogin,restore,logout,clear};
+  return {session,profile,workspace,phoneLogin,restore,logout,clear,refreshProfile,applySavedProfile};
 });

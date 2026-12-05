@@ -34,7 +34,7 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
                 &&Set.of("/v1/auth/phone/h5/token","/v1/auth/phone/h5/login").contains(request.getRequestURI());
             if(h5Phone)require("h5".equals(clientType),403,"请从用户平台发起手机号认证");
             if("h5".equals(clientType)&&!Set.of("GET","OPTIONS").contains(request.getMethod()))require(origin!=null,403,"浏览器写请求缺少可信来源");
-            String ip=abuse.ip(request);abuse.check(ip);abuse.limit("api-ip",ip,1200,60_000);
+            String ip=abuse.ip(request);request.setAttribute("verifiedClientIp",ip);abuse.check(ip);abuse.limit("api-ip",ip,1200,60_000);
             String audience="staff".equals(request.getHeader("X-Session-Audience"))?"staff":"user";
             String header=request.getHeader("Authorization");boolean bearer=header!=null&&header.startsWith("Bearer ");
             String token=bearer?header.substring(7):null;
@@ -48,7 +48,9 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
             String override=request.getHeader("X-HTTP-Method-Override");
             HttpServletRequest bounded=new BoundedRequest(request);
             if(override!=null){
-                require(request.getMethod().equals("POST")&&override.equals("PATCH")&&request.getRequestURI().matches("/v1/admin/players/[A-Za-z0-9_-]+"),400,"方法覆盖不受支持");
+                require(request.getMethod().equals("POST")&&override.equals("PATCH")
+                        &&(request.getRequestURI().matches("/v1/admin/players/[A-Za-z0-9_-]+")
+                        ||request.getRequestURI().equals("/v1/account/profile")),400,"方法覆盖不受支持");
                 bounded=new HttpServletRequestWrapper(bounded){@Override public String getMethod(){return "PATCH";}};
             }
             chain.doFilter(bounded,response);

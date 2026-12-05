@@ -120,6 +120,30 @@ test('旧客户端的个人商品发布、上下架、我的商品和下单请�
   assert.deepEqual(after.settlements,before.settlements);
 });
 
+test('官方商品编辑、上下架与历史订单快照',()=>{
+  const f=fixture(false), original=f.create();
+  const list='/v1/admin/products', route=list+'/club-hourly-valorant';
+  for(const account of [f.boss,f.cs,f.finance]){
+    assert.throws(()=>f.call(account,'GET',list),/权限/);
+    assert.throws(()=>f.call(account,'PATCH',route,{active:false}),/权限/);
+  }
+  const changes={title:'当日排位',description:'最新介绍',price:2375,active:false};
+  f.call(f.admin,'PATCH',route,changes);
+  f.call(f.admin,'PATCH',route,changes);
+  assert.ok(f.call<Product[]>(f.admin,'GET',list).some(p=>p.id===original.productId&&!p.active));
+  assert.ok(!f.call<Product[]>(f.boss,'GET','/v1/products').some(p=>p.id===original.productId));
+  assert.throws(f.create,/下架/);
+  assert.equal(f.server.read().audit.filter(a=>a.action==='更新官方商品').length,1);
+  assert.throws(()=>f.call(f.admin,'PATCH',route,{price:99,active:true}),ApiError);
+  assert.throws(()=>f.call(f.admin,'PATCH',route,{task:'护航任务'}),ApiError);
+  assert.ok(!f.server.read().products!.find(p=>p.id===original.productId)!.active);
+  f.call(f.admin,'PATCH',route,{active:true});
+  const fresh=f.create();
+  assert.equal(fresh.unitPrice,2375);assert.equal(fresh.productTitle,'当日排位');
+  const previous=f.server.read().orders.find(o=>o.id===original.id)!;
+  assert.equal(previous.amount,original.amount);assert.equal(previous.productTitle,original.productTitle);
+});
+
 test('平台商品使用服务端价格和任务，上下架继续限制新单及待付款订单',()=>{
   const f=fixture(false);
   const product=f.call<Product[]>(f.boss,'GET','/v1/products').find(p=>p.id==='club-escort-delta')!;

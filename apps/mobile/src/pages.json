@@ -9,6 +9,14 @@
       }
     },
     {
+      "path": "pages/catalog/escort",
+      "style": {
+        "navigationStyle": "custom",
+        "disableScroll": true,
+        "navigationBarTitleText": "护航者详情"
+      }
+    },
+    {
       "path": "pages/flow/index",
       "style": {
         "navigationStyle": "custom",
@@ -22,6 +30,14 @@
         "navigationStyle": "custom",
         "disableScroll": true,
         "navigationBarTitleText": "我的订单"
+      }
+    },
+    {
+      "path": "pages/account/profile",
+      "style": {
+        "navigationStyle": "custom",
+        "disableScroll": true,
+        "navigationBarTitleText": "编辑资料"
       }
     },
     {

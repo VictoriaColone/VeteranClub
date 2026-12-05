@@ -42,7 +42,7 @@ public class AuthService {
         String phone=phone(input),hash=crypto.digest("phone:"+phone);
         abuse.limit("sms-interval",hash,1,60_000);abuse.limit("sms-phone-hour",hash,5,3_600_000);abuse.limit("sms-phone-day",hash,10,86_400_000);
         abuse.limit("sms-ip-hour",ip,30,3_600_000);abuse.limit("sms-global-day","global",config.smsDailyLimit,86_400_000);
-        String code=Crypto.otp();smsSender.send(phone,code);
+        String code=Crypto.otp();smsSender.send(phone,code,purpose);
         AuthMapper.Sms value=new AuthMapper.Sms();value.phoneHash=hash;value.purpose=purpose;value.codeHash=crypto.digest("otp:"+hash+":"+purpose+":"+code);value.sentAt=clock.millis();value.expiresAt=value.sentAt+300_000;db.putSms(value);
         return map("expiresIn",300,"retryAfter",60,"delivery",config.smsProvider.equals("outbox")?"development-outbox":"sms");
     }
@@ -76,8 +76,7 @@ public class AuthService {
         return consumeCode(phone,code,ip,"login");
     }
     public boolean phoneLoginSmsEnabled() {
-        return (config.development&&config.smsProvider.equals("outbox"))
-            ||(config.smsProvider.equals("aliyun")&&!config.smsSign.isBlank()&&!config.smsTemplate.isBlank());
+        return config.smsEnabled();
     }
     /** Only for callers that have verified ownership of the phone with a trusted provider. */
     public Login verifiedPhoneLogin(String verifiedPhone,boolean bearer) {

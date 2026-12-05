@@ -10,6 +10,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import cn.normanclub.auth.AuthMapper;
+import cn.normanclub.auth.UserIdentityService;
 import cn.normanclub.business.OrderMapper;
 import cn.normanclub.common.*;
 import cn.normanclub.security.*;
@@ -23,17 +24,20 @@ public class WechatAuthorization {
     record Start(Map<String,Object> data,String browserToken) { }
 
     private final WechatConfig config;private final WechatIdentityMapper db;private final OrderMapper orders;private final AuthMapper users;private final Crypto crypto;private final Clock clock;private final AbuseService abuse;private final JsonMapper json;private final TransactionTemplate tx;
+    private final UserIdentityService identities;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
-    public WechatAuthorization(WechatConfig config,WechatIdentityMapper db,OrderMapper orders,AuthMapper users,Crypto crypto,Clock clock,AbuseService abuse,JsonMapper json,PlatformTransactionManager manager){this.config=config;this.db=db;this.orders=orders;this.users=users;this.crypto=crypto;this.clock=clock;this.abuse=abuse;this.json=json;tx=new TransactionTemplate(manager);}
+    public WechatAuthorization(WechatConfig config,WechatIdentityMapper db,OrderMapper orders,AuthMapper users,Crypto crypto,Clock clock,AbuseService abuse,JsonMapper json,PlatformTransactionManager manager,UserIdentityService identities){this.identities=identities;this.config=config;this.db=db;this.orders=orders;this.users=users;this.crypto=crypto;this.clock=clock;this.abuse=abuse;this.json=json;tx=new TransactionTemplate(manager);}
     public Start start(Actor actor,Map<String,Object> body){
         actor.user();
         require(!actor.bearer(),400,"请在微信内打开网页付款");
-        require(config.enabled,503,"微信支付尚未配置");
+        String unavailable = config.checkoutUnavailableReason();
+        require(unavailable == null, 503, unavailable);
         abuse.limit("wechat-authorize",actor.id(),20,STATE_SECONDS*1000);
         String id=Inputs.identifier(new Inputs(body,"orderId").text("orderId",1,48));
         var order=orders.order(id);
         long now=clock.millis();
         require(order!=null&&order.bossId.equals(actor.id())&&order.status.equals("unpaid")&&order.expiresAt>now,409,"订单不可支付");
+        identities.requireOrdering(actor);
         if(db.openid(actor.id(),config.appId)!=null)return new Start(map("authorized",true),null);
 
         String token=Crypto.token(),browserToken=Crypto.token();

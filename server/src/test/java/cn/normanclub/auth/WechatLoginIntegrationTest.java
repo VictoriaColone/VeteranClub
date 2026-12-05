@@ -91,7 +91,7 @@ class WechatLoginIntegrationTest {
 
     static class FakeSms implements SmsSender {
         final Map<String, String> codes = new ConcurrentHashMap<>();
-        @Override public void send(String phone, String code) { codes.put(phone, code); }
+        @Override public void send(String phone, String code, String purpose) { codes.put(phone, code); }
     }
 
     private record User(String phone, AuthService.Login login) {}

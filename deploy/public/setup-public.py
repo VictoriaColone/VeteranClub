@@ -17,6 +17,14 @@ import urllib.request
 
 DOMAIN_RE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
 RELEASE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{6,63}")
+WECHAT_DOMAIN_VERIFICATION_ROOT = Path("/var/www/junmao-wechat-verification")
+VPN_BACKUP_DIR = Path("/var/backups/norman-vpn-retired")
+VPN_PATHS = (
+    Path("/etc/norman-vpn"),
+    Path("/etc/wireguard/wg-norman.conf"),
+    Path("/usr/local/lib/norman-vpn"),
+    Path("/etc/systemd/system/norman-staff-gateway.service"),
+)
 
 
 def run(*args, required=True):
@@ -43,14 +51,17 @@ def atomic_write(path: Path, content: str, mode: int = 0o644):
 
 def iptables_delete(chain: str, *rule: str):
     while run("iptables", "-w", "5", "-C", chain, *rule, required=False).returncode == 0:
-        run("iptables", "-w", "5", "-D", chain, *rule, required=False)
+        run("iptables", "-w", "5", "-D", chain, *rule)
 
 
 def retire_vpn() -> dict:
     removed = []
     for unit in ("norman-staff-gateway.service", "wg-quick@wg-norman.service"):
-        if run("systemctl", "list-unit-files", unit, required=False).returncode == 0:
-            run("systemctl", "disable", "--now", unit, required=False)
+        load_state = run("systemctl", "show", "--property=LoadState", "--value", unit)
+        if load_state.stdout.strip() == "loaded":
+            run("systemctl", "disable", "--now", unit)
+            if run("systemctl", "is-active", "--quiet", unit, required=False).returncode == 0:
+                raise RuntimeError(f"{unit} is still active")
             removed.append(unit)
 
     if shutil.which("iptables"):
@@ -61,20 +72,15 @@ def retire_vpn() -> dict:
         run("iptables", "-w", "5", "-F", "NORMAN_VPN_INPUT", required=False)
         run("iptables", "-w", "5", "-X", "NORMAN_VPN_INPUT", required=False)
 
-    backup_root = Path("/var/backups/norman-vpn-retired") / str(int(time.time()))
-    backup_root.mkdir(parents=True, mode=0o700)
+    VPN_BACKUP_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
+    backup_root = Path(tempfile.mkdtemp(prefix="retired-", dir=VPN_BACKUP_DIR))
 
-    for target in (
-        Path("/etc/norman-vpn"),
-        Path("/etc/wireguard/wg-norman.conf"),
-        Path("/usr/local/lib/norman-vpn"),
-        Path("/etc/systemd/system/norman-staff-gateway.service"),
-        Path("/etc/nginx/conf.d/norman-private-preview.conf"),
-    ):
+    for target in VPN_PATHS:
         if target.exists():
-            dest = backup_root / target.name
+            dest = backup_root / target.relative_to(target.anchor)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             if target.is_dir():
-                shutil.copytree(target, dest)
+                shutil.copytree(target, dest, symlinks=True)
                 shutil.rmtree(target)
             else:
                 shutil.copy2(target, dest)
@@ -85,35 +91,48 @@ def retire_vpn() -> dict:
     return {"vpnRetired": True, "removed": removed, "backup": str(backup_root)}
 
 
-def host_nginx_config(domain: str, cert_dir: Path, web_root: Path, api_port: int = 8080, include_www: bool = True) -> str:
+def public_domain(domain: str, include_www: bool) -> str:
     if not DOMAIN_RE.fullmatch(domain):
         raise ValueError("Invalid domain name")
-    www_domain = f"www.{domain}" if include_www and not domain.startswith("www.") else ""
-    redirect_block = ""
-    if www_domain:
-        redirect_block = f"""
-server {{
-    listen 80;
-    listen [::]:80;
-    server_name {www_domain};
-    location ^~ /.well-known/acme-challenge/ {{
-        root /var/www/html;
-    }}
-    location / {{
-        return 308 https://{domain}$request_uri;
-    }}
-}}
+    return f"www.{domain}" if include_www and not domain.startswith("www.") else domain
 
-server {{
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    server_name {www_domain};
-    ssl_certificate {cert_dir}/fullchain.pem;
-    ssl_certificate_key {cert_dir}/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    return 308 https://{domain}$request_uri;
-}}
+
+def host_nginx_config(
+    domain: str,
+    cert_dir: Path,
+    web_root: Path,
+    api_port: int = 8080,
+    include_www: bool = True,
+    acme_root: Path = Path("/var/www/html"),
+) -> str:
+    canonical = public_domain(domain, include_www)
+    names = canonical
+    apex_query_map = ""
+    apex_entry_redirect = ""
+    if domain != canonical:
+        names = f"{canonical} {domain}"
+        # Previously www sent a permanent redirect to the apex for the same URI.
+        # A distinct destination lets browsers with that cached response reach www.
+        apex_query_map = """map $args $junmao_www_args {
+    "" "?entry=www";
+    ~(^|&)entry=www(&|$) "?$args";
+    default "?entry=www&$args";
+}
 """
+        apex_entry_redirect = f"""
+        if ($host = {domain}) {{ return 302 https://{canonical}$uri$junmao_www_args; }}"""
+    legacy_redirect = f"""if ($junmao_legacy_entry) {{
+        return 302 https://{canonical}$junmao_legacy_entry$is_args$args;
+    }}"""
+    wechat_verification = f"""location ~ ^/MP_verify_[A-Za-z0-9]+[.]txt\\z {{
+        if ($host != {canonical}) {{ return 308 https://{canonical}$request_uri; }}
+        root {WECHAT_DOMAIN_VERIFICATION_ROOT};
+        default_type text/plain;
+        limit_except GET {{ deny all; }}
+        disable_symlinks on;
+        try_files $uri =404;
+    }}
+    location /MP_verify_ {{ return 404; }}"""
     return f"""limit_req_zone $binary_remote_addr zone=junmao_api:10m rate=20r/s;
 map $uri $junmao_auth_limit_key {{
     default "";
@@ -128,23 +147,41 @@ upstream junmao_backend {{
     server 127.0.0.1:{api_port};
     keepalive 16;
 }}
-{redirect_block}
+{apex_query_map}
+map $uri $junmao_legacy_entry {{
+    default "";
+    /index.html /;
+    /mobile /;
+    /mobile/ /;
+    /mobile/index.html /;
+    /admin /home/admin;
+    /admin/ /home/admin;
+    /admin/home /home/admin;
+    /admin/home/ /home/admin;
+    /admin/index.html /home/admin;
+    /home/admin/ /home/admin;
+}}
+
 server {{
     listen 80;
     listen [::]:80;
-    server_name {domain};
+    server_name {names};
+    {legacy_redirect}
+    {wechat_verification}
     location ^~ /.well-known/acme-challenge/ {{
-        root /var/www/html;
+        root {acme_root};
+        try_files $uri =404;
     }}
     location / {{
-        return 308 https://{domain}$request_uri;
+        return 308 https://{canonical}$request_uri;
     }}
 }}
 
 server {{
     listen 443 ssl;
     listen [::]:443 ssl;
-    server_name {domain};
+    server_name {names};
+    {legacy_redirect}
 
     ssl_certificate {cert_dir}/fullchain.pem;
     ssl_certificate_key {cert_dir}/privkey.pem;
@@ -173,10 +210,19 @@ server {{
     add_header X-Frame-Options DENY always;
     add_header Strict-Transport-Security "max-age=31536000" always;
 
-    location = / {{ return 302 /mobile/; }}
-    location = /mobile {{ return 302 /mobile/; }}
-    location = /admin {{ return 302 /admin/home; }}
-    location = /admin/ {{ return 302 /admin/home; }}
+    {wechat_verification}
+
+    location = / {{{apex_entry_redirect}
+        expires -1;
+        try_files /mobile/index.html =404;
+    }}
+
+    location = /home/admin {{{apex_entry_redirect}
+        expires -1;
+        try_files /admin/index.html =404;
+    }}
+
+    location ^~ /mobile/static/ {{ try_files $uri =404; }}
 
     location ^~ /mobile/assets/ {{
         expires 365d;
@@ -192,23 +238,10 @@ server {{
         try_files $uri =404;
     }}
 
-    location /mobile/ {{
-        add_header Cache-Control "no-cache" always;
-        add_header X-Content-Type-Options nosniff always;
-        add_header Referrer-Policy strict-origin-when-cross-origin always;
-        add_header X-Frame-Options DENY always;
-        add_header Strict-Transport-Security "max-age=31536000" always;
-        try_files $uri $uri/ /mobile/index.html;
-    }}
-
-    location ^~ /admin/ {{
-        add_header Cache-Control "no-cache" always;
-        add_header X-Content-Type-Options nosniff always;
-        add_header Referrer-Policy strict-origin-when-cross-origin always;
-        add_header X-Frame-Options DENY always;
-        add_header Strict-Transport-Security "max-age=31536000" always;
-        try_files $uri /admin/index.html;
-    }}
+    location /mobile/ {{ return 302 https://{canonical}/$is_args$args; }}
+    location /admin/ {{ return 302 https://{canonical}/home/admin$is_args$args; }}
+    location = /api/v1/auth/sms/login/acceptance {{ return 404; }}
+    location ^~ /api/v1/acceptance/ {{ return 404; }}
 
     location = /api/v1/players/events {{
         limit_req zone=junmao_api burst=20 nodelay;
@@ -308,6 +341,7 @@ def deploy_bundle(bundle: Path, release: str, domain: str, cert_dir: Path, inclu
     if not healthy:
         raise RuntimeError("norman-club.service failed health check on 127.0.0.1:8080")
 
+    run("install", "-d", "-o", "root", "-g", "root", "-m", "0755", str(WECHAT_DOMAIN_VERIFICATION_ROOT))
     site_available = Path("/etc/nginx/sites-available/norman-club")
     atomic_write(site_available, host_nginx_config(domain, cert_dir, base / "current/web", 8080, include_www), 0o644)
     site_enabled = Path("/etc/nginx/sites-enabled/norman-club")
@@ -324,8 +358,8 @@ def deploy_bundle(bundle: Path, release: str, domain: str, cert_dir: Path, inclu
     return {
         "deployed": True,
         "release": release,
-        "mobileUrl": f"https://{domain}/mobile/",
-        "adminUrl": f"https://{domain}/admin/home",
+        "mobileUrl": f"https://{public_domain(domain, include_www)}/",
+        "adminUrl": f"https://{public_domain(domain, include_www)}/home/admin",
     }
 
 

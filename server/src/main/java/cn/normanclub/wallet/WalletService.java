@@ -90,7 +90,7 @@ public class WalletService {
     /** No legacy backfill: only newly credited orders enter the new wallet. */
     public void credit(Order order,List<Member> members){
         members.stream().map(m->m.playerId).sorted().forEach(profiles::lockProfile);
-        var payment=ledger.payment(order.paymentId);String mode=payment!=null&&"wechat".equals(payment.channel)&&"paid".equals(payment.status)?"real":"simulation";
+        var payment=ledger.payment(order.paymentId);String mode=payment!=null&&cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel)&&"paid".equals(payment.status)?"real":"simulation";
         for(var m:members){var income=ledger.income(order.id,m.playerId);if(income==null||db.income(income.id)!=null)continue;
             var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=clock.millis()+delay;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);
         }

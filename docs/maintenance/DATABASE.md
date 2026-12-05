@@ -5,13 +5,19 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | **本地 Flyway V11**，云端上次核验为 V9（2026-11-02），和产品版本独立 |
-| 核对日期 / 初始源码基线 | 2026-11-02，Asia/Shanghai / `33695dc` |
-| 数据库 | MySQL 8.4；云端私有验收业务库 `norman_acceptance` |
-| 覆盖范围 | **31张业务表** + **1张Flyway迁移历史表**；逐项字段、主键、唯一约束、外键、索引和用途 |
+| 结构版本 | 本地基线 **Flyway V12**；2026-12-04 已核验云端登记 V11，和产品版本独立 |
+| 核对日期 / 初始源码基线 | 2026-12-04，Asia/Shanghai / `33695dc` |
+| 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
+| 覆盖范围 | V12 共 **32 张业务表**及 **1 张 Flyway 迁移历史表**；逐项字段、主键、唯一约束、外键、索引和用途 |
 | 配套手册 | [前端](FRONTEND.md) · [后端](BACKEND.md) |
 
-## V11 微信登录状态（本地）
+## 证件按账号独立填报
+
+Flyway V11 原样保留。新填报保存姓名和证件密文、提交时间及同意版本，`id_number_hash` 留空。MySQL 和 H2 的唯一索引允许多行 `NULL`，原 `uk_user_id_number` 只约束历史非空摘要。旧密文、摘要、提交时间及同意版本原样保留。注销按账号主键清除本人填报和历史摘要。
+
+发布时先切换 API，再发布对应前端，沿用原 RDS 读写账号和既有表结构。切换后核对旧记录、每账号一次及本人脱敏查询。旧版查重仅识别有摘要的记录。新版受理填报后，回退旧服务前须评估其查重盲区和已有同证的多账号记录。切换过程中保留这些账号的独立记录。
+
+## V11 微信登录状态
 
 小程序和公众号授权身份复用 `login_identity`，以 `wechat-mini`、`wechat-h5` 和各自 AppID 分域。OpenID 加密存储并按当前渠道计算 HMAC。首次绑定通过注册手机号短信验证，验证码用途 `bind-wechat`。旧账号无需回填，注销时删除登录身份及待完成的绑定状态。付款授权身份继续保存在独立的 `wechat_payment_identity`。
 
@@ -19,11 +25,11 @@
 
 RDS 由 DBA 先执行 [V11 建表文件](../../server/src/main/resources/db/schema/wechat-login-v11.sql)，再让普通应用账号登记 Flyway V11。本地 H2 已验证常规迁移及 DBA 预建后的最小权限路径。
 
-## V10 清理个人商品（本地）
+## V10 清理个人商品
 
 迁移删除 `product.seller_type='member'` 的记录，保留所有平台商品及其当前价格和上下架设置。新增 `ck_product_official_only` 约束，目录只能存平台商品，`seller_type` 的默认值改为 `club`。历史 `club_order` 中的商品 ID、名称、指定成员和原金额是独立快照，支付、钱包、提现等数据照常保留。
 
-RDS 上线顺序是备份目标库、停止旧应用写入、由数据库管理员在目标库执行 [V10 清理脚本](../../deploy/rds/remove-member-products-v10.sql)，然后部署新版后端登记 Flyway V10，再发布配套前端。已预建正确约束时普通应用账号可继续使用原 DML 权限。单独回退应用代码不会恢复个人商品。迁移脚本尚未在云端执行。
+RDS 上线顺序是备份目标库、停止旧应用写入、由数据库管理员在目标库执行 [V10 清理脚本](../../deploy/rds/remove-member-products-v10.sql)，然后部署新版后端登记 Flyway V10，再发布配套前端。已预建正确约束时普通应用账号可继续使用原 DML 权限。恢复旧个人商品需要迁移前备份。2026-12-04 已在原 RDS 完成迁移。
 
 ## 2026-11-02 V9 钱包与公众号支付身份（已云端部署）
 
@@ -49,7 +55,7 @@ RDS 上线顺序是备份目标库、停止旧应用写入、由数据库管理�
 
 ## 2026-10-31 V8 身份登记与账号安全
 
-V8为club_user增加7个可空字段，为sms_code增加purpose，不新增业务表、不导入身份数据。旧用户的身份及密码均为NULL，不能推定已成年；已入驻豁免只按当前批准状态和有效资格判断。未接权威身份数据源，字段只表示用户填报。
+V8 为 `club_user` 增加 7 个可空字段，为 `sms_code` 增加 `purpose`。旧用户的身份及密码为空，当前招募准入从保存的出生日期动态计算年龄。现有身份数据源为用户填报。
 
 上线顺序：先运行 `deploy/rds/user-identity-v8.sql` 的新增字段/唯一索引DDL（数据库管理员权限），再部署V8后端登记Flyway历史，最后使用配套前端；应用普通账号不增加ALTER权限。Java迁移兼容管理员预建字段及索引。结构可向后兼容旧应用，回退应用不删除新字段或身份信息；旧应用不执行新增下单门槛，故功能回退前须评估准入影响。密钥变更须规划重新加密/重建HMAC索引，不能直接替换环境密钥。
 
@@ -76,7 +82,7 @@ V8为club_user增加7个可空字段，为sms_code增加purpose，不新增业�
 |---|---|
 | RDS | 独立数据库服务，保存业务数据；应用通过内网TLS连接 |
 | DMS | 浏览器中的查表/SQL管理工具，不是另一个业务数据库 |
-| `norman_acceptance` | 当前云端独立验收库；生产应使用单独的正式库和正常认证 |
+| `norman_acceptance` | 历史验收库，2026-12-04 起由公网普通构建使用；旧验收应用停用，历史数据保留 |
 | `norman_service` | 应用连接RDS用的普通数据库账号，当前无ALTER权限，不是打手或后台账号 |
 | `norman_app` | 数据库管理账号，不供网页业务登录，也不供应用日常连接 |
 | `norman_app_manager` | `staff_account.username`，网页登录最高权限管理员，和前两者完全不同 |
@@ -94,7 +100,7 @@ V8为club_user增加7个可空字段，为sms_code增加purpose，不新增业�
 | V5 `V5__Order_copies.java` | 订单新增copies默认1与1～99的CHECK；支持管理员预建DDL后应用登记迁移 | 不重算历史quantity、金额、收入或结算 |
 | V6 `V6__Order_contacts.java` | 订单新增两个可空的加密联系方式字段，支持管理员预建DDL | 历史订单留空，不改金额/数量；先DDL、后服务端、再前端 |
 | V7 `V7__Member_commission.java` | 成员默认抽佣、订单新旧模式标志、入队费率快照及范围约束 | 旧单FALSE、旧成员NULL；先管理员预建DDL，应用再登记V7；旧金额及结算不变 |
-| V8 `V8__User_identity.java` | club_user身份密文/Hash/提交与同意/密码Hash/注销字段；sms_code用途 | 旧用户全部NULL，无默认成年/默认密码；证件HMAC唯一，先管理员DDL后应用登记；旧验证码需重发 |
+| V8 `V8__User_identity.java` | club_user身份密文/Hash/提交与同意/密码Hash/注销字段；sms_code用途 | 旧用户全部NULL，无默认成年/默认密码；证件 HMAC 的唯一索引约束历史非空值，旧验证码需重发 |
 | V10 `V10__Remove_member_products.java` | 删除个人商品，平台商品设为默认及唯一支持类型 | 保留商品订单快照和钱包等账务数据，RDS 管理员先执行 V10 脚本 |
 | V11 `V11__Wechat_login.java` | 创建公众号登录与绑定的一次性授权状态表 | RDS 管理员先执行 `db/schema/wechat-login-v11.sql`，应用核对并登记 |
 
@@ -168,15 +174,15 @@ flowchart LR
 | `created_at` | `BIGINT` | 非空；未设默认 | — | 用户创建时间。 |
 | `real_name_cipher` | `TEXT` | 可空；NULL | — | AES-GCM加密的用户填报真实姓名，非展示昵称。V8新增。 |
 | `id_number_cipher` | `TEXT` | 可空；NULL | — | AES-GCM加密的规范化居民身份证号；出生日期仅在服务端解密计算年龄。V8新增。 |
-| `id_number_hash` | `VARCHAR(64)` | 可空；NULL | UK | 带resident-id前缀的HMAC-SHA256，专用于去重；不能反查明文。V8新增。 |
+| `id_number_hash` | `VARCHAR(64)` | 可空；NULL | UK | V8 曾保存的证件 HMAC-SHA256。保留历史值，新填报留空，注销清空本人历史值。 |
 | `identity_submitted_at` | `BIGINT` | 可空；NULL | — | 身份信息提交时间，不等于权威核验通过时间。V8新增。 |
-| `identity_consent_version` | `VARCHAR(24)` | 可空；NULL | — | 用户主动同意的信息处理说明版本，当前2026-10-31。V8新增。 |
+| `identity_consent_version` | `VARCHAR(24)` | 可空；NULL | — | 用户主动同意的信息处理说明版本。2026-12-05 起新填报使用该日期版本，旧行保留原版本。V8新增。 |
 | `password_hash` | `VARCHAR(200)` | 可空；NULL | — | 用户Bcrypt12密码Hash；旧号为空，通过短信设置，不与员工密码混用。V8新增。 |
 | `closed_at` | `BIGINT` | 可空；NULL | — | 注销时间；与disabled配合，已注销不得后台重新启用。V8新增。 |
 
 数据库约束与索引：
 
-- `uk_user_id_number(id_number_hash)`：唯一证件绑定，NULL允许多行；Bitmap仅预筛，唯一索引兜底。注销清空身份字段与Hash以释放绑定。
+- `uk_user_id_number` 只约束历史非空值。应用按账号主键串行化并校验首次填报，注销按同一主键清理本人记录。
 - 主键已单独列出；外键实现可能隐式建立支撑索引，实际索引名以 `SHOW INDEX` 为准。
 
 <a id="login-identity"></a>
@@ -975,3 +981,29 @@ V10 已在 H2 与隔离的 MySQL 8.4.11 验证。直接迁移和管理员预执�
 ### 2026-11-28 品牌名称更正
 
 当前目录展示名称为「君茂竞技」，新订单按当前官方商品标题生成快照。
+
+### 2026-12-04 云端 V10/V11 迁移
+
+确认目标 RDS 手动快照成功后，使用 DMS 预建 V11 状态表，暂停旧验收服务，再执行 V10 商品目录清理和约束变更。新版应用以原普通数据库账号成功登记 Flyway V10、V11。核验个人商品归零、平台商品保留，订单、协作记录、支付、退款和钱包等表的迁移前后计数一致。旧验收构建回退需先使用隔离环境验证 V9 的恢复方案。
+
+### 2026-12-05 网页支付渠道扩展
+
+沿用 Flyway V11。新支付尝试在 `payment_attempt.channel` 中写入 `wechat_h5` 或 `wechat_native`；已有 `wechat` 行仍表示 JSAPI。H5 的 `client_params` 在创建阶段保存服务端预下单所需的客户端 IP，用户接口仅向订单本人返回待付款阶段的调起参数。H5/Native 下单成功后改存带失效时间的动作，查单和退款使用原支付尝试号。原订单、账务和退款无需回填。先发布支持全部渠道的后端与前端，再启用已获批的商户渠道。
+
+### 2026-12-05 身份填报按账号独立保存
+
+本地 H2 回归验证 V11 原结构允许多个已填报账号的摘要均为 `NULL`，并继续拒绝重复的非空摘要；集成测试验证已有同证历史摘要时两新账号仍可提交，旧密文、摘要、提交时间和同意版本保留。RDS 沿用原读写权限及 Flyway V11。产品版本保持 1.0.1。
+
+## V12 个人与护航头像
+
+| `account_avatar` 字段 | 类型 | 用途 |
+|---|---|---|
+| `user_id` | VARCHAR(48) | 主键，外键关联 `club_user.id`。每个账号至多一行 |
+| `user_jpeg` | BLOB，可空 | 本人在「我的」使用的头像 |
+| `escort_jpeg` | BLOB，可空 | 通过考核的护航者公开头像，公开取图同时校验账号状态与专项资格 |
+
+V12 新增独立表，现有账号无需回填，空值显示默认头像。昵称使用 `club_user.name`，同步到 `service_profile.name`。护航简介保存在现有 `service_profile.bio`。头像和简介在账号注销时清除，商品和历史订单继续使用现有表和快照。新指定订单写入已有的 `preferred_player_id`、`preferred_player_name`，商品上下架仍使用 `product.active`。
+
+上线先备份目标库，由 DBA 执行 [V12 建表文件](../../server/src/main/resources/db/schema/account-avatars-v12.sql)。部署后端由普通应用账号登记 V12，验证账号资料及公开目录后发布两端前端。应用回退保留 V12 表及新头像数据。
+
+在隔离 H2 验证了从 V11 自动升级，以及 DBA 预建后仅有 DML 权限的身份登记 V12。已有用户可直接保存头像，外键拒绝不存在的账号。生产 RDS 待执行 V12。

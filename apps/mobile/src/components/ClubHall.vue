@@ -2,8 +2,10 @@
 import { money, orderUnits, serviceLabels, type Order } from '@stellar/core';
 import type { HallScope } from '../services/hall-orders';
 import GameIcon from './GameIcon.vue';
+import {useButtonKeys} from '../services/button-keys';
 
 defineOptions({ options: { styleIsolation: 'apply-shared' } });
+useButtonKeys('uni-button.workbench-claim[role="button"]');
 
 defineProps<{
   scope: HallScope;
@@ -82,7 +84,8 @@ const scopes = [
             <text class="workbench-meta">预计收入</text>
             <view class="workbench-amount"><text class="workbench-currency">¥</text>{{ money(order.earnings) }}</view>
           </view>
-          <button class="workbench-claim" :disabled="busy || !receiving" hover-class="club-pressed" @tap="emit('accept', order)">
+          <button class="workbench-claim" role="button" :tabindex="busy || !receiving ? -1 : 0" :aria-disabled="busy || !receiving"
+            :disabled="busy || !receiving" hover-class="club-pressed" @tap="emit('accept', order)">
             {{ scope === 'private' ? '接受邀请' : '立即抢单' }}
           </button>
         </view>
@@ -280,19 +283,26 @@ const scopes = [
   font-size: 14px;
 }
 .workbench-claim {
+  display: inline-flex;
   flex: none;
-  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
   margin: 0 0 0 auto;
-  padding: 0 14px;
+  padding: 8px 14px;
   border-radius: var(--club-radius-sm);
   background: var(--club-primary);
   color: var(--club-bg);
   font-size: 13px;
   font-weight: 750;
+  line-height: 1.4;
+  text-align: center;
   white-space: nowrap;
 }
-.workbench-claim[disabled] {
-  opacity: .45;
+.workbench-footer .workbench-claim[disabled] {
+  color: var(--club-secondary);
+  background: var(--club-raised);
+  opacity: 1;
 }
 .workbench-empty {
   display: grid;

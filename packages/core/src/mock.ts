@@ -10,6 +10,21 @@ const clone=<T>(data:T):T=>JSON.parse(JSON.stringify(data));
 function check(condition: unknown,message: string,code=400): asserts condition { if(!condition)throw new ApiError(code,message); }
 const can=(s:Session,...roles:Role[])=>check(roles.includes(s.role),'当前身份没有此操作权限',403);
 const paid=(o:Order)=>!!o.paidAt;
+const hasQualification=(player:Database['players'][number])=>
+  player.approved&&player.qualifications.some(type=>qualifiedGames(player,type).length>0);
+function mockAvatar(value:unknown){
+  check(typeof value==='string'&&(value===''||value.length<=27331&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(value)),
+    '请选择不超过 20 KiB 的 JPEG 头像');
+  return value;
+}
+function busyPlayer(db:Database,id:string){
+  return db.orders.some(o=>orderMembers(o).some(member=>member.playerId===id)&&['accepted','serving','confirming'].includes(o.status));
+}
+function mockInvitee(db:Database,id:string,buyerId:string,type:Order['serviceType'],game:string){
+  const player=db.players.find(item=>item.id===id);
+  check(player&&player.available&&player.userId!==buyerId&&canServe(player,type,game),'该护航者当前无法接受此游戏和服务类型的邀请',409);
+  return player;
+}
 const unsettled=(o:Order)=>o.status==='completed'&&o.refundStatus!=='pending'&&orderMembers(o).some(m=>!m.settlementId)&&o.earnings>0;
 const unsettledAmount=(o:Order)=>orderMembers(o).filter(m=>!m.settlementId).reduce((n,m)=>n+participantEarnings(o,m.playerId),0);
 const day=shanghaiDay;
@@ -65,7 +80,20 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     }catch{/* recreate corrupt demo data */}}
     const db=createSeed(clock());storage.setItem(STORAGE_KEY,JSON.stringify(db));return db;
   }
-  function demoIdentity(db:Database,userId:string){const value=(db.demoIdentityAdults??Object.fromEntries(db.players.map(p=>[p.userId,true])))[userId];const profile=db.players.find(p=>p.userId===userId);const onboarded=!!profile?.approved&&profile.qualifications.some(type=>qualifiedGames(profile,type).length>0);return {status:value===undefined?'missing':'self_declared',adult:value===true,onboarded,canOrder:value===true||onboarded,maskedName:value===undefined?'':'演示用户',maskedIdNumber:value===undefined?'':'模拟数据',submittedAt:value===undefined?null:clock(),consentVersion:'2026-10-31',verification:'not_verified'};}
+  function demoIdentity(db:Database,userId:string){
+    const value=db.demoIdentityAdults?.[userId];
+    const profile=db.players.find(p=>p.userId===userId);
+    const onboarded=!!profile?.approved&&profile.qualifications.some(type=>qualifiedGames(profile,type).length>0);
+    return {
+      userId,status:value===undefined?'missing':'self_declared',adult:value===true,onboarded,canOrder:value===true,
+      maskedName:value===undefined?'':'演示用户',maskedIdNumber:value===undefined?'':'模拟数据',
+      submittedAt:value===undefined?null:clock(),consentVersion:'2026-12-05',verification:'not_verified'
+    };
+  }
+  function requireDemoOrdering(db:Database,userId:string){
+    const identity=demoIdentity(db,userId);
+    check(identity.canOrder,identity.status==='missing'?'请先前往我的 → 实名认证填写身份信息，再下单或付款':'根据填写的证件信息，您未满18周岁，暂不能下单或付款',403);
+  }
   function save(db:Database){db.revision++;storage.setItem(STORAGE_KEY,JSON.stringify(db));}
   function audit(db:Database,s:Pick<Session,'name'>,action:string,target:string,detail:string){const a:Audit={id:id('log-'),at:clock(),actor:s.name,action,target,detail};db.audit.unshift(a);db.audit=db.audit.slice(0,300);}
   function event(o:Order,s:Session,label:string,note?:string){o.timeline.push({at:clock(),actor:s.name,label,note});}
@@ -113,11 +141,59 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       check(!scope||scope==='public','只支持查询平台商品');
       return {code:0,message:'ok',data:db.products!.filter(product=>product.active).sort((a,b)=>b.createdAt-a.createdAt),requestId:id('req-')};
     }
-    const s=db.sessions.find(v=>v.token===token);check(s,'请先登录演示账号',401);const profile=db.players.find(p=>p.userId===s.userId);if(!isStaff(s.role))s.playerId=profile?.id;
+    const s=db.sessions.find(v=>v.token===token);
+    const avatarDb=db.profileAvatars??(db.profileAvatars={});
+    if(method==='GET'&&(route==='/v1/catalog/escorts'||/^\/v1\/catalog\/escorts\/[\w-]+$/.test(route))){
+      const requestedId=route.split('/')[4],game=q.get('gameId'),type=q.get('serviceType') as Order['serviceType']|null;
+      check(!game||db.games.some(entry=>entry.id===game),'请选择有效游戏');
+      check(!type||type==='hourly'||type==='escort','请选择组队或护航类型');
+      const query=q.get('query')?.trim().toLowerCase()||'';
+      check(query.length<=100,'搜索内容过长');
+      const escorts=db.players.filter(p=>p.userId!==s?.userId&&hasQualification(p)&&p.name.toLowerCase().includes(query)
+        &&(!requestedId||requestedId===p.id)&&p.qualifications.some(direction=>(!type||type===direction)
+          &&qualifiedGames(p,direction).some(id=>!game||game===id))).map(p=>({
+            id:p.id,name:p.name,gameIds:[...new Set(p.qualifications.flatMap(direction=>qualifiedGames(p,direction)))],
+            qualifications:p.qualifications,qualificationGames:Object.fromEntries(p.qualifications.map(direction=>[direction,qualifiedGames(p,direction)])),
+            available:p.available,busy:busyPlayer(db,p.id),bio:p.bio,avatarUrl:avatarDb[p.userId]?.escort||''
+          }));
+      if(requestedId)check(escorts.length,'该护航者资料暂不可用',404);
+      return {code:0,message:'ok',data:requestedId?escorts[0]:escorts,requestId:id('req-')};
+    }
+    check(s,'请先登录演示账号',401);const profile=db.players.find(p=>p.userId===s.userId);if(!isStaff(s.role))s.playerId=profile?.id;
     if(route==='/v1/auth/logout'&&method==='POST'){db.sessions=db.sessions.filter(v=>v.token!==token);save(db);data=null;}
     else if(route==='/v1/auth/contact'&&method==='GET'){check(!isStaff(s.role),'请使用用户账号操作',403);data={userId:s.userId,phone:''};}
     else if(route==='/v1/account/identity'&&method==='GET'){check(!isStaff(s.role),'请使用用户账号操作',403);data=demoIdentity(db,s.userId);}
     else if(route==='/v1/account/identity'&&method==='POST'){throw new ApiError(403,'本地体验模式不接收真实证件，请在服务器用户端填写');}
+    else if(route==='/v1/account/profile'&&(method==='GET'||method==='PATCH')){
+      check(!isStaff(s.role)&&profile,'请使用用户账号操作',403);
+      const eligible=hasQualification(profile),avatars={...avatarDb[s.userId]};
+      if(method==='PATCH'){
+        const keys=Object.keys(body);
+        check(keys.length>=2&&keys.every(key=>['expectedUserId','nickname','avatar','escort'].includes(key)),'请填写要修改的资料');
+        check(body.expectedUserId===s.userId,'登录账号已变化，请重新打开资料',409);
+        if('nickname' in body){
+          check(typeof body.nickname==='string'&&body.nickname.trim().length>=1&&body.nickname.trim().length<=32
+            &&!/[\u0000-\u001f\u007f-\u009f]/.test(body.nickname.trim()),'昵称长度应为 1～32 字');
+          profile.name=body.nickname.trim();
+          db.sessions.filter(session=>session.userId===s.userId).forEach(session=>session.name=profile.name);
+        }
+        if('avatar' in body)avatars.user=mockAvatar(body.avatar);
+        if('escort' in body){
+          check(eligible,'取得接单资格后可编辑护航者资料',403);
+          check(body.escort&&typeof body.escort==='object'&&!Array.isArray(body.escort),'护航者资料格式无效');
+          const fields=Object.keys(body.escort);
+          check(fields.length&&fields.every(key=>['avatar','bio'].includes(key)),'请填写要修改的护航者资料');
+          if('avatar' in body.escort)avatars.escort=mockAvatar(body.escort.avatar);
+          if('bio' in body.escort){
+            check(typeof body.escort.bio==='string'&&body.escort.bio.trim().length<=200&&!body.escort.bio.includes('\u0000'),'个人简介不能超过 200 字');
+            profile.bio=body.escort.bio.trim();
+          }
+        }
+        avatarDb[s.userId]=avatars;
+        save(db);
+      }
+      data={userId:s.userId,nickname:s.name,avatar:avatars.user||'',escort:eligible?{avatar:avatars.escort||'',bio:profile.bio}:null};
+    }
     else if(route==='/v1/players'&&method==='GET'){data=db.players.filter(p=>(isStaff(s.role)||p.approved||p.userId===s.userId)&&(!q.get('gameId')||p.gameIds.includes(q.get('gameId')!))).map(p=>({...p,busy:db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))}));}
     else if(route==='/v1/admin/users'&&method==='GET'){
       check(isStaff(s.role),'无权查看用户资料',403);
@@ -145,27 +221,31 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       data=list.sort((a,b)=>b.createdAt-a.createdAt);
     }
     else if(route==='/v1/orders'&&method==='POST'){
-      check(!isStaff(s.role),'员工账号请使用用户端下单',403);check(demoIdentity(db,s.userId).canOrder,'未完成成年登记且尚未入驻，请前往我的 → 实名认证',403);const b={...body} as OrderInput;
-      check(b.playerId===undefined,'定向下单已停用，请选择平台商品');
+      check(!isStaff(s.role),'员工账号请使用用户端下单',403);requireDemoOrdering(db,s.userId);const b={...body} as OrderInput;
+      check(b.playerId===undefined||b.productId,'指定护航者需要选择平台商品');
       const serviceType=b.serviceType||'hourly';check(['hourly','escort'].includes(serviceType),'订单类型无效');
       const game=db.games.find(g=>g.id===b.gameId);check(game,'请选择游戏');check(game.regions.includes(b.region),'请选择有效的游戏区服');
       check(Number.isInteger(b.quantity)&&b.quantity>=1&&b.quantity<=8,'服务时长应为 1～8 小时');const copies=b.copies===undefined?1:b.copies;check(Number.isInteger(copies)&&copies>=1&&copies<=MAX_ORDER_COPIES,'购买份数应为 1～99 的整数');check((b.note||'').length<=200,'备注不能超过 200 字');
       if(b.task!==undefined)check(typeof b.task==='string'&&b.task.trim().length>0&&b.task.length<=200,'任务项必须为非空字符串，且不超过 200 字');
       const product=db.products!.find(p=>p.id===(b.productId||clubProductId(serviceType,game.id)));check(product?.active,'商品已下架或不存在',409);
       check(game.id===product.gameId&&serviceType===product.serviceType,'商品游戏或类型与订单不一致');
+      const invitee=b.playerId===undefined?undefined:mockInvitee(db,b.playerId,s.userId,serviceType,game.id);
       if(serviceType==='escort')check(b.quantity===1,'每份护航按一次约定任务计价');
       if(serviceType==='hourly')check(copies===1,'组队订单只需选择服务时长，不支持购买份数');
       check(validContactPhone(b.contactPhone),'请填写有效联系电话（手机或座机）');check(b.contactWechat===undefined||typeof b.contactWechat==='string'&&b.contactWechat.trim().length<=64&&!b.contactWechat.includes('\u0000'),'微信号不能超过 64 字');
       b.task=product.task;const price=product.price,amount=price*b.quantity*copies;
-      const o:Order={productId:product.id,productTitle:product.title,serviceType,task:serviceType==='escort'?b.task!.trim():'',team:[],id:`XY${new Date(clock()).toISOString().slice(2,10).replace(/-/g,'')}${db.sequence++}`,bossId:s.userId,bossName:s.name,gameId:game.id,gameName:game.name,region:b.region,unitPrice:price,quantity:b.quantity,copies,amount,commissionBps:DEFAULT_COMMISSION_BPS,memberCommission:true,earnings:Math.floor(amount*(10000-DEFAULT_COMMISSION_BPS)/10000),status:'unpaid',refundStatus:'none',note:b.note?.trim()||'',contactPhone:b.contactPhone.trim(),contactWechat:b.contactWechat?.trim()||undefined,createdAt:clock(),timeline:[{at:clock(),actor:s.name,label:'订单已创建'}]};db.orders.unshift(o);audit(db,s,'创建订单',o.id,`${game.name} · ${serviceType==='escort'?'护航任务':b.quantity+' 小时'}`);save(db);data=o;
+      const o:Order={productId:product.id,productTitle:product.title,serviceType,task:serviceType==='escort'?b.task!.trim():'',team:[],id:`XY${new Date(clock()).toISOString().slice(2,10).replace(/-/g,'')}${db.sequence++}`,bossId:s.userId,bossName:s.name,gameId:game.id,gameName:game.name,region:b.region,unitPrice:price,quantity:b.quantity,copies,amount,commissionBps:DEFAULT_COMMISSION_BPS,memberCommission:true,earnings:Math.floor(amount*(10000-DEFAULT_COMMISSION_BPS)/10000),status:'unpaid',refundStatus:'none',note:b.note?.trim()||'',contactPhone:b.contactPhone.trim(),contactWechat:b.contactWechat?.trim()||undefined,createdAt:clock(),timeline:[{at:clock(),actor:s.name,label:'订单已创建'}]};
+      if(invitee){o.preferredPlayerId=invitee.id;o.preferredPlayerName=invitee.name;}
+      db.orders.unshift(o);audit(db,s,'创建订单',o.id,`${game.name} · ${serviceType==='escort'?'护航任务':b.quantity+' 小时'}`);save(db);data=o;
     }
     else if(/^\/v1\/orders\/[^/]+(?:\/[^/]+)?$/.test(route)){
       const [, , ,orderId,action]=route.split('/');const o=db.orders.find(o=>o.id===orderId);check(o,'订单不存在',404);
       if(method==='GET'&&!action){check(isStaff(s.role)||o.bossId===s.userId||orderMembers(o).some(m=>m.playerId===s.playerId)||(o.status==='waiting'&&o.preferredPlayerId===s.playerId),'无权查看该订单',403);data=o;}
       else if(method==='POST'){
-        if(action==='pay'){check(demoIdentity(db,s.userId).canOrder,'未完成成年登记且尚未入驻，请前往我的 → 实名认证',403);
+        if(action==='pay'){requireDemoOrdering(db,s.userId);
           owner(o,s);if(paid(o)){data=o;}else{
-            check(!o.preferredPlayerId&&(!o.productId||db.products!.some(p=>p.id===o.productId&&p.active)),'商品已下架，无法付款',409);
+            check((!o.preferredPlayerId||o.productId)&&(!o.productId||db.products!.some(p=>p.id===o.productId&&p.active)),'商品已下架，无法付款',409);
+            if(o.preferredPlayerId)mockInvitee(db,o.preferredPlayerId,s.userId,o.serviceType,o.gameId);
             check(o.status==='unpaid','订单已关闭，无法支付');o.status='waiting';o.paidAt=clock();o.paymentId=id('WXMOCK-');event(o,s,'模拟微信支付成功');audit(db,s,'模拟支付',o.id,`支付 ${(o.amount/100).toFixed(2)} 元`);data=o;
           }
         }else if(action==='accept'||action==='assign'){
@@ -226,6 +306,41 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       data={todayRevenue:revenue(db.orders.filter(o=>o.paidAt&&day(o.paidAt)===today)),todayOrders:todayOrders.length,liveOrders:db.orders.filter(o=>['accepted','serving','confirming'].includes(o.status)).length,refundPending:db.orders.filter(o=>o.refundStatus==='pending').length,onlinePlayers:db.players.filter(p=>p.approved&&p.available).length,totalPlayers:db.players.filter(p=>p.approved).length,availablePlayers:db.players.filter(p=>p.approved&&p.available&&!db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))).length,unassigned:db.orders.filter(o=>o.status==='waiting'&&o.refundStatus!=='pending').length,pendingPayout:db.orders.filter(unsettled).reduce((n,o)=>n+unsettledAmount(o),0),revenueTrend:Array.from({length:7},(_,i)=>{const d=day(clock()-(6-i)*86400000);const list=db.orders.filter(o=>day(o.createdAt)===d);return {label:d.slice(5).replace('-','/'),revenue:revenue(list),orders:list.length};}),gameDistribution:db.games.map(g=>({name:g.name,orders:db.orders.filter(o=>o.gameId===g.id&&paid(o)).length,color:g.color})),recentOrders:db.orders.slice().sort((a,b)=>b.createdAt-a.createdAt).slice(0,6),activity:db.audit.slice(0,6)} satisfies Dashboard;
     }
     else if(route==='/v1/admin/audit'&&method==='GET'){can(s,'admin');data=db.audit;}
+    else if(route==='/v1/admin/products'&&method==='GET'){
+      can(s,'admin');
+      data=db.products!.filter(isClubProduct).sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id));
+    }
+    else if(/^\/v1\/admin\/products\/[A-Za-z0-9_-]+$/.test(route)&&method==='PATCH'){
+      can(s,'admin');
+      const product=db.products!.find(p=>p.id===route.split('/').pop()&&isClubProduct(p));
+      check(product,'官方商品不存在',404);
+      check(body&&typeof body==='object'&&!Array.isArray(body),'商品资料格式不正确');
+      const fields=Object.keys(body);
+      check(fields.length>0&&fields.every(k=>['title','description','price','task','active'].includes(k)),'请提供支持的商品字段');
+      const next={...product},changes:string[]=[];
+      for(const key of ['title','description','task'] as const){
+        if(!(key in body))continue;
+        check(typeof body[key]==='string','文字字段必须为字符串');
+        const value=body[key].trim();
+        check(!value.includes('\u0000')&&value.length<=(key==='title'?40:200),'文字长度不正确');
+        if(key==='title')check(value.length>0,'请填写商品名称');
+        if(key==='task')check(product.serviceType==='escort'?value.length>0:value.length===0,'约定任务与服务类型不符');
+        if(next[key]!==value)changes.push({title:'商品名称',description:'商品说明',task:'约定任务'}[key]);
+        next[key]=value;
+      }
+      if('price' in body){
+        check(Number.isInteger(body.price)&&body.price>=100&&body.price<=100000,'单价须为 100 至 100000 的整数分');
+        if(body.price!==product.price)changes.push(`单价由 ${product.price} 分改为 ${body.price} 分`);
+        next.price=body.price;
+      }
+      if('active' in body){
+        check(typeof body.active==='boolean','上下架状态必须为布尔值');
+        if(body.active!==product.active)changes.push(body.active?'上架':'下架');
+        next.active=body.active;
+      }
+      if(changes.length){Object.assign(product,next);audit(db,s,'更新官方商品',product.id,changes.join('、'));save(db);}
+      data=product;
+    }
     else if(route==='/v1/admin/settings'&&method==='PATCH'){
       can(s,'admin');throw new ApiError(410,'交易规则默认平台抽佣20%，可在成员管理单独调整；待支付10分钟自动关闭，暂不支持修改全局规则');
     }

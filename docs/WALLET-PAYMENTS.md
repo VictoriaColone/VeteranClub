@@ -2,6 +2,8 @@
 
 产品1.0.1，未正式发布。2026-11-02已部署云端内部验收版本uat-20261102-wallet-01，数据库V9。微信支付适配默认关闭，不把技术适配写成渠道已开通。
 
+2026-12-05 · 公网已部署 JSAPI、H5 和 Native 三种微信支付适配，商户开关均关闭，未做真实收款。当前账号入口、网页收款场景和验收步骤见[账号与微信收银台设计](ACCOUNT-CHECKOUT.md)。
+
 ## 本版边界
 
 客户付100元给俱乐部支付商户；订单完成、等待结算且无售后后，按成员订单快照计报酬。默认成员80元、平台20元，支付手续费暂由平台承担。成员钱包记录平台应付报酬，提现审批后由经营方通过经营结算账户人工付给本人银行卡；管理后台仅登记经核对的实际银行付款，不自动划款。不是持牌支付钱包，不支持充值、消费、转账或赚取利息。
@@ -34,7 +36,7 @@ flowchart LR
 
 ### 2026-11-30 商户准备进度
 
-经营方反馈已开立个体工商户微信支付商户号。当前仍待核验获批经营类目、JSAPI 支付权限、认证服务号 AppID 和商户号绑定。APIv3 密钥等支付凭证文件尚未注入，备案、正式公网 HTTPS 和通知接收也尚未核验。真实收款开关仍为关闭，尚未执行实单收款或退款。
+经营方反馈已开立个体工商户微信支付商户号。当前仍待核验获批经营类目、JSAPI 支付权限、认证服务号 AppID 和商户号绑定。APIv3 密钥等支付凭证文件尚未注入，公网 HTTPS 已在 2026-12-04 验证，真实商户通知尚待核验。真实收款开关仍为关闭，尚未执行实单收款或退款。
 
 1. 在微信商户平台“账户中心 → 商户信息”查看商户号；确认主体与实际经营主体一致。
 2. 在微信公众平台注册同主体服务号并完成微信认证；认证后在“设置与开发 → 开发接口管理 → 基本配置”查看开发者ID（AppID）。这是服务号AppID，不是小程序AppID或DCloud AppID。
@@ -56,6 +58,8 @@ flowchart LR
 club.wechat.enabled=false
 club.wechat.merchant-id=<获批商户号>
 club.wechat.app-id=<同主体服务号AppID>
+# Native 原先使用小程序 AppID 时，切换服务号前在此固定原值。留空沿用 app-id。
+club.wechat.native-app-id=
 club.wechat.serial=<商户API证书序列号>
 club.wechat.private-key-path=/etc/norman-pay/merchant-private.pem
 club.wechat.public-key-path=/etc/norman-pay/wechatpay-public.pem
@@ -68,7 +72,7 @@ club.wallet-hold-hours=24
 
 启用时必须非development、cookieSecure、标准HTTPS443域名且在club.allowed-origins。AppSecret文件为公众号密钥，APIv3密钥32字节；支付公钥与商户私钥不能混用。启用缺项直接拒绝启动。配置轮换需保留已在途交易可验证性，不能随意替换商户或AppID。
 
-支付通知使用 `POST /api/v1/payments/notify/wechat`，网页授权回调使用 `GET /api/v1/payments/wechat/oauth/callback`。在商户平台配置实际支付页对应的 `/mobile/` 授权目录，以渠道校验为准。通知路由独立校验微信签名、加密数据和交易归属。
+支付通知使用 `POST /api/v1/payments/notify/wechat`，支付网页授权回调使用 `GET /api/v1/payments/wechat/oauth/callback`。正式 H5 的页面路由位于 URL 的片段中，商户平台的 JSAPI 支付授权目录应填写 `https://www.veteranclub.icu/`。通知路由独立校验微信签名、加密数据和交易归属。[微信支付授权目录配置](https://pay.wechatpay.cn/doc/v3/merchant/4013287088)
 
 已登录的网页用户发起支付授权时，服务端设置 5 分钟专用的 `norman-wechat-pay-browser` Cookie，带 `Secure`、`HttpOnly`、`SameSite=Lax`，仅对支付授权回调路径发送。微信跨站顶层回跳时，即使普通 `SameSite=Strict` 登录 Cookie 未随请求发送，服务端也会验证一次性 state 与专用 Cookie、原数据库登录会话和订单的绑定，重新核对会话有效性后才保存加密 OpenID。回调完成后通过 303 返回本站支付页，并清除专用 Cookie。
 
@@ -97,3 +101,7 @@ artifacts/ops-venv/bin/python deploy/rds/ssh-deploy.py --bundle artifacts/uat-20
 该命令本轮**已执行成功**；此前已在原norman_acceptance库执行7表DDL并核验索引与约束。后端启动后Flyway版本9，固定命令通道与健康接口均确认服务正常，用户钱包及后台提现页面可打开。真实微信开关保持false。
 
 部署包SHA256：`068e3ae742593677e756b97553dc8fd2e5c2e689a7d82362e0ee859e205774b7`。云端结构核验：7张InnoDB表、52字段、10唯一键、5查询索引、3资金CHECK；未回填历史模拟收入。验收截图和机器可读元数据见`artifacts/wallet-cloud-*.jpg`与`artifacts/wallet-validation.json`。
+
+## 2026-12-05 H5 和 Native 接入
+
+手机外部浏览器和电脑扫码已分别接入官方 H5 和 Native 下单。两种渠道独立启用，共用订单、查单、签名回调、关单与退款。收银台切换付款方式前须核对并关闭原尝试。负责运营的商户需分别核验 H5 和 Native 产品权限、H5 支付域名和微信签名通知，验证实单及退款后方可开放收款。[各端流程与验收](ACCOUNT-CHECKOUT.md)

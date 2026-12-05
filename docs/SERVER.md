@@ -122,16 +122,20 @@ Redis 保存公共招募候选订单 ID，缓存有效期为 5 秒。缓存命�
 
 ## 手机号登录配置
 
-用户端先读取 `GET /v1/auth/phone/channels`。电话归属验证成功后，服务端按手机号查找或创建平台账号。H5 使用会话 Cookie，小程序使用 Bearer。首次建号无需设置登录密码；有资金操作需求的成员仍可在「我的 → 账号安全」通过短信设置密码。
+2026-12-05，公网已启用 PNVS 短信和 H5 本机号认证。短信使用赠送签名「恒创联众」。生产服务的 RAM 身份具备 `dypns:SendSmsVerifyCode`、`dypns:GetAuthToken` 和 `dypns:GetPhoneWithToken` 三项权限。已通过公网入口验证服务器成功向阿里云申请 H5 认证令牌；短信真实送达和用户真机授权取号另行验收。中国移动网络最早于 H5 方案创建后的第二个工作日生效。
+
+生产实例用 systemd 主机密钥加密保存 RAM 凭据。服务启动时通过 `LoadCredentialEncrypted` 挂载只读的 `aliyun-pnvs.ini`，阿里云 SDK 从 `ALIBABA_CLOUD_CREDENTIALS_FILE` 指定的位置读取。已验证重启后真实令牌签发成功，`api.env` 与 Java 进程的环境变量中均无明文 AccessKey。部署临时备用服务时，应一并加载主服务的 `90-pnvs-credential.conf`。迁移到新主机时需为目标主机重新加密配置。
+
+用户端先读取 `GET /v1/auth/phone/channels`。电话归属验证成功后，服务端按手机号查找或创建平台账号。H5 使用会话 Cookie，小程序使用 Bearer。使用运营商本机号首次建号时无需设置登录密码。短信注册需设置密码，已登录成员可在「我的 → 账号安全」通过短信设置或修改密码。
 
 - 小程序手机号认证使用 `WECHAT_PHONE_MINI_ENABLED=true`、`WECHAT_LOGIN_MINI_APP_ID` 和 `WECHAT_LOGIN_MINI_APP_SECRET_FILE`。授权码由微信原生按钮发出，服务端调用微信取号。启用前需开通小程序手机号能力并配置合法 HTTPS API 域名。
-- H5 本机号码登录使用 `ALIYUN_PHONE_H5_ENABLED=true`、`ALIYUN_PHONE_H5_ORIGIN`（精确站点 HTTPS origin）和 `ALIYUN_PHONE_H5_SCENE_CODE`（阿里云 H5 一键登录方案号）。服务端使用 RAM 凭据，仅授权号码认证接口 `dypns:GetAuthToken` 与 `dypns:GetPhoneWithToken`，并把站点 origin 加入 `ALLOWED_ORIGINS`。运营商授权页会要求补充手机号中间四位。见[阿里云 H5 一键登录](https://help.aliyun.com/zh/pnvs/developer-reference/h5-client-access)。
-- H5 首版使用短信验证码，小程序使用微信手机号授权并保留短信备用。真实短信配置使用登录类模板；本机隔离后端使用 `CLUB_DEVELOPMENT=true` 与 `SMS_PROVIDER=outbox`，验证码仅写入私有收件箱。
+- H5 本机号码登录使用 `ALIYUN_PHONE_H5_ENABLED=true`、`ALIYUN_PHONE_H5_ORIGIN`（精确站点 HTTPS origin）和 `ALIYUN_PHONE_H5_SCENE_CODE`（阿里云 H5 一键登录方案号）。本机号认证所需的 RAM 权限是 `dypns:GetAuthToken` 与 `dypns:GetPhoneWithToken`，并把站点 origin 加入 `ALLOWED_ORIGINS`。运营商授权页会要求补充手机号中间四位。见[阿里云 H5 一键登录](https://help.aliyun.com/zh/pnvs/developer-reference/h5-client-access)。
+- H5 和小程序可使用短信验证码，真实短信支持下文两种阿里云通道。本机隔离后端使用 `CLUB_DEVELOPMENT=true` 与 `SMS_PROVIDER=outbox`，验证码仅写入私有收件箱。
 - 微信 OpenID 绑定仍可在「账号安全」管理，单独使用下文配置。外部认证凭据与商户密钥仅由后端保存。
 
 ## 微信登录配置
 
-当前环境默认关闭两端微信登录。启用前部署 V11。RDS 应用账号若只有数据读写权限，由 DBA 先在目标库执行 [V11 建表 SQL](../server/src/main/resources/db/schema/wechat-login-v11.sql)，再启动应用登记迁移。
+2026-12-05 公网渠道接口显示 H5 和小程序两端微信登录均关闭，公网数据库已部署 V11。新环境启用前须部署 V11。RDS 应用账号若只有数据读写权限，由 DBA 先在目标库执行 [V11 建表 SQL](../server/src/main/resources/db/schema/wechat-login-v11.sql)，再启动应用登记迁移。
 
 | 环境变量 | 配置 |
 |---|---|
@@ -144,6 +148,23 @@ Redis 保存公共招募候选订单 ID，缓存有效期为 5 秒。缓存命�
 
 服务号的网页授权域名应与 H5 域名一致。对外回调为 `/api/v1/auth/wechat/h5/callback`，经 Nginx 转发到 `/v1/auth/wechat/h5/callback`。开启前核对代理访问日志使用 `$uri` 等无查询参数的格式，避免记录授权 code 和 state。若使用 Docker，AppSecret 文件须通过部署覆盖配置只读挂载给 API 容器。
 
+#### 公网宿主机的服务号域名校验文件
+
+2026-12-05，宿主机 Nginx 配置生成器加入了独立目录 `/var/www/junmao-wechat-verification/`。应用这版配置后，`www.veteranclub.icu` 的 HTTP 和 HTTPS 根路径支持直接 GET 或 HEAD 读取 `MP_verify_<字母数字串>.txt`。缺少文件时返回 404。该目录由 root 管理，前端构建、整站换版和应用回滚均可复用同一份文件。
+
+在微信公众平台为服务号设置网页授权域名 `www.veteranclub.icu`，下载页面给出的原文件。将其传到宿主机后，在服务器 Bash 中设置 `verification_file` 为下载原件的路径，并安装到上述独立目录。Nginx 配置须已生效。
+
+```bash
+name=$(basename -- "${verification_file:?请先指定微信原文件路径}")
+[[ $name =~ ^MP_verify_[A-Za-z0-9]+[.]txt$ ]] || exit 1
+sudo install -d -o root -g root -m 0755 /var/www/junmao-wechat-verification
+sudo install -o root -g root -m 0644 -- "$verification_file" "/var/www/junmao-wechat-verification/$name"
+set -o pipefail
+curl --fail --silent --show-error "https://www.veteranclub.icu/$name" | cmp - "$verification_file"
+```
+
+确认公网响应与下载原件逐字节一致后，在公众平台提交域名验证。平台的验证结果与生产网页授权开关各自登记。
+
 ### 虚拟支付沙箱配置
 
 仅在独立测试库和 `CLUB_DEVELOPMENT=true` 环境启用，且要求小程序微信登录和账号绑定可用。配置 `WECHAT_VIRTUAL_SANDBOX_ENABLED=true`、`WECHAT_VIRTUAL_SANDBOX_OFFER_ID`、`WECHAT_VIRTUAL_SANDBOX_APP_KEY_FILE` 和 `WECHAT_VIRTUAL_SANDBOX_GOODS`。商品映射格式为 `平台商品ID=沙箱道具ID`，多项以逗号分隔。道具沙箱单价必须与平台订单快照一致。
@@ -154,24 +175,24 @@ Redis 保存公共招募候选订单 ID，缓存有效期为 5 秒。缓存命�
 
 本地 `CLUB_DEVELOPMENT=true` 且 `SMS_PROVIDER=outbox` 才允许写收件箱；正式环境检测到此组合会拒绝启动。生产缺少配置或发送失败，返回 503，不创建可登录的验证码。
 
-真实发送配置：
+| 发送通道 | 配置 | 服务端所需 RAM 权限 |
+|---|---|---|
+| 号码认证（PNVS）赠送签名 | 设置 `SMS_PROVIDER=aliyun-pnvs`，在号码认证控制台开通「短信认证」，将当前赠送签名写入 `ALIYUN_SMS_SIGN`。模板按用途自动选择。 | `dypns:SendSmsVerifyCode` |
+| 短信服务（Dysms）自有签名 | 设置 `SMS_PROVIDER=aliyun`、审核并完成报备的 `ALIYUN_SMS_SIGN`、审核通过的验证码模板 `ALIYUN_SMS_TEMPLATE`，模板变量为 `code`。 | `dysms:SendSms` |
 
-1. 在阿里云中国站申请并审核短信资质、签名、验证码模板。
-2. 设置 `SMS_PROVIDER=aliyun`、`ALIYUN_SMS_SIGN`、`ALIYUN_SMS_TEMPLATE`；模板变量约定为 `code`。
-3. 优先使用实例 RAM 角色和最小权限；也支持官方 SDK 的服务端凭据环境变量，禁止在前端配置 AccessKey。
-4. 将每日短信总量上限设为可接受的实际预算，并核验发送结果。
+PNVS 仅用于中国内地手机号。注册与登录使用赠送模板 `100001`，重置密码使用 `100003`，验证本人绑定手机以绑定微信或注销账号使用 `100005`。签名以当前账号号码认证控制台为准。接口接收本平台生成的六位码；有效期为五分钟，数据库按手机号和操作用途校验并一次性消费。生产应用无需远程核验权限。[阿里云短信认证与模板](https://help.aliyun.com/zh/pnvs/user-guide/sms-authentication-service/) · [发送接口](https://help.aliyun.com/zh/pnvs/developer-reference/api-dypnsapi-2017-05-25-sendsmsverifycode)
 
-使用官方 Java SDK，连接超时三秒、读取超时五秒；不在业务日志输出完整手机号和验证码。签名和模板的申请流程参见[阿里云短信 API 接入](https://help.aliyun.com/zh/sms/getting-started/use-sms-api/)。
+两种通道均通过官方 Java SDK 的服务端凭据链鉴权。使用实例 RAM 角色或受保护的服务端凭据；在宿主机进程启用所选通道后，请核对 `GET /api/v1/auth/phone/channels`，使用经授权的测试手机验证真实送达。此接口中的 `sms` 表示本地发信配置已就绪，实际送达取决于服务开通、云端授权及运营商。通过 `SMS_DAILY_LIMIT` 配置每日总量，默认 200 条。外发请求连接超时三秒、读取超时五秒。[阿里云自有签名短信接入](https://help.aliyun.com/zh/sms/getting-started/use-sms-api/)
 
-## 支付预留接口
+## 支付接口与公网渠道状态
 
-默认微信、支付宝适配器都 **disabled**，不是模拟成功。添加商户材料后仍需实现并验收官方 SDK 适配器，不能仅把 `enabled` 改为 true。
+2026-12-05，微信 JSAPI、H5、Native 三种支付适配已部署。公网已启用电脑 Native 和主服务的后台任务，三项微信支付渠道中仅 `wechat_native` 返回可用。使用微信官方零资金回显验证了商户请求、微信应答与异步通知的签名及新 APIv3 密钥解密。真实收款、入账和原路退款待验收。支付宝仍为预留。
 
 - `GET /v1/payments/channels`：渠道状态。
-- `POST /v1/orders/{id}/payment-attempts`：创建幂等支付尝试；当前未接入渠道返回 503，订单仍为待支付。
+- `POST /v1/orders/{id}/payment-attempts`：创建幂等支付尝试；渠道停用时返回 503，订单仍为待支付。
 - `GET /v1/payments/{id}`：本人或员工查询支付尝试及调起参数。
 - `POST /v1/payments/notify/wechat`、`/alipay`：原始通知交给对应适配器验签；未配置时拒绝，不接受客户端声明已付款。
-- `PaymentGateway` 预留创建、查单、关单、验签、退款方法。`VerifiedPayment` 只能由可信服务端适配器生成。
+- `PaymentGateway` 定义创建、查单、关单、验签、退款方法，三个微信收款场景共用该接口。`VerifiedPayment` 只能由可信服务端适配器生成。
 - 后端再核对渠道、商户、订单、币种、金额、渠道交易号，并用回调事件唯一键防重。
 - 退款审批只进入 `processing`；渠道确认后才写 `refunded`，不在点击审批时假定退款完成。
 - 自动结算当前自动 **记账**，`payout` 留在 `awaiting_channel`；实际转账 SDK、收款人绑定、验签回执、查单和对账属于后续接入内容。
@@ -210,4 +231,4 @@ docker compose --env-file deploy/.env -f deploy/compose.yml run --rm -it --no-de
 
 配置证书放在 `deploy/certs/fullchain.pem`、`privkey.pem`；证书不在仓库中。Nginx 将 `/api/` 转发给 API，并覆盖真实 IP 头。只信任 Nginx 的固定容器地址；如果调整子网，必须同步调整 `TRUSTED_PROXIES`。当前电脑没有 Docker，Compose 文件和镜像构建尚未在本机运行验证；JAR、实际 MySQL 和本机代理已独立验证。
 
-内存上限为 API 768MiB、MySQL 512MiB、Nginx 96MiB；实际容量仍要在购买的 2GB 服务器上验证。每日备份需保存在服务器之外，并保存独立的加密密钥备份；脚本见 `deploy/backup.sh`。正式上线前配置短信、HTTPS、备案、监控与备份恢复，支付仍保持关闭，直到商户接入完成。
+内存上限为 API 768MiB、MySQL 512MiB、Nginx 96MiB；实际容量仍要在购买的 2GB 服务器上验证。每日备份需保存在服务器之外，并保存独立的加密密钥备份；脚本见 `deploy/backup.sh`。公网宿主机已完成 HTTPS、备案和短信通道配置。短信送达与真机取号仍待验证；正式发布前还需核验监控、备份恢复及商户收款。

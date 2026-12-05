@@ -11,7 +11,12 @@ import cn.normanclub.business.Rows;
  */
 public interface PaymentGateway {
     String channel();
+    default java.util.List<String> channels() { return java.util.List.of(channel()); }
+    default String checkoutUnavailableReason(String channel) { return checkoutUnavailableReason(); }
     boolean configured();
+    default String checkoutUnavailableReason() {
+        return configured() ? null : "支付渠道尚未接入，当前不会收款";
+    }
     String merchantId();
     Map<String,Object> create(Rows.Payment payment);
     VerifiedPayment verify(Map<String,String> headers,byte[] body);

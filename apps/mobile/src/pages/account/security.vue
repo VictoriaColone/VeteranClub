@@ -10,20 +10,37 @@ const pageStyle=computed(()=>accountPageStyle(layout.value)),headerStyle=compute
 const loginUnavailable=!accountServiceAvailable;
 const code=ref(''),password=ref(''),repeatPassword=ref(''),busy=ref(false),sending=ref(false),remaining=ref(0),error=ref(''),confirmed=ref(false);
 const wechatChannel=currentWechatLoginChannel(isWeixinMiniProgram);
-const wechatEnabled=ref(false),wechatBound=ref(false);
-const bindingBlocked=computed(()=>mode.value==='bind-wechat'&&(!wechatEnabled.value||wechatBound.value));
-const maskedPhone=computed(()=>phone.value?phone.value.slice(0,3)+'****'+phone.value.slice(-4):'未绑定手机号');
+const channelKey=isWeixinMiniProgram?'miniProgram':'h5';
+const wechatEnabled=ref(false),wechatBound=ref(false),smsEnabled=ref(false);
+type LookupState='loading'|'ready'|'failed';
+const bindingLoad=ref<LookupState>('loading'),phoneLoad=ref<LookupState>('loading'),phoneError=ref('');
+const actionMessage=computed(()=>{
+  if(mode.value==='bind-wechat'){
+    if(bindingLoad.value==='loading')return '正在查询微信绑定状态…';
+    if(bindingLoad.value==='failed')return '微信绑定状态暂时无法读取。';
+    if(wechatBound.value)return '微信已绑定到当前账号';
+    if(!wechatEnabled.value)return '当前微信绑定通道尚未开通。';
+    if(!wechatChannel)return '请在微信内打开本站，绑定当前微信账号。';
+  }
+  if(phoneLoad.value==='loading')return '正在检查手机验证方式…';
+  if(phoneLoad.value==='failed')return phoneError.value;
+  if(!phone.value)return '当前账号未绑定手机号，无法接收验证码。';
+  if(!smsEnabled.value)return '此操作需要验证已登记的手机号，短信验证暂未开通。';
+  return '';
+});
+const canRetry=computed(()=>phoneLoad.value==='failed'||(mode.value==='bind-wechat'&&bindingLoad.value==='failed'));
+const maskedPhone=computed(()=>phone.value?phone.value.slice(0,3)+'****'+phone.value.slice(-4):phoneLoad.value==='ready'?'未绑定手机号':'—');
 let timer:ReturnType<typeof setInterval>|undefined;
 let pageRevision=0;
 function back(){uni.navigateBack({fail:()=>uni.reLaunch({url:'/pages/index/index'})});}
 function clear(){code.value='';password.value='';repeatPassword.value='';confirmed.value=false;}
 async function send(){
-  if(loginUnavailable||busy.value||sending.value||remaining.value||!phone.value||bindingBlocked.value)return;sending.value=true;error.value='';
+  if(loginUnavailable||busy.value||sending.value||remaining.value||!phone.value||actionMessage.value)return;sending.value=true;error.value='';
   try{const result=await api.sendSms(phone.value,mode.value);remaining.value=result.retryAfter;if(timer)clearInterval(timer);timer=setInterval(()=>{remaining.value=Math.max(0,remaining.value-1);if(!remaining.value&&timer)clearInterval(timer);},1000);}
   catch(e){error.value=e instanceof Error?e.message:'验证码发送失败';}finally{sending.value=false;}
 }
 async function submit(){
-  if(loginUnavailable||busy.value||!phone.value||!/^\d{6}$/.test(code.value)||bindingBlocked.value)return;
+  if(loginUnavailable||busy.value||sending.value||!phone.value||!/^\d{6}$/.test(code.value)||actionMessage.value)return;
   if(mode.value==='reset'&&password.value!==repeatPassword.value){error.value='两次填写的密码不一致';return;}
   if(mode.value==='close'&&!confirmed.value){error.value='请先确认注销说明';return;}
   if(mode.value==='close'){
@@ -51,26 +68,55 @@ async function submit(){
   catch(e){error.value=e instanceof Error?e.message:'操作失败，请重试';}finally{busy.value=false;}
 }
 watch(mode,()=>{clear();error.value='';});
-watch(()=>identity.session?.userId,()=>{wechatEnabled.value=false;wechatBound.value=false;mode.value='reset';});
-onShow(async()=>{
-  layout.value=getPlatformLayout();if(loginUnavailable)return;
+watch(()=>identity.session?.userId,()=>{wechatEnabled.value=false;wechatBound.value=false;smsEnabled.value=false;bindingLoad.value='loading';phoneLoad.value='loading';phone.value='';clear();mode.value='reset';});
+async function loadAccount(){
+  if(loginUnavailable)return;
+  bindingLoad.value='loading';
+  phoneLoad.value='loading';
+  phoneError.value='';
+  error.value='';
   const revision=++pageRevision;
   try{
     if(!identity.session&&!await identity.restore())throw new Error('请先返回首页登录');
+    if(revision!==pageRevision)return;
     const userId=identity.session?.userId;
-    const contact=await api.registrationContact();
-    if(pageRevision!==revision||userId!==identity.session?.userId||contact.userId!==userId)return;
-    phone.value=contact.phone;
-    if(wechatChannel){
+    const current=()=>revision===pageRevision&&userId===identity.session?.userId;
+    async function loadPhone(){
       try{
-        const [channels,bindings]=await Promise.all([api.wechatLoginChannels(),api.wechatBindings()]);
-        if(pageRevision===revision&&userId===identity.session?.userId){
-          wechatEnabled.value=channels[wechatChannel]===true;wechatBound.value=bindings[wechatChannel]===true;
+        const [contact,channels]=await Promise.all([api.registrationContact(),api.phoneLoginChannels()]);
+        if(!current()||contact.userId!==userId)return;
+        phone.value=contact.phone;
+        smsEnabled.value=channels.sms;
+        phoneLoad.value='ready';
+      }catch(e){
+        if(current()){
+          phoneError.value=e instanceof Error?e.message:'手机验证方式暂时无法读取。';
+          phoneLoad.value='failed';
         }
-      }catch{/* Account password management stays available if WeChat status cannot be loaded. */}
+      }
     }
-  }catch(e){if(pageRevision===revision)error.value=e instanceof Error?e.message:'账号信息加载失败';}
-});
+    async function loadWechat(){
+      try{
+        const channels=await api.wechatLoginChannels();
+        const enabled=channels[channelKey];
+        const bound=enabled&&(await api.wechatBindings())[channelKey];
+        if(!current())return;
+        wechatEnabled.value=enabled;
+        wechatBound.value=bound;
+        bindingLoad.value='ready';
+      }catch{
+        if(current())bindingLoad.value='failed';
+      }
+    }
+    await Promise.all([loadPhone(),loadWechat()]);
+  }catch(e){
+    if(revision!==pageRevision)return;
+    phoneError.value=e instanceof Error?e.message:'账号信息加载失败。';
+    phoneLoad.value='failed';
+    bindingLoad.value='failed';
+  }
+}
+onShow(()=>{layout.value=getPlatformLayout();void loadAccount();});
 onResize(()=>{layout.value=getPlatformLayout();});
 onHide(()=>{pageRevision++;clear();phone.value='';});onUnmounted(()=>{pageRevision++;clear();phone.value='';if(timer)clearInterval(timer);});
 </script>
@@ -95,11 +141,14 @@ onHide(()=>{pageRevision++;clear();phone.value='';});onUnmounted(()=>{pageRevisi
             </view>
           </view>
           <view class="security-modes">
-            <button hover-class="club-pressed" :class="{active:mode==='reset'}" :disabled="busy" @tap="mode='reset'">修改密码</button>
-            <button hover-class="club-pressed" v-if="wechatEnabled||wechatBound" :class="{active:mode==='bind-wechat'}" :disabled="busy" @tap="mode='bind-wechat'">微信绑定</button>
-            <button hover-class="club-pressed" :class="{active:mode==='close'}" :disabled="busy" @tap="mode='close'">注销账号</button>
+            <button hover-class="club-pressed" :class="{active:mode==='reset'}" :disabled="busy||sending" @tap="mode='reset'">修改密码</button>
+            <button hover-class="club-pressed" :class="{active:mode==='bind-wechat'}" :disabled="busy||sending" @tap="mode='bind-wechat'">微信绑定</button>
+            <button hover-class="club-pressed" :class="{active:mode==='close'}" :disabled="busy||sending" @tap="mode='close'">注销账号</button>
           </view>
-          <view v-if="mode==='bind-wechat'&&wechatBound" class="account-subpage-group account-subpage-feedback" role="status">微信已绑定到当前账号</view>
+          <view v-if="actionMessage" class="account-subpage-group account-subpage-feedback" role="status">
+            {{actionMessage}}
+            <button v-if="canRetry" class="secondary" hover-class="club-pressed" @tap="loadAccount">重试</button>
+          </view>
           <template v-else>
             <view class="account-subpage-group account-subpage-form">
               <view class="account-subpage-heading">{{mode==='reset'?'验证手机，设置新密码':mode==='bind-wechat'?'绑定当前微信':'注销前请确认'}}</view>
@@ -109,7 +158,7 @@ onHide(()=>{pageRevision++;clear();phone.value='';});onUnmounted(()=>{pageRevisi
               <view class="form-label">短信验证码</view>
               <view class="security-code">
                 <input v-model="code" class="form-input" type="number" :maxlength="6" aria-label="短信验证码" placeholder="6位验证码" placeholder-class="field-placeholder"/>
-                <button hover-class="club-pressed" class="secondary small" :disabled="busy||sending||remaining>0||!phone||bindingBlocked" @tap="send">{{remaining?remaining+'s 后重发':sending?'发送中…':'获取验证码'}}</button>
+                <button hover-class="club-pressed" class="secondary small" :disabled="busy||sending||remaining>0||!phone" @tap="send">{{remaining?remaining+'s 后重发':sending?'发送中…':'获取验证码'}}</button>
               </view>
               <template v-if="mode==='reset'">
                 <view class="form-label">新密码</view>
@@ -123,7 +172,7 @@ onHide(()=>{pageRevision++;clear();phone.value='';});onUnmounted(()=>{pageRevisi
               <view v-if="error" class="account-subpage-note account-subpage-error" role="alert">{{error}}</view>
             </view>
             <view class="account-subpage-action">
-              <button hover-class="club-pressed" class="primary full" :class="{danger:mode==='close'}" :disabled="busy||!phone||code.length!==6||bindingBlocked||(mode==='reset'&&(!password||!repeatPassword))||(mode==='close'&&!confirmed)" @tap="submit">{{busy?'正在处理…':mode==='reset'?'重置密码':mode==='bind-wechat'?'绑定微信':'注销账号'}}</button>
+              <button hover-class="club-pressed" class="primary full" :class="{danger:mode==='close'}" :disabled="busy||!phone||code.length!==6||(mode==='reset'&&(!password||!repeatPassword))||(mode==='close'&&!confirmed)" @tap="submit">{{busy?'正在处理…':mode==='reset'?'重置密码':mode==='bind-wechat'?'绑定微信':'注销账号'}}</button>
             </view>
           </template>
         </template>

@@ -46,10 +46,10 @@ class AcceptanceIntegrationTest {
         String audience=role.equals("user")?"user":"staff";
         var response=role.equals("user")?request("POST","/v1/auth/sms/login/acceptance",json.writeValueAsString(Map.of("role",role,"accountId",user)),audience):request("POST","/v1/auth/staff/login",json.writeValueAsString(Map.of("username","norman_app_manager","password",STAFF_PASSWORD)),audience);assertEquals(200,response.statusCode(),response.body());
         for(String cookie:response.headers().allValues("Set-Cookie"))if(cookie.startsWith("norman-"+(role.equals("user")?"user":"staff")+"-csrf="))csrfTokens.put(role.equals("user")?"user":"staff",cookie.substring(cookie.indexOf('=')+1,cookie.indexOf(';')));
-        if(role.equals("user")&&user.equals("u-boss")){
+        if(role.equals("user")){
             var current=json.readTree(request("GET","/v1/account/identity",null,"user").body()).path("data");
             if(current.path("status").asText().equals("missing")){
-                var submitted=request("POST","/v1/account/identity",json.writeValueAsString(Map.of("name","测试身份","idNumber",ResidentIdentityTest.number("19900101",11),"consent",true,"consentVersion",cn.normanclub.auth.UserIdentityService.CONSENT_VERSION)),"user");assertEquals(200,submitted.statusCode());
+                var submitted=request("POST","/v1/account/identity",json.writeValueAsString(Map.of("name","测试身份","idNumber",ResidentIdentityTest.number("19900101",1+Math.floorMod(user.hashCode(),999)),"consent",true,"consentVersion",cn.normanclub.auth.UserIdentityService.CONSENT_VERSION)),"user");assertEquals(200,submitted.statusCode());
             }
         }
         return json.readTree(response.body()).path("data");

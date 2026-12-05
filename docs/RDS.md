@@ -1,6 +1,6 @@
 # 私有验收环境迁移至 RDS
 
-本流程用于将已有 `norman_acceptance` 数据库迁出应用服务器。网站继续仅监听本机，通过 SSH 隧道访问；不开放 RDS 公网地址。正式环境仍使用正常认证和独立生产库。
+下文记录原 `norman_acceptance` 数据库迁至 RDS 的流程。2026-12-04 公网应用沿用该私有数据库和普通应用账号，数据库地址仍仅供私网访问。
 
 ## 云资源准备
 
@@ -78,4 +78,10 @@ javac --release 17 -d artifacts/rds-password-probe deploy/rds/RdsPasswordProbe.j
 
 ## V10 清理个人商品
 
-发布前备份目标库并停止旧应用写入，由数据库管理员执行 [V10 脚本](../deploy/rds/remove-member-products-v10.sql)，再部署后端登记迁移，最后发布前端。脚本删除目录中的个人商品并限制后续只能写入平台商品，历史订单及账务数据保留。云端目前尚未执行此迁移。
+发布前备份目标库并停止旧应用写入，由数据库管理员执行 [V10 脚本](../deploy/rds/remove-member-products-v10.sql)，再部署后端登记迁移，最后发布前端。脚本删除目录中的个人商品并限制后续只能写入平台商品，历史订单及账务数据保留。
+
+2026-12-04 手动 RDS 快照成功后，DMS 预建 [V11 微信登录状态表](../server/src/main/resources/db/schema/wechat-login-v11.sql)，并在暂停旧应用写入后执行 V10。公网普通构建成功登记 Flyway V10/V11，数据核对结果见 [数据库维护手册](maintenance/DATABASE.md#2026-12-04-云端-v10v11-迁移)。
+
+## 身份按账号独立填报
+
+沿用 Flyway V11 和原读写账号。应用先部署 API，再切换配套前端。原证件唯一索引仅约束历史非空摘要，新填报的摘要为 `NULL`。发布核验使用结构与计数，避免导出姓名、证件或摘要。旧数据与回退说明见[数据库维护手册](maintenance/DATABASE.md#证件按账号独立填报)。

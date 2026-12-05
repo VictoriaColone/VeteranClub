@@ -3,7 +3,7 @@
   "info": {
     "title": "君茂竞技 API",
     "version": "1.0.1",
-    "description": "金额为整数分，时间为 Unix 毫秒。未接入的支付渠道返回503。所有 Cookie 写请求均须对应 CSRF 头，原生用户端可用 Bearer。 H5写请求需可信Origin，跨站浏览器请求缺少可信来源时拒绝；生产必须HTTPS。支付通知需服务端验签并匹配渠道、商户、支付单、金额及币种，真实渠道仍未接入。 1.0.1钱包支持人工审核提现；微信JSAPI适配默认关闭，待商户资料及真实联调。模拟及历史收入不得成为真实可提余额。"
+    "description": "金额为整数分，时间为 Unix 毫秒。未接入的支付渠道返回503。所有 Cookie 写请求均须对应 CSRF 头，原生用户端可用 Bearer。 H5写请求需可信Origin，跨站浏览器请求缺少可信来源时拒绝；生产必须HTTPS。支付通知需服务端验签并匹配渠道、商户、支付单、金额及币种， 1.0.1钱包支持人工审核提现；微信 JSAPI、H5 和 Native 适配默认关闭，待商户资料及真实联调。模拟及历史收入不得成为真实可提余额。"
   },
   "servers": [
     {
@@ -2344,7 +2344,7 @@
                   },
                   "productId": {
                     "type": "string",
-                    "description": "平台在售商品 ID。服务端锁定价格和任务，支付后进入公共接单池。旧客户端未提供时，按相关游戏和服务类型选取平台商品。"
+                    "description": "平台在售商品 ID。指定招募必传。公开招募的旧客户端未提供时，按游戏和类型选取平台商品。"
                   },
                   "task": {
                     "type": "string",
@@ -2376,6 +2376,10 @@
                     "type": "string",
                     "maxLength": 64,
                     "description": "选填微信号，加密保存。"
+                  },
+                  "playerId": {
+                    "type": "string",
+                    "description": "可选的指定护航者 ID。须同时携带官方 productId，指定人必须具备对应游戏及服务资格、当前可接单且不是下单人。"
                   }
                 },
                 "required": [
@@ -2383,12 +2387,17 @@
                   "region",
                   "quantity",
                   "contactPhone"
-                ]
+                ],
+                "dependentRequired": {
+                  "playerId": [
+                    "productId"
+                  ]
+                }
               }
             }
           }
         },
-        "description": " 新订单必须预留联系电话，微信选填。联系方式仅向订单买家、已接单协作成员和员工返回，不进入公共单数据。 下单需已入驻或填报年龄满18岁；缺少年龄登记且未入驻403，未成年且未入驻403。"
+        "description": "公开或指定招募均按平台在售商品快照定价。指定招募按消息中携带的护航者资格校验，支付后进入该成员的定向列表。"
       }
     },
     "/v1/orders/{id}": {
@@ -4148,7 +4157,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PaymentChannel"
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -4228,7 +4252,8 @@
             }
           }
         ],
-        "security": []
+        "security": [],
+        "description": "按渠道返回 channel、enabled、message。enabled 表示能否受理新付款。"
       }
     },
     "/v1/orders/{id}/payment-attempts": {
@@ -4240,7 +4265,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/PaymentAttempt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -4358,6 +4395,8 @@
                     "type": "string",
                     "enum": [
                       "wechat",
+                      "wechat_h5",
+                      "wechat_native",
                       "alipay"
                     ]
                   }
@@ -4369,7 +4408,7 @@
             }
           }
         },
-        "description": "创建支付尝试同样校验成年登记或已入驻资格。 历史个人商品或指定成员订单无法发起新的支付尝试。原有支付尝试仍可查询和对账。"
+        "description": "创建支付尝试同样校验成年登记或已入驻资格。 历史个人商品或指定成员订单无法发起新的支付尝试。原有支付尝试仍可查询和对账。 wechat 用于微信内 JSAPI；wechat_h5 用于手机外部浏览器；wechat_native 用于电脑扫码。后两种方式无需 OAuth。"
       },
       "get": {
         "summary": "仅本人恢复支付尝试",
@@ -4380,7 +4419,22 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PaymentAttempt"
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -4487,7 +4541,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/PaymentAttempt"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -6877,32 +6943,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Envelope"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "type": "object",
-                          "required": [
-                            "userId",
-                            "phone"
-                          ],
-                          "properties": {
-                            "userId": {
-                              "type": "string"
-                            },
-                            "phone": {
-                              "type": "string",
-                              "description": "当前用户短信注册手机号；没有时为空字符串。"
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/components/schemas/AccountIdentityResponse"
                 }
               }
             }
@@ -6982,7 +7023,7 @@
             }
           }
         ],
-        "description": "仅用户本人可读取；返回missing/self_declared、adult、onboarded、canOrder、maskedName、maskedIdNumber、submittedAt、consentVersion及verification=not_verified。无联网验真；按中国时间计算年龄，已入驻或填报满18岁可下单。无匿名身份证查重接口。"
+        "description": "读取认证会话对应账号的脱敏填报状态和下单资格。已登记的身份证年龄按中国时间计算，满 18 周岁方可发起招募。"
       },
       "post": {
         "summary": "提交本人姓名和身份证信息",
@@ -6992,7 +7033,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "$ref": "#/components/schemas/AccountIdentityResponse"
                 }
               }
             }
@@ -7028,7 +7069,7 @@
             }
           },
           "409": {
-            "description": "状态／并发冲突",
+            "description": "本账号已提交过，或 expectedUserId 与当前登录账号不同",
             "content": {
               "application/json": {
                 "schema": {
@@ -7105,7 +7146,13 @@
                   },
                   "consentVersion": {
                     "type": "string",
-                    "const": "2026-10-31"
+                    "const": "2026-12-05"
+                  },
+                  "expectedUserId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 48,
+                    "description": "页面加载时取得的本人用户 ID，用于校验提交时登录账号是否变化。服务端始终按认证会话选择账号。"
                   }
                 },
                 "required": [
@@ -7118,7 +7165,7 @@
             }
           }
         },
-        "description": "加密存储，格式/校验码/日期检查，明确同意2026-10-31版处理说明；未满14岁不保存；10次/账号/日。提交后不可自行改绑。Bitmap Bloom预筛+HMAC唯一索引去重，仅返回脱敏状态，不表示权威认证。"
+        "description": "同意当前处理说明版本后，服务端校验证件格式、校验码和出生日期，满14岁才保存姓名与证件密文。每个账号每天最多尝试10次，成功填报一次；不同账号各自提交、各自读取本人状态。返回 verification=not_verified。"
       }
     },
     "/v1/auth/account/close": {
@@ -8955,6 +9002,531 @@
           }
         }
       }
+    },
+    "/v1/payments/{id}/close": {
+      "post": {
+        "summary": "关闭本人订单的一次付款尝试",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/PaymentAttempt"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数校验",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权限或封禁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态／并发冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "频率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "渠道未配置或不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "user",
+                "staff"
+              ],
+              "default": "user"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "H5 Cookie 请求必填，取对应 norman-user-csrf / norman-staff-csrf Cookie",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "更换付款方式时先核实原渠道结果。只有原尝试确认关闭后才能发起另一笔付款；若已收款，客户端刷新订单。",
+        "security": [
+          {
+            "UserCookie": []
+          }
+        ]
+      }
+    },
+    "/v1/account/profile": {
+      "get": {
+        "summary": "读取当前账号的资料",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AccountProfile"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "没有操作权限"
+          },
+          "409": {
+            "description": "账号或资格状态有变化"
+          }
+        }
+      },
+      "patch": {
+        "summary": "修改当前账号的个人资料或已取得资格的护航资料",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AccountProfile"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "没有操作权限"
+          },
+          "409": {
+            "description": "账号或资格状态有变化"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountProfileUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/catalog/escorts": {
+      "get": {
+        "summary": "按考核游戏和服务类型查询公开护航者",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/EscortProfile"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          }
+        },
+        "security": [
+          {},
+          {
+            "UserCookie": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gameId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "delta",
+                "valorant",
+                "lol"
+              ]
+            }
+          },
+          {
+            "name": "serviceType",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hourly",
+                "escort"
+              ]
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "按成员昵称搜索，不区分大小写。",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ]
+      }
+    },
+    "/v1/catalog/escorts/{id}": {
+      "get": {
+        "summary": "读取单个公开护航者资料",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/EscortProfile"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "护航者资料暂不可用"
+          }
+        },
+        "security": [
+          {},
+          {
+            "UserCookie": []
+          },
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "护航者 ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/catalog/escorts/{id}/avatar": {
+      "get": {
+        "summary": "读取公开护航者头像",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "护航者 ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG 图像",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "没有公开头像"
+          }
+        }
+      }
+    },
+    "/v1/admin/products": {
+      "get": {
+        "summary": "管理员查询平台商品及上下架状态",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AdminProduct"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "没有操作权限"
+          },
+          "409": {
+            "description": "账号或资格状态有变化"
+          }
+        },
+        "security": [
+          {
+            "StaffCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "staff"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/admin/products/{id}": {
+      "patch": {
+        "summary": "管理员编辑平台商品或上下架",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/AdminProduct"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请先登录"
+          },
+          "403": {
+            "description": "没有操作权限"
+          },
+          "409": {
+            "description": "账号或资格状态有变化"
+          },
+          "404": {
+            "description": "平台商品不存在"
+          }
+        },
+        "security": [
+          {
+            "StaffCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminProductUpdate"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "平台商品 ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "staff"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -8990,6 +9562,382 @@
             "type": "string"
           }
         }
+      },
+      "AccountIdentityResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "required": [
+              "data"
+            ],
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": [
+                  "userId",
+                  "status",
+                  "adult",
+                  "onboarded",
+                  "canOrder",
+                  "maskedName",
+                  "maskedIdNumber",
+                  "submittedAt",
+                  "consentVersion",
+                  "verification"
+                ],
+                "properties": {
+                  "userId": {
+                    "type": "string",
+                    "description": "认证会话对应的本人用户 ID。"
+                  },
+                  "status": {
+                    "enum": [
+                      "missing",
+                      "self_declared"
+                    ]
+                  },
+                  "adult": {
+                    "type": "boolean"
+                  },
+                  "onboarded": {
+                    "type": "boolean"
+                  },
+                  "canOrder": {
+                    "type": "boolean"
+                  },
+                  "maskedName": {
+                    "type": "string"
+                  },
+                  "maskedIdNumber": {
+                    "type": "string"
+                  },
+                  "submittedAt": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  },
+                  "consentVersion": {
+                    "type": "string",
+                    "description": "当前处理说明版本。"
+                  },
+                  "verification": {
+                    "const": "not_verified"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PaymentChannel": {
+        "type": "object",
+        "required": [
+          "channel",
+          "enabled",
+          "message"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "wechat",
+              "wechat_h5",
+              "wechat_native",
+              "alipay"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PaymentAttempt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "人民币分"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "wechat",
+              "wechat_h5",
+              "wechat_native",
+              "alipay"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "clientParams": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "仅 pending 时有值。JSAPI 为微信签名参数；H5 为 h5Url 和 expiresAt；Native 为 codeUrl 和 expiresAt。有效期为 Unix 毫秒。"
+          }
+        }
+      },
+      "AccountProfile": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "escort": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "avatar": {
+                    "type": "string",
+                    "description": "方形 JPEG data URL，原始 JPEG 不超过 20 KiB，边长最大 256 px。空字符串用于移除头像。",
+                    "maxLength": 27331
+                  },
+                  "bio": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "avatar",
+                  "bio"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "userId",
+          "nickname",
+          "avatar",
+          "escort"
+        ]
+      },
+      "AccountProfileUpdate": {
+        "type": "object",
+        "properties": {
+          "expectedUserId": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "avatar": {
+            "type": "string",
+            "description": "方形 JPEG data URL，原始 JPEG 不超过 20 KiB，边长最大 256 px。空字符串用于移除头像。",
+            "maxLength": 27331
+          },
+          "escort": {
+            "type": "object",
+            "properties": {
+              "avatar": {
+                "type": "string",
+                "description": "方形 JPEG data URL，原始 JPEG 不超过 20 KiB，边长最大 256 px。空字符串用于移除头像。",
+                "maxLength": 27331
+              },
+              "bio": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "expectedUserId"
+        ],
+        "additionalProperties": false
+      },
+      "EscortProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "gameIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "delta",
+                "valorant",
+                "lol"
+              ]
+            }
+          },
+          "qualifications": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "hourly",
+                "escort"
+              ]
+            }
+          },
+          "qualificationGames": {
+            "type": "object",
+            "properties": {
+              "hourly": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "delta",
+                    "valorant",
+                    "lol"
+                  ]
+                }
+              },
+              "escort": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "delta",
+                    "valorant",
+                    "lol"
+                  ]
+                }
+              }
+            }
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "busy": {
+            "type": "boolean"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string",
+            "description": "相对于 API base 的头像路径，空字符串表示暂无头像"
+          }
+        }
+      },
+      "AdminProduct": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sellerType": {
+            "type": "string",
+            "const": "club"
+          },
+          "sellerName": {
+            "type": "string"
+          },
+          "gameId": {
+            "type": "string",
+            "enum": [
+              "delta",
+              "valorant",
+              "lol"
+            ]
+          },
+          "serviceType": {
+            "type": "string",
+            "enum": [
+              "hourly",
+              "escort"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 100000,
+            "description": "商品单价，单位为分。"
+          },
+          "task": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "护航商品必填；组队商品须为空。"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "integer"
+          }
+        }
+      },
+      "AdminProductUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 100000,
+            "description": "商品单价，单位为分。"
+          },
+          "task": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "护航商品必填；组队商品须为空。"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1
       }
     }
   }

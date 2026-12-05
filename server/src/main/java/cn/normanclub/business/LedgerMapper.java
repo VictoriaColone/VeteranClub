@@ -16,7 +16,7 @@ public interface LedgerMapper {
     @Select("SELECT * FROM payment_attempt WHERE id=#{id} FOR UPDATE") Payment lockPayment(String id);
     @Select("SELECT * FROM payment_attempt WHERE user_id=#{user} AND request_key=#{key}") Payment paymentRequest(String user,String key);
     @Select("SELECT * FROM payment_attempt WHERE order_id=#{id}") List<Payment> payments(String id);
-    @Insert("INSERT INTO payment_attempt(id,order_id,user_id,channel,request_key,amount,currency,status,created_at,updated_at) VALUES(#{id},#{orderId},#{userId},#{channel},#{requestKey},#{amount},#{currency},#{status},#{createdAt},#{updatedAt})") void insertPayment(Payment p);
+    @Insert("INSERT INTO payment_attempt(id,order_id,user_id,channel,request_key,amount,currency,status,client_params,created_at,updated_at) VALUES(#{id},#{orderId},#{userId},#{channel},#{requestKey},#{amount},#{currency},#{status},#{clientParams},#{createdAt},#{updatedAt})") void insertPayment(Payment p);
     @Update("UPDATE payment_attempt SET status=#{status},transaction_id=#{transactionId},merchant_id=#{merchantId},client_params=#{clientParams},updated_at=#{updatedAt} WHERE id=#{id}") void updatePayment(Payment p);
     @Select("SELECT payment_id FROM payment_notification WHERE event_key=#{key}") String notificationPayment(String key);
     @Insert("INSERT INTO payment_notification(event_key,payment_id,received_at) VALUES(#{key},#{payment},#{now})") void notification(String key,String payment,long now);

@@ -14,7 +14,8 @@ public interface AccountClosureMapper {
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{playerId}") void bank(String playerId);
     @Select("SELECT COUNT(*) FROM withdrawal_request WHERE player_id=#{playerId} AND status IN ('pending','approved','processing')") int withdrawals(String playerId);
     @Delete("DELETE FROM login_identity WHERE user_id=#{userId}") void identities(String userId);
-    @Update("UPDATE service_profile SET approved=FALSE,available=FALSE WHERE user_id=#{userId}") void profile(String userId);
+    @Update("UPDATE service_profile SET approved=FALSE,available=FALSE,bio='' WHERE user_id=#{userId}") void profile(String userId);
+    @Delete("DELETE FROM account_avatar WHERE user_id=#{userId}") void avatars(String userId);
     @Delete("DELETE FROM service_qualification WHERE player_id=#{playerId}") void qualifications(String playerId);
     @Update("UPDATE qualification_application SET status='rejected',active_key=NULL,reviewed_at=#{now},review_note='账号已注销' WHERE user_id=#{userId} AND status IN ('pending','assessment')") void applications(String userId,long now);
 }

@@ -1,5 +1,6 @@
 package cn.normanclub.payment;
 
+import cn.normanclub.auth.UserIdentityService;
 import cn.normanclub.auth.WechatLoginService;
 import cn.normanclub.business.CatalogMapper;
 import cn.normanclub.business.OrderMapper;
@@ -38,6 +39,7 @@ class WechatVirtualSandboxServiceTest {
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-27T00:00:00Z"), ZoneOffset.UTC);
     private final WechatVirtualSandboxClient client = mock(WechatVirtualSandboxClient.class);
     private final WechatLoginService login = mock(WechatLoginService.class);
+    private final UserIdentityService identities = mock(UserIdentityService.class);
     private final OrderMapper orders = mock(OrderMapper.class);
     private final CatalogMapper catalog = mock(CatalogMapper.class);
     private final AbuseService abuse = mock(AbuseService.class);
@@ -84,11 +86,17 @@ class WechatVirtualSandboxServiceTest {
     private WechatVirtualSandboxService service() {
         var club = new ClubConfig(env);
         return new WechatVirtualSandboxService(new WechatVirtualSandboxConfig(env, club),
-            client, login, orders, catalog, new Crypto(club), abuse, clock, json);
+            client, login, orders, catalog, new Crypto(club), abuse, clock, json, identities);
     }
 
     private Map<String, Object> prepare(String code, String request) {
         return service.prepare(BUYER, ORDER_ID, Map.of("code", code, "requestId", request));
+    }
+
+    @Test void ineligibleBuyerCannotRequestSandboxPaymentParameters() {
+        doThrow(new ApiException(403,"未达到下单年龄")).when(identities).requireOrdering(BUYER);
+        assertEquals(403,assertThrows(ApiException.class,()->prepare("one-time-code",REQUEST_ID)).status);
+        verifyNoInteractions(login,client);
     }
 
     private Map<String, Object> query() {

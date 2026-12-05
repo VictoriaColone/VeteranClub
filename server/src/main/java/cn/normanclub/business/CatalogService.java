@@ -38,13 +38,95 @@ public class CatalogService {
         if(game!=null)game(game);Map<String,List<Qualification>> q=db.allQualifications().stream().collect(Collectors.groupingBy(v->v.playerId));Set<String> busy=new HashSet<>(orders.busyPlayers());
         return db.profiles().stream().filter(p->actor.staff()||p.approved||p.userId.equals(actor.id())).filter(p->game==null||strings(p.gameIds).contains(game)).map(p->profileView(p,q.getOrDefault(p.id,List.of()),busy.contains(p.id))).toList();
     }
+    @Transactional(readOnly=true) public List<Map<String,Object>> escorts(Actor visitor,String game,String type,String query){
+        String search=query==null||query.isBlank()?null:Inputs.like(query.toLowerCase(Locale.ROOT));
+        return escorts(visitor,null,game,type,search);
+    }
+    @Transactional(readOnly=true) public Map<String,Object> escort(Actor visitor,String id){
+        var profiles=escorts(visitor,Inputs.identifier(id),null,null,null);
+        require(!profiles.isEmpty(),404,"该护航者资料暂不可用");
+        return profiles.getFirst();
+    }
+    private List<Map<String,Object>> escorts(Actor visitor,String id,String game,String type,String search){
+        if(game!=null)game(game);
+        if(type!=null)type(type);
+        var publicProfiles=db.escorts(visitor==null||visitor.staff()?null:visitor.id(),id,game,type,search);
+        if(publicProfiles.isEmpty())return List.of();
+        var qualifications=db.allQualifications().stream().collect(Collectors.groupingBy(v->v.playerId));
+        Set<String> busy=new HashSet<>(orders.busyPlayers());
+        return publicProfiles.stream().map(p->{
+            var directions=qualifications.getOrDefault(p.id,List.of()).stream().collect(Collectors.groupingBy(
+                    q->q.serviceType,LinkedHashMap::new,Collectors.mapping(q->q.gameId,Collectors.toList())));
+            return map("id",p.id,"name",p.name,"gameIds",directions.values().stream().flatMap(List::stream).distinct().toList(),
+                    "qualifications",new ArrayList<>(directions.keySet()),"qualificationGames",directions,
+                    "available",p.available,"busy",busy.contains(p.id),"bio",p.bio,
+                    "avatarUrl",p.hasAvatar?"/v1/catalog/escorts/"+p.id+"/avatar":"");
+        }).toList();
+    }
+    public byte[] escortAvatar(String id){
+        var image=db.escortAvatar(Inputs.identifier(id));
+        require(image!=null&&image.escortJpeg!=null,404,"该护航者暂无公开头像");
+        return image.escortJpeg;
+    }
+
+    /** Order and payment take this lock after locking the official product. */
+    public Profile lockInvitee(String playerId,String buyerId,String type,String game){
+        Profile player=db.lockProfile(Inputs.identifier(playerId));
+        require(player!=null&&!player.userId.equals(buyerId)&&player.available&&qualified(player,type,game)
+                        &&db.activeAccount(player.userId)>0,
+                409,"该护航者当前无法接受此游戏和服务类型的邀请");
+        return player;
+    }
     public List<Product> products(){
-        List<Product> products=db.publicProducts();
-        for(Product product:products){
-            product.sellerName=ClubBrand.catalogSeller(product.sellerName);
-            product.title=ClubBrand.catalogTitle(product.title);
+        return db.publicProducts().stream().map(this::displayProduct).toList();
+    }
+    private Product displayProduct(Product product) {
+        product.sellerName=ClubBrand.catalogSeller(product.sellerName);
+        product.title=ClubBrand.catalogTitle(product.title);
+        return product;
+    }
+    public List<Product> adminProducts(Actor actor) {
+        actor.roles("admin");
+        return db.adminProducts().stream().map(this::displayProduct).toList();
+    }
+    @Transactional public Product updateProduct(Actor actor,String id,Map<String,Object> body) {
+        actor.roles("admin");
+        Inputs in = new Inputs(body,"title","description","price","task","active");
+        require(!body.isEmpty(),400,"请提供需要更新的商品信息");
+        Product product = db.lockProduct(Inputs.identifier(id));
+        require(product != null,404,"官方商品不存在");
+        List<String> changes = new ArrayList<>();
+        if (in.has("title")) {
+            String title = in.text("title",1,40);
+            if (!title.equals(product.title)) changes.add("商品名称");
+            product.title = title;
         }
-        return products;
+        if (in.has("description")) {
+            String description = in.text("description",0,200);
+            if (!description.equals(product.description)) changes.add("商品说明");
+            product.description = description;
+        }
+        if (in.has("price")) {
+            int price = in.integer("price",100,100000);
+            if (price != product.price) changes.add("单价由 " + product.price + " 分改为 " + price + " 分");
+            product.price = price;
+        }
+        if (in.has("task")) {
+            String task = in.text("task",0,200);
+            require("escort".equals(product.serviceType) ? !task.isBlank() : task.isEmpty(),400,"护航商品须填写约定任务，组队商品无需任务");
+            if (!task.equals(product.task)) changes.add("约定任务");
+            product.task = task;
+        }
+        if (in.has("active")) {
+            boolean active = in.bool("active");
+            if (active != product.active) changes.add(active ? "上架" : "下架");
+            product.active = active;
+        }
+        if (!changes.isEmpty()) {
+            db.updateProduct(product);
+            audit.record(actor.name(),"更新官方商品",product.id,String.join("、",changes));
+        }
+        return displayProduct(product);
     }
     public Map<String,Object> applicationView(Application a){return map("id",a.id,"userId",a.userId,"playerId",a.playerId,"name",a.name,"serviceType",a.serviceType,"gameIds",strings(a.gameIds),"introduction",a.introduction,"status",a.status,"score",a.score,"reviewNote",a.reviewNote,"createdAt",a.createdAt,"reviewedAt",a.reviewedAt);}
     public List<Map<String,Object>> applications(Actor a){return db.applications(a.staff(),a.id()).stream().map(this::applicationView).toList();}

@@ -1,4 +1,5 @@
 import type { WechatLoginStatus } from '@stellar/core';
+import {isRecruitmentFlow, readClubFlow, recruitmentUrl, type CheckoutLoginResult, type ClubFlow} from './club-flow';
 
 export function wechatLoginChannel(miniProgram:boolean,userAgent:string):keyof WechatLoginStatus|null {
   if(miniProgram)return 'miniProgram';
@@ -34,14 +35,47 @@ export function wechatOAuthUrl(value:string,siteOrigin:string){
   throw new Error('微信授权地址无效，请联系平台');
 }
 
-export function openWechatOAuth(value:string){
+const checkoutKey='junmao.wechat.checkout';
+const checkoutLifetimeMs=10*60_000;
+type CheckoutStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
+
+export function rememberWechatCheckout(storage:CheckoutStorage, flow:ClubFlow|null, now=Date.now()){
+  storage.removeItem(checkoutKey);
+  if(isRecruitmentFlow(flow)&&flow?.id){
+    storage.setItem(checkoutKey,JSON.stringify({id:flow.id,playerId:flow.playerId,at:now}));
+  }
+}
+
+export function takeWechatCheckout(storage:CheckoutStorage, result:CheckoutLoginResult, now=Date.now()){
+  const raw=storage.getItem(checkoutKey);
+  if(!raw)return null;
+  storage.removeItem(checkoutKey);
+  try{
+    const saved=JSON.parse(raw);
+    if(typeof saved?.id!=='string'||typeof saved.at!=='number'||saved.at>now||now-saved.at>checkoutLifetimeMs)return null;
+    const options:Record<string,string>={kind:'checkout',id:saved.id};
+    if('playerId' in saved){
+      if(typeof saved.playerId!=='string')return null;
+      options.playerId=saved.playerId;
+    }
+    const flow=readClubFlow(options);
+    if(!flow)return null;
+    return recruitmentUrl(flow.id!,flow.playerId,true)+'&wechatLogin='+result;
+  }catch{return null;}
+}
+
+export function openWechatOAuth(value:string,loginCheckout?:ClubFlow|null){
   // #ifdef H5
-  window.location.assign(wechatOAuthUrl(value,window.location.origin));
+  const url=wechatOAuthUrl(value,window.location.origin);
+  if(loginCheckout!==undefined){
+    try{rememberWechatCheckout(window.sessionStorage,loginCheckout);}catch{/* Web storage may be disabled. */}
+  }
+  window.location.assign(url);
   // #endif
 }
 
 export type WechatCallback =
-  | {kind:'login';result:'success'|'unbound'|'error'}
+  | {kind:'login';result:CheckoutLoginResult}
   | {kind:'bind';result:'success'|'conflict'|'error'};
 
 export function readWechatCallback(url:URL):WechatCallback|null{
@@ -71,4 +105,13 @@ export function takeWechatCallback():WechatCallback|null{
   return null;
 }
 
-export const WECHAT_UNBOUND='请先用手机号登录，再到「我的 → 账号安全」绑定微信';
+export function restoreWechatCheckout(callback:WechatCallback|null){
+  // #ifdef H5
+  if(callback?.kind==='login'){
+    try{return takeWechatCheckout(window.sessionStorage,callback.result);}catch{/* Continue with the usual login landing page. */}
+  }
+  // #endif
+  return null;
+}
+
+export const WECHAT_UNBOUND='此微信尚未绑定。请先验证手机号登录，再到「我的 → 账号安全」绑定微信';

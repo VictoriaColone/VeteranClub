@@ -7,6 +7,7 @@ import { acceptanceMode, accountServiceAvailable, api, useIdentity, httpMode, ty
 import SmsLogin from './SmsLogin.vue';
 import GameIcon from './GameIcon.vue';
 import ClubCatalog from './ClubCatalog.vue';
+import CheckoutMemberPicker from './CheckoutMemberPicker.vue';
 import ClubHall from './ClubHall.vue';
 import ClubAccountOverview from './ClubAccountOverview.vue';
 import ClubOrderList from './ClubOrderList.vue';
@@ -14,23 +15,35 @@ import ClubOrderList from './ClubOrderList.vue';
 import WechatVirtualPaymentSandbox from './WechatVirtualPaymentSandbox.vue';
 // #endif
 import {orderIncome} from '../services/order-income';
-import {serviceAvailability,receivingOrders,receivingBlockReason} from '../services/service-availability';
+import {canRecruitMember,escortProducts} from '../services/escort-catalog';
+import type {EscortProfile} from '@stellar/core';
+import {receivingOrders,receivingBlockReason} from '../services/service-availability';
 import {matchesPersonalOrderScope} from '../services/order-scope';
-import type {ClubFlow,ClubFlowKind} from '../services/club-flow';
+import {isRecruitmentFlow,type ClubFlow,type ClubFlowKind} from '../services/club-flow';
+import {useRecruitmentEntry} from '../services/recruitment-entry';
+import {recruitmentEligibility} from '../services/recruitment-eligibility';
+import {useButtonKeys} from '../services/button-keys';
 import {subscribeStatusChanges} from '../services/presence';
 import {receivableHallOrders,type HallScope} from '../services/hall-orders';
 import {assistantOptions} from '../services/assistant-options';
-import {currentWechatLoginChannel,takeWechatCallback,WECHAT_UNBOUND} from '../services/wechat-login';
+import {currentWechatLoginChannel,restoreWechatCheckout,takeWechatCallback,WECHAT_UNBOUND} from '../services/wechat-login';
 import { CLUB_NAME, ApiError, CATALOG_TTL_MS, mobileRefreshResources, refreshDelay, canServe, money, compactMoney, statusLabels, serviceLabels, time, orderMembers, participantEarnings, orderSummary, orderUnits, orderCopies, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, type UserIdentity, type Game, type Player, type Order, type Settlement, type ClubSettings, type ServiceType, type Application, type Product } from '@stellar/core';
 defineOptions({options:{styleIsolation:'apply-shared'}});
+useButtonKeys('.club-nav-control[role="button"]');
 const props=defineProps<{personalView?:'orders';initialStatus?:string;flow?:ClubFlow}>();
 const personalView=props.personalView;
 const flow=props.flow;
+const recruitFlow=isRecruitmentFlow(flow);
 const identity=useIdentity();
+const recruitment=useRecruitmentEntry();
 const wechatCallback=httpMode&&!personalView&&!flow&&typeof window!=='undefined'?takeWechatCallback():null;
+const checkoutAfterWechat=restoreWechatCheckout(wechatCallback);
 watch(()=>identity.session?.userId,(id,previous)=>{
   if(!id&&previous){resetAccountView();if(accountServiceAvailable&&!personalView&&!flow)void load();}
-  else if(id&&id!==previous&&!refreshing.value)void load();
+  else if(id&&id!==previous){
+    if(previous&&recruitFlow)resetAccountView();
+    if(previous||!refreshing.value)void load();
+  }
 });
 const platformLayout=ref(getPlatformLayout());
 const webViewport=ref<{height:number;width:number;top:number;left:number}|null>(null);
@@ -53,20 +66,24 @@ const serviceType=ref<ServiceType>('hourly'),search=ref(''),statusFilter=ref('al
 const workerView=computed(()=>identity.workspace==='worker');
 const activeMobileView=computed(()=>{
   if(personalView)return 'orders';
-  if(flow)return flow.kind==='checkout'?'home':flow.kind==='onboarding'?'me':'orders';
+  if(flow)return recruitFlow?'home':flow.kind==='onboarding'?'me':'orders';
   return tab.value==='home'&&workerView.value?'hall':tab.value;
 });
 const games=ref<Game[]>([]),players=ref<Player[]>([]),orders=ref<Order[]>([]),hall=ref<Order[]>([]),settlements=ref<Settlement[]>([]),settings=ref<ClubSettings|null>(null),applications=ref<Application[]>([]);
 const products=ref<Product[]>([]),selectedProduct=ref<Product|null>(null);
+const selectedEscort=ref<EscortProfile|null>(null);
+const memberPicker=ref<InstanceType<typeof CheckoutMemberPicker>>();
+const catalogComponent=ref<InstanceType<typeof ClubCatalog>>();
 const userIdentity=ref<UserIdentity|null>(null);
 const isOpenGame=(gameId:string)=>!isWeixinMiniProgram||gameId==='delta';
 const availableGames=computed(()=>games.value.filter(game=>isOpenGame(game.id)));
 const hallScope=ref<HallScope>('public');
 const loading=ref(true),refreshing=ref(false),busy=ref(false),error=ref('');
 const wechatNotice=computed(()=>{
-  if(wechatCallback?.kind==='login'){
-    if(wechatCallback.result==='unbound')return WECHAT_UNBOUND;
-    if(wechatCallback.result==='error')return '微信登录失败，请重试或使用手机号登录';
+  const login=flow?.wechatLogin ?? (wechatCallback?.kind==='login'?wechatCallback.result:undefined);
+  if(login){
+    if(login==='unbound')return WECHAT_UNBOUND;
+    if(login==='error')return '微信登录失败，请重试或使用手机号登录';
     return loading.value?'正在恢复微信登录…':'微信登录未完成，请重试或使用手机号登录';
   }
   return wechatCallback?.kind==='bind'?'请登录并在账号安全中查看微信绑定状态':'';
@@ -74,8 +91,9 @@ const wechatNotice=computed(()=>{
 type Sheet='identity-required'|'checkout'|'pay'|'order'|'refund'|'finish'|'help'|'apply'|'assistants'|'onboarding';
 const sheet=ref<Sheet|null>(null),selectedOrder=ref<Order|null>(null);
 const flowTitles:Record<Sheet,string>={'identity-required':'下单资格',checkout:'确认招募',pay:'订单支付',order:'订单详情',
-  refund:'申请售后',finish:'提交履约记录',help:'帮助与客服',apply:'申请入驻',assistants:'添加副手',onboarding:'打手入驻'};
-const pageTitle=computed(()=>flow?flowTitles[sheet.value??flow.kind]:personalView?
+  refund:'申请售后',finish:'提交履约记录',help:'帮助与客服',apply:'申请入驻',assistants:'添加副手',onboarding:'护航入驻'};
+const pageTitle=computed(()=>recruitFlow?(sheet.value==='checkout'?'确认招募':identity.session?'招募资格':'登录后招募'):
+  flow&&flow.kind!=='recruit-entry'?flowTitles[sheet.value??flow.kind]:personalView?
   (workerView.value?'我的接单':'我的订单'):tab.value==='me'?'我的':settings.value?.name||CLUB_NAME);
 const contentScrollTop=ref(0);
 let lastContentScrollTop=0;
@@ -93,11 +111,10 @@ const canReceiveOrders=computed(()=>{
   return !!profile&&availableGames.value.some(game=>canServe(profile,'hourly',game.id)||canServe(profile,'escort',game.id));
 });
 const receiving=computed(()=>receivingOrders(me.value));
-const currentAvailability=computed(()=>serviceAvailability(me.value));
 const canOpenWorkerView=computed(()=>canReceiveOrders.value||orders.value.some(order=>
   matchesPersonalOrderScope(order,'assigned',identity.session?.userId,me.value?.id)));
 watch(canOpenWorkerView,allowed=>{if(!allowed)identity.workspace='buyer';});
-const displayProducts=computed(()=>products.value.filter(p=>isOpenGame(p.gameId)&&p.serviceType===serviceType.value&&(selectedGame.value==='all'||p.gameId===selectedGame.value)&&[p.title,p.sellerName,gameName(p.gameId),p.description].join(' ').toLowerCase().includes(search.value.toLowerCase())));
+const displayProducts=computed(()=>products.value.filter(p=>p.active&&isOpenGame(p.gameId)&&p.serviceType===serviceType.value&&(selectedGame.value==='all'||p.gameId===selectedGame.value)&&[p.title,p.sellerName,gameName(p.gameId),p.description].join(' ').toLowerCase().includes(search.value.toLowerCase())));
 const displayHall=computed(()=>receivableHallOrders(hallScope.value==='public'?hall.value:orders.value,hallScope.value,me.value,identity.session?.userId).filter(order=>isOpenGame(order.gameId)));
 const roleOrders=computed(()=>orders.value.filter(order=>
   matchesPersonalOrderScope(order,workerView.value?'assigned':'created',identity.session?.userId,me.value?.id)));
@@ -142,17 +159,48 @@ const countdown=(o:Order)=>{const m=Math.ceil(remaining(o)/60000);return m>0?`�
 function notify(message:string){toast.value=message;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.value='',3200);}
 async function run(job:()=>Promise<void>){if(busy.value)return;busy.value=true;try{await job();}catch(e){notify(e instanceof Error?e.message:'操作失败，请重试');}finally{busy.value=false;}}
 let catalogLoadedAt=0,loadedUserId='',refreshAgain=false,refreshVisibleAgain=false,flowReady=false;
+let refreshCatalogAgain=false;
+let loadInFlight:Promise<void>|undefined;
 const guestHome=computed(()=>accountServiceAvailable&&!identity.session&&!personalView&&!flow);
+const profileOwner=computed(()=>!personalView&&!flow&&tab.value==='me'?identity.session?.userId:undefined);
+function refreshDisplayedProfile(){if(profileOwner.value)void identity.refreshProfile().catch(()=>{});}
+watch(profileOwner,refreshDisplayedProfile,{immediate:true});
 const icpBeian=computed(()=>settings.value?.icpBeian||(import.meta.env.VITE_ICP_BEIAN||'').trim());
-async function load(silent=false,visibleOnly=false){
-  if(refreshing.value){if(!visibleOnly)refreshAgain=true;else refreshVisibleAgain=true;return;}
+const canPullRefresh=computed(()=>!personalView&&!flow&&tab.value==='home'&&accountServiceAvailable);
+const pullRefreshing=ref(false);
+async function refreshHome(){
+  if(!canPullRefresh.value||pullRefreshing.value)return;
+  pullRefreshing.value=true;
+  try{await Promise.all([load(true,true,true),catalogComponent.value?.refreshEscorts()]);}finally{pullRefreshing.value=false;}
+}
+function load(silent=false,visibleOnly=false,forceCatalog=false):Promise<void>{
+  if(loadInFlight){
+    if(visibleOnly)refreshVisibleAgain=true;else refreshAgain=true;
+    if(forceCatalog)refreshCatalogAgain=true;
+    return loadInFlight;
+  }
+  refreshing.value=true;
+  loadInFlight=Promise.resolve().then(async()=>{
+    try{
+      await loadOnce(silent,visibleOnly,forceCatalog);
+      while(refreshAgain||refreshVisibleAgain){
+        const visible=!refreshAgain,force=refreshCatalogAgain;
+        refreshAgain=false;refreshVisibleAgain=false;refreshCatalogAgain=false;
+        await loadOnce(true,visible,force);
+      }
+    }finally{refreshing.value=false;loadInFlight=undefined;}
+  });
+  return loadInFlight;
+}
+async function loadOnce(silent:boolean,visibleOnly:boolean,forceCatalog:boolean){
   if(!accountServiceAvailable){loading.value=false;return;}
   if(silent&&!identity.session&&!guestHome.value)return;
-  refreshing.value=true;if(!silent)loading.value=true;let requestSession:typeof identity.session=null;
+  if(!silent)loading.value=true;let requestSession:typeof identity.session=null;
+  const refreshCatalog=forceCatalog||!catalogLoadedAt||!silent||Date.now()-catalogLoadedAt>=CATALOG_TTL_MS;
   try{
     if(!identity.session&&!silent)await identity.restore();
     if(!identity.session){
-      if(guestHome.value&&(!catalogLoadedAt||!silent||Date.now()-catalogLoadedAt>=CATALOG_TTL_MS)){
+      if(guestHome.value&&refreshCatalog){
         const [latestGames,latestSettings,latestProducts]=await Promise.all([api.games(),api.settings(),api.products()]);
         if(!identity.session){
           games.value=latestGames;settings.value=latestSettings;products.value=latestProducts;
@@ -167,14 +215,13 @@ async function load(silent=false,visibleOnly=false){
     const resources=mobileRefreshResources(activeMobileView.value,sheet.value,canReceiveOrders.value,!visibleOnly);
     const updates:Promise<()=>void>[]=[];
     const request=<T,>(promise:Promise<T>,apply:(value:T)=>void)=>updates.push(promise.then(value=>()=>apply(value)));
-    const refreshCatalog=!catalogLoadedAt||!silent||Date.now()-catalogLoadedAt>=CATALOG_TTL_MS;
     if(refreshCatalog){request(api.games(),value=>games.value=value);request(api.settings(),value=>settings.value=value);}
     if(resources.includes('players'))request(api.players(),value=>players.value=value);
     if(resources.includes('orders'))request(api.orders(),value=>orders.value=value);
     if(resources.includes('wallet'))request(api.wallet(),value=>settlements.value=value.settlements);
     if(resources.includes('applications'))request(api.applications(),value=>applications.value=value);
     if(resources.includes('products'))request(api.products(),value=>products.value=value);
-    if(!userIdentity.value||tab.value==='me')request(api.userIdentity(),value=>userIdentity.value=value);
+    if(!userIdentity.value||tab.value==='me')request(readAccountIdentity(userId),value=>userIdentity.value=value);
     const apply=await Promise.all(updates);
     if(identity.session!==requestSession)return;
     apply.forEach(update=>update());if(refreshCatalog)catalogLoadedAt=Date.now();
@@ -208,11 +255,11 @@ async function load(silent=false,visibleOnly=false){
     if(requestSession&&identity.session!==requestSession)return;
     if(e instanceof ApiError&&e.code===401){identity.clear();return;}
     error.value=e instanceof Error?e.message:'加载失败';
-  }finally{loading.value=false;refreshing.value=false;if(refreshAgain||refreshVisibleAgain){const visible=!refreshAgain;refreshAgain=false;refreshVisibleAgain=false;void load(true,visible);}}
+  }finally{loading.value=false;}
 }
 const refundFrozen=(o:Order)=>['pending','processing'].includes(o.refundStatus);
 function resetAccountView(){
-  sheet.value=null;selectedOrder.value=null;selectedProduct.value=null;userIdentity.value=null;
+  sheet.value=null;selectedOrder.value=null;selectedProduct.value=null;selectedEscort.value=null;userIdentity.value=null;
   orders.value=[];hall.value=[];players.value=[];settlements.value=[];applications.value=[];products.value=[];
   loadedUserId='';catalogLoadedAt=0;flowReady=false;contactPhone.value='';contactWechat.value='';
   statusFilter.value='all';tab.value='home';
@@ -234,12 +281,27 @@ async function prefillRegistrationPhone(){
     if(attempt===checkoutAttempt&&sheet.value==='checkout'&&identity.session?.userId===userId&&contact.userId===userId&&!contactPhoneTouched.value)contactPhone.value=contact.phone;
   }catch{/* Keep manual entry available if the account has no number or the request fails. */}
 }
-async function checkOrdering(){
-  const userId=identity.session?.userId;const status=await api.userIdentity();if(identity.session?.userId!==userId)return false;
-  userIdentity.value=status;if(!status.canOrder){sheet.value='identity-required';return false;}return true;
+async function readAccountIdentity(userId:string){
+  const status=await api.userIdentity();
+  if(status.userId&&status.userId!==userId){
+    if(identity.session?.userId===userId){
+      userIdentity.value=null;
+      await identity.restore();
+    }
+    throw new Error('登录账号已变化，请重新打开页面');
+  }
+  return status;
 }
-async function prepareCheckout(item:Product){
-  if(!await checkOrdering())return;
+async function checkOrdering(){
+  const userId=identity.session?.userId;if(!userId)return false;
+  const status=await readAccountIdentity(userId);if(identity.session?.userId!==userId)return false;
+  const result=recruitmentEligibility(status,userId);
+  if(result==='changed')throw new Error('登录账号已变化，请重新打开页面');
+  userIdentity.value=status;
+  if(result!=='eligible'){sheet.value='identity-required';return false;}
+  return true;
+}
+function prepareCheckout(item:Product){
   selectedProduct.value=item;
   checkoutType.value=item.serviceType;checkoutGame.value=item.gameId;region.value=games.value.find(g=>g.id===item.gameId)?.regions[0]||'';
   quantity.value=1;copies.value=1;contactPhone.value='';contactWechat.value='';note.value='';contactPhoneTouched.value=false;agreed.value=true;sheet.value='checkout';
@@ -247,10 +309,21 @@ async function prepareCheckout(item:Product){
 }
 async function initializeFlow(){
   if(!flow)return;
-  if(flow.kind==='checkout'){
+  if(recruitFlow){
+    selectedEscort.value=null;
+    if(!await checkOrdering())return;
     const item=products.value.find(product=>product.id===flow.id);
     if(!item?.active||!isOpenGame(item.gameId))throw new Error('商品已下架或不存在');
-    await prepareCheckout(item);
+    if(flow.playerId){
+      const session=identity.session;
+      const member=await api.escort(flow.playerId);
+      if(session!==identity.session)return;
+      if(member.id!==flow.playerId || member.id===session?.playerId || !member.available || !escortProducts(member,[item],item.gameId,item.serviceType).length){
+        throw new Error('该成员暂时无法接受此服务的指定招募，请返回重新选择');
+      }
+      selectedEscort.value=member;
+    }
+    prepareCheckout(item);
   }else if(flow.kind==='order'||flow.kind==='pay'){
     const session=identity.session;
     const order=await api.order(flow.id!);
@@ -258,24 +331,29 @@ async function initializeFlow(){
     selectedOrder.value=order;
     sheet.value=flow.kind==='pay'&&isMine(order)&&order.status==='unpaid'?'pay':
       flow.assistants&&canEditTeam(order)?'assistants':'order';
-  }else sheet.value=flow.kind;
+  }else if(flow.kind==='onboarding'||flow.kind==='help')sheet.value=flow.kind;
 }
 function openFlow(kind:ClubFlowKind,id?:string,part?:'assistants',replace=false){
   const url='/pages/flow/index?kind='+kind+(id?'&id='+encodeURIComponent(id):'')+(part?'&part='+part:'');
   if(replace)uni.redirectTo({url,fail:()=>uni.reLaunch({url})});
   else uni.navigateTo({url});
 }
-function book(item:Product){
-  if(busy.value)return;
+async function book(item:Product){
+  if(busy.value||recruitment.checking.value)return;
   if(!item.active||!isOpenGame(item.gameId)){notify('商品已下架或不存在');return;}
-  openFlow('checkout',item.id);
+  try{await recruitment.enter(item.id);}
+  catch(cause){notify(cause instanceof Error?cause.message:'暂时无法确认招募资格，请重试');}
 }
 async function createOrder(){await run(async()=>{
   const product=selectedProduct.value;if(!product||!isOpenGame(product.gameId))return;
   if(!agreed.value){notify('请先确认服务说明');return;}
   if(!validContactPhone(contactPhone.value)){notify('请填写有效联系电话（手机或座机）');return;}
   if(!await checkOrdering())return;
-  const order=await api.createOrder({productId:product.id,serviceType:product.serviceType,gameId:product.gameId,region:region.value,quantity:product.serviceType==='escort'?1:quantity.value,copies:product.serviceType==='escort'?copies.value:1,contactPhone:contactPhone.value.trim(),contactWechat:contactWechat.value.trim(),note:note.value});
+  const member=selectedEscort.value;
+  if(member&&(memberPicker.value?.unavailable||!canRecruitMember(member,product,identity.session?.playerId))){
+    throw new Error('所选成员当前不可选，请更换成员或选择公开招募');
+  }
+  const order=await api.createOrder({productId:product.id,...(member?{playerId:member.id}:{}),serviceType:product.serviceType,gameId:product.gameId,region:region.value,quantity:product.serviceType==='escort'?1:quantity.value,copies:product.serviceType==='escort'?copies.value:1,contactPhone:contactPhone.value.trim(),contactWechat:contactWechat.value.trim(),note:note.value});
   selectedProduct.value=null;
   openFlow('pay',order.id,undefined,true);
 });}
@@ -334,10 +412,11 @@ function backToProfile(){uni.navigateBack({fail:()=>uni.reLaunch({url:'/pages/in
 function browse(){uni.reLaunch({url:'/pages/index/index'});}
 function openOnboarding(){if(flow)sheet.value='onboarding';else openFlow('onboarding');}
 function openRealName(){
-  if(flow?.kind==='checkout')flowReady=false;
+  if(recruitFlow)flowReady=false;
   uni.navigateTo({url:'/pages/account/identity'});
 }
 function openAccountSecurity(){uni.navigateTo({url:'/pages/account/security'});}
+function openAccountProfile(){uni.navigateTo({url:'/pages/account/profile'});}
 const tabs=[{id:'home',label:'首页',icon:'home'},{id:'me',label:'我的',icon:'person'}] as const;
 let mounted=false,appVisible=true;
 let stopPresence:(()=>void)|undefined,presenceLoading=false,presenceAgain=false;
@@ -371,14 +450,19 @@ function showPage(){
   appVisible=true;
   resizePage();
   now.value=Date.now();
-  if(mounted)void load(true,true);
+  if(mounted){void load(true,true);refreshDisplayedProfile();}
   startTimers();
 }
 function hidePage(){appVisible=false;stopTimers();}
 function sharePage(){return {title:(settings.value?.name||CLUB_NAME)+' · 好游戏，一起出发',path:'/pages/index/index'};}
 defineExpose({handleBack,showPage,hidePage,resizePage,sharePage});
 onMounted(async()=>{
-  listenWebViewport(true);mounted=true;startTimers();await load();
+  listenWebViewport(true);mounted=true;startTimers();
+  if(checkoutAfterWechat){
+    try{await uni.reLaunch({url:checkoutAfterWechat});return;}catch{/* Handle the callback on the current page. */}
+  }
+  await load();
+  if(wechatCallback&&!identity.session)navigate('me');
   if(wechatCallback?.kind==='bind'&&identity.session){
     navigate('me');
     if(wechatCallback.result==='success'){
@@ -405,7 +489,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
           <view class="club-nav-spacer"/>
         </view>
         <scroll-view scroll-y class="login-scroll">
-          <SmsLogin :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>
+          <SmsLogin :checkout="recruitFlow?flow:undefined" :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>
         </scroll-view>
       </template>
       <template v-else>
@@ -418,14 +502,26 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
           <button v-if="personalView" hover-class="club-pressed" class="club-nav-control" aria-label="刷新订单" :disabled="refreshing" @tap="load(true)">
             <uni-icons type="refresh" :size="20" color="#a2aaba"/>
           </button>
+          <button v-else-if="canPullRefresh" hover-class="club-pressed" class="club-nav-control" role="button" tabindex="0"
+            :aria-label="workerView?'刷新接单大厅':'刷新首页'" :aria-busy="pullRefreshing" :disabled="loading||pullRefreshing"
+            @tap="refreshHome">
+            <uni-icons type="refresh" :size="20" color="#a2aaba"/>
+          </button>
           <view v-else class="club-nav-spacer"/>
         </view>
 
-        <scroll-view class="page-scroll club-scroll" scroll-y :scroll-top="contentScrollTop" :show-scrollbar="false" @scroll="trackContentScroll">
+        <scroll-view :key="activeMobileView" class="page-scroll club-scroll" scroll-y :scroll-top="contentScrollTop" :show-scrollbar="false"
+          :refresher-enabled="canPullRefresh" :refresher-triggered="canPullRefresh&&pullRefreshing"
+          refresher-background="#191d26" refresher-default-style="white" @refresherrefresh="refreshHome" @scroll="trackContentScroll">
           <view v-if="error" class="error-box">{{error}}<button hover-class="club-pressed" @tap="load()">重新加载</button></view>
           <view v-if="loading" class="loading"><view class="loading-ring"/>正在加载…</view>
           <view v-else-if="flow" class="club-flow" :class="'club-flow-'+(sheet||flow.kind)">
-            <view v-if="sheet==='identity-required'" class="sheet-content flow-section"><view class="sheet-title">{{userIdentity?.status==='self_declared'?'未成年人暂不能下单':'请先完成实名认证'}}</view><view class="sheet-sub">{{userIdentity?.status==='self_declared'?'根据填写的证件信息，您未满18周岁且尚未入驻，暂不能下单。如信息有误，请联系平台客服。':'未完成年龄登记且尚未入驻，暂不能下单。请到“我的”填写姓名和身份证号，平台将根据填写的信息判断年龄。'}}</view><button hover-class="club-pressed" class="primary full" @tap="openRealName">去我的实名认证</button><button hover-class="club-pressed" class="secondary full" @tap="leaveScreen">返回</button></view>
+            <view v-if="sheet==='identity-required'" class="sheet-content flow-section">
+              <view class="sheet-title">{{userIdentity?.status==='self_declared'&&!userIdentity.adult?'未满 18 周岁，暂不能发起招募':'请先完成实名认证'}}</view>
+              <view class="sheet-sub">完成实名认证且年满 18 周岁后可发起招募。</view>
+              <button v-if="userIdentity?.status==='missing'" hover-class="club-pressed" class="primary full" @tap="openRealName">去实名认证</button>
+              <button hover-class="club-pressed" class="secondary full" @tap="leaveScreen">返回</button>
+            </view>
             <view v-else-if="sheet==='onboarding'" class="sheet-content flow-section onboarding-sheet"><view class="qualification-explainer">按游戏分别申请组队、护航入驻，通过对应考核后即可接单。</view>
             <view v-for="g in availableGames" :key="g.id" class="qualification-game"><view class="qualification-game-title"><GameIcon :game-id="g.id" :size="22"/><text>{{g.name}}</text><text>独立考核</text></view><view class="qualification-directions">
               <view v-for="type in (['hourly','escort'] as ServiceType[])" :key="type" class="qualification-cell" :class="{certified:gameQualified(type,g.id)}"><view class="qualification-cell-heading">{{type==='escort'?'护航入驻':'组队入驻'}}</view><text class="qualification-state">{{qualificationState(type,g.id)}}</text>
@@ -443,9 +539,11 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                     <view class="flow-service-name">{{selectedProduct.title}}</view>
                     <text>{{gameName(selectedProduct.gameId)}} · {{checkoutType==='hourly'?'时长组队':'任务护航'}}</text>
                   </view>
-                  <text class="flow-status">公开招募</text>
+                  <text class="flow-status">{{selectedEscort?'指定招募':'公开招募'}}</text>
                 </view>
               </view>
+              <CheckoutMemberPicker ref="memberPicker" :product="selectedProduct" :selected="selectedEscort"
+                :disabled="busy" @select="selectedEscort=$event"/>
               <view class="flow-card">
                 <view class="flow-card-title">游戏安排</view>
                 <view class="checkout-option-row"><text class="checkout-label">游戏区服</text>
@@ -494,7 +592,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                   <view v-if="isWeixinMiniProgram" class="flow-meta">小程序正式支付暂未开放。</view>
                   <template v-else>
                     <view class="flow-meta">待付款订单保留 10 分钟。支付结果以服务端确认为准。</view>
-                    <button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="requestPayment">微信支付</button>
+                    <button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="requestPayment">进入收银台</button>
                   </template>
                 </template>
                 <template v-else-if="acceptanceMode">
@@ -612,15 +710,16 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
             :worker="workerView" :income-by-id="orderIncomeById" :owner-id="identity.session.userId" :player-id="me?.id" :busy="busy"
             @filter="selectStatus" @open="openOrder" @pay="payOrder" @assistants="openAssistants" @browse="browse"/>
           <SmsLogin v-else-if="tab==='me'&&!identity.session" :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>
-          <ClubAccountOverview v-else-if="tab==='me'&&identity.session" :name="identity.session.name" :subtitle="me?.subtitle||''"
-            :role="identity.workspace" :can-work="canOpenWorkerView" :availability="canReceiveOrders?currentAvailability.profileLabel:undefined"
+          <ClubAccountOverview v-else-if="tab==='me'&&identity.session" :name="identity.profile?.nickname||identity.session.name"
+            :avatar="workerView&&identity.profile?.escort?identity.profile.escort.avatar:identity.profile?.avatar" :bio="identity.profile?.escort?.bio"
+            :role="identity.workspace" :can-work="canOpenWorkerView"
             :shortcuts="orderShortcuts" :wallet-visible="canOpenWorkerView||settlements.length>0"
             :identity-status="userIdentity?.status==='self_declared'?'已提交':'未填写'" :busy="busy"
             @select-role="selectWorkspace" @open-orders="openOrders" @onboarding="openOnboarding" @wallet="openWallet"
-            @identity="openRealName" @security="openAccountSecurity" @help="openFlow('help')" @logout="logout"/>
+            @identity="openRealName" @security="openAccountSecurity" @edit-profile="openAccountProfile" @help="openFlow('help')" @logout="logout"/>
           <ClubHall v-else-if="workerView&&identity.session" :scope="hallScope" :orders="displayHall" :receiving="receiving" :busy="busy"
             :unavailable-reason="receivingBlockReason(me)||undefined" @select-scope="hallScope=$event" @accept="action('accept',$event)"/>
-          <ClubCatalog v-else :service-type="serviceType" :game-id="selectedGame" :search="search" :games="availableGames"
+          <ClubCatalog v-else ref="catalogComponent" :guest="guestHome" @account="navigate('me')" :service-type="serviceType" :game-id="selectedGame" :search="search" :games="availableGames"
             :products="displayProducts" :mini-program="isWeixinMiniProgram" :icp-beian="icpBeian" @service="serviceType=$event" @game="selectedGame=$event"
             @search="search=$event" @book="book"/>
           </view>

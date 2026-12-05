@@ -56,7 +56,7 @@ class ServerIntegrationTest {
         final AtomicLong now=new AtomicLong(Instant.parse("2026-10-25T01:00:00Z").toEpochMilli());
         public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId zone){return this;}public Instant instant(){return Instant.ofEpochMilli(now.get());}void advance(long millis){now.addAndGet(millis);}
     }
-    static class RecordingSms implements SmsSender {final Map<String,String> codes=new ConcurrentHashMap<>();public void send(String phone,String code){codes.put(phone,code);}}
+    static class RecordingSms implements SmsSender {final Map<String,String> codes=new ConcurrentHashMap<>();public void send(String phone,String code,String purpose){codes.put(phone,code);}}
     static class StubGateway implements PaymentGateway {
         final Map<String,Status> queryResults=new ConcurrentHashMap<>(),closeResults=new ConcurrentHashMap<>();
         VerifiedPayment notification;
@@ -77,6 +77,8 @@ class ServerIntegrationTest {
     @Autowired cn.normanclub.wallet.WalletService wallets;
     @Autowired cn.normanclub.wallet.WalletMapper walletDb;
     @Autowired StubGateway gateway;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean(name="wechatGateway")
+    PaymentGateway webGateway;
     @LocalServerPort int port;
     final Actor operator=new Actor("integration-operator","测试管理员","admin",null,"","staff",false);
     record User(Actor actor,String token,String phone) { }
@@ -100,9 +102,106 @@ class ServerIntegrationTest {
     Map<String,String> cookieHeaders(HttpResponse<String> login,boolean csrf){
         Map<String,String> headers=new HashMap<>();headers.put("X-Session-Audience","staff");StringJoiner cookies=new StringJoiner("; ");for(String value:login.headers().allValues("set-cookie")){String pair=value.split(";",2)[0];cookies.add(pair);if(csrf&&pair.startsWith("norman-staff-csrf="))headers.put("X-CSRF-Token",pair.substring("norman-staff-csrf=".length()));}headers.put("Cookie",cookies.toString());return headers;
     }
+    @Test void switchingWebProductsRequiresConfirmedClosureAndCannotExposePrivatePrepayData() {
+        var buyer = user();
+        var a = buyer.actor;
+        var web = new Actor(a.id(),a.name(),a.role(),a.playerId(),a.tokenHash(),a.audience(),false);
+        var order = create(buyer,"escort",235);
+        org.mockito.Mockito.doReturn(true).when(webGateway).configured();
+        org.mockito.Mockito.doReturn(null).when(webGateway).checkoutUnavailableReason(org.mockito.ArgumentMatchers.anyString());
+        org.mockito.Mockito.doReturn(Map.of("h5Url","https://wx.tenpay.com/test","expiresAt",order.expiresAt))
+                .when(webGateway).create(org.mockito.ArgumentMatchers.any());
+        var first = payments.create(web,order.id,map("channel","wechat_h5"),unique(),"192.0.2.7");
+        String id = (String)first.get("id");
+        assertFalse(first.containsKey("clientParams"));
+        assertFalse(payments.get(web,id).containsKey("clientParams"));
+        assertTrue(ledgerDb.payment(id).clientParams.contains("192.0.2.7"));
+        assertThrows(ApiException.class, () -> payments.closeAttempt(web,id));
+        payments.prepare(id);
+        assertFalse(ledgerDb.payment(id).clientParams.contains("192.0.2.7"));
+        assertFalse(payments.get(operator,id).containsKey("clientParams"));
+        assertThrows(ApiException.class, () -> payments.create(web,order.id,map("channel","wechat_native"),unique()));
+        org.mockito.Mockito.doReturn(new PaymentGateway.Status("pending",null)).when(webGateway).query(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.doThrow(new ApiException(503,"待确认")).when(webGateway).close(org.mockito.ArgumentMatchers.any());
+        assertThrows(ApiException.class, () -> payments.closeAttempt(web,id));
+        assertEquals("pending",ledgerDb.payment(id).status);
+        org.mockito.Mockito.doReturn(new PaymentGateway.Status("closed",null)).when(webGateway).close(org.mockito.ArgumentMatchers.any());
+        assertEquals("closed",payments.closeAttempt(web,id).get("status"));
+        assertNull(ledgerDb.payment(id).clientParams);
+        String next = (String)payments.create(web,order.id,map("channel","wechat_native"),unique()).get("id");
+        org.mockito.Mockito.doReturn("fixture-merchant").when(webGateway).merchantId();
+        var wrong = new PaymentGateway.VerifiedPayment("wechat_h5",next,"fixture-"+next,"fixture-merchant",235,"CNY","wrong-"+next);
+        assertThrows(ApiException.class, () -> payments.acceptVerified(wrong));
+        var success = new PaymentGateway.VerifiedPayment("wechat_native",next,"fixture-"+next,"fixture-merchant",235,"CNY","paid-"+next);
+        org.mockito.Mockito.doReturn(success).when(webGateway).verify(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+        payments.notify("wechat",Map.of(),new byte[]{1});
+        payments.notify("wechat",Map.of(),new byte[]{1});
+        assertEquals(next,orderDb.order(order.id).paymentId);
+        assertEquals("paid",ledgerDb.payment(next).status);
+        assertNull(ledgerDb.payment(next).clientParams);
+    }
+    @Test void adminEditsAndDelistsOfficialProductWithoutChangingExistingOrder() throws Exception {
+        User buyer=user();
+        Order original=create(buyer,"escort",2500);
+        String id=original.productId, list="/v1/admin/products", route=list+"/"+id;
+        assertEquals(401,request("GET",list,null,Map.of()).statusCode());
+        assertEquals(403,request("GET",list,null,bearer(buyer)).statusCode());
+        for(String role:List.of("finance","customer_service")){
+            var restricted=new Actor("staff-"+role,"员工",role,null,"","staff",false);
+            assertEquals(403,assertThrows(ApiException.class,()->catalog.adminProducts(restricted)).status);
+            assertEquals(403,assertThrows(ApiException.class,()->catalog.updateProduct(restricted,id,map("active",false))).status);
+        }
+        var login=request("POST","/v1/auth/staff/login",map("username",staffAccount("admin"),"password",PASSWORD),Map.of());
+        var headers=cookieHeaders(login,true);
+        assertEquals(403,request("PATCH",route,map("active",false),cookieHeaders(login,false)).statusCode());
+        var change=map("title","新的护航服务","description","当期可预订","task","完成新任务","price",3500,"active",false);
+        assertEquals(200,request("PATCH",route,change,headers).statusCode());
+        assertEquals(200,request("PATCH",route,change,headers).statusCode());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE target=? AND action='更新官方商品'",Integer.class,id));
+        assertFalse(profiles.product(id).active);
+        assertTrue(catalog.products().stream().noneMatch(p->p.id.equals(id)));
+        assertTrue(data(request("GET",list,null,headers)).toString().contains(id));
+        var input=map("productId",id,"serviceType","escort","gameId","delta","region","国服","quantity",1,"contactPhone","13800000000");
+        assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,input,unique())).status);
+        assertEquals(400,request("PATCH",route,map("price",99,"active",true),headers).statusCode());
+        assertEquals(400,request("PATCH",route,map("task"," "),headers).statusCode());
+        assertEquals(400,request("PATCH",route,map("gameId","lol"),headers).statusCode());
+        assertFalse(profiles.product(id).active);
+        assertEquals(200,request("PATCH",route,map("active",true),headers).statusCode());
+        Order updated=orderDb.order((String)orders.create(buyer.actor,input,unique()).get("id"));
+        assertEquals(3500,updated.unitPrice);assertEquals("新的护航服务",updated.productTitle);assertEquals("完成新任务",updated.task);
+        Order history=orderDb.order(original.id);
+        assertEquals(2500,history.amount);assertEquals(original.productTitle,history.productTitle);assertEquals(original.task,history.task);
+    }
+
     @Test void smsCreatesUnqualifiedUserAndCodeIsSingleUse(){
         User u=user();Profile p=profiles.byUser(u.actor.id());assertFalse(p.approved);assertTrue(profiles.qualifications(p.id).isEmpty());assertThrows(ApiException.class,()->auth.smsLogin(u.phone,sms.codes.get(u.phone),"192.0.2.1",true));
         AuthMapper.Identity id=authDb.phone(crypto.digest("phone:"+u.phone));assertFalse(id.subjectCipher.contains(u.phone));assertEquals(u.phone,crypto.decrypt(id.subjectCipher));assertEquals(u.phone.substring(0,3)+"****"+u.phone.substring(7),id.maskedValue);
+    }
+    @Test void smsRegistrationCodeRejectsOtherPurposesAndOnlyOneConcurrentRegistrationSucceeds() throws Exception {
+        String phone = phone(), ip = "192.0.2.189";
+        auth.sendCode(phone, ip, "register");
+        String code = sms.codes.get(phone);
+        assertEquals(401, assertThrows(ApiException.class, () -> auth.verifyPhoneLoginSms(phone, code, ip)).status);
+
+        var start = new CountDownLatch(1);
+        Callable<Integer> register = () -> {
+            start.await();
+            try {
+                auth.smsRegister(phone, code, PASSWORD, ip, false);
+                return 200;
+            } catch (ApiException ex) {
+                return ex.status;
+            }
+        };
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(register);
+            var second = workers.submit(register);
+            start.countDown();
+            var results = new ArrayList<>(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)));
+            Collections.sort(results);
+            assertEquals(List.of(200, 401), results);
+        }
     }
     Map<String,Object> identityInput(String number){return map("name","测试身份","idNumber",number,"consent",true,"consentVersion",UserIdentityService.CONSENT_VERSION);}
     String syntheticIdentity(String birth){return ResidentIdentityTest.number(birth,SEQUENCE.incrementAndGet());}
@@ -122,9 +221,12 @@ class ServerIntegrationTest {
         assertEquals("missing",identities.current(one.actor).get("status"));
         var saved=request("POST","/v1/account/identity",identityInput(number),bearer(one));assertEquals(200,saved.statusCode());
         assertEquals("self_declared",data(saved).path("status").asText());assertTrue(data(saved).path("adult").asBoolean());assertEquals("not_verified",data(saved).path("verification").asText());
+        assertEquals(one.actor.id(),data(saved).path("userId").asText());
         assertFalse(saved.body().contains(number));assertFalse(saved.body().contains("测试身份"));
-        var row=identityDb.get(one.actor.id());assertNotEquals(number,row.idNumberCipher);assertEquals(number,crypto.decrypt(row.idNumberCipher));assertEquals("测试身份",crypto.decrypt(row.realNameCipher));assertNotEquals(Crypto.sha256(number),row.idNumberHash);
-        assertEquals("missing",data(request("GET","/v1/account/identity?userId="+one.actor.id(),null,bearer(two))).path("status").asText());
+        var row=identityDb.get(one.actor.id());assertNotEquals(number,row.idNumberCipher);assertEquals(number,crypto.decrypt(row.idNumberCipher));assertEquals("测试身份",crypto.decrypt(row.realNameCipher));
+        assertNull(jdbc.queryForObject("SELECT id_number_hash FROM club_user WHERE id=?",String.class,one.actor.id()));
+        var otherView=data(request("GET","/v1/account/identity?userId="+one.actor.id(),null,bearer(two)));
+        assertEquals("missing",otherView.path("status").asText());assertEquals(two.actor.id(),otherView.path("userId").asText());
         assertEquals(409,assertThrows(ApiException.class,()->identities.submit(one.actor,identityInput(syntheticIdentity("19800101")))).status);
         assertEquals(403,assertThrows(ApiException.class,()->identities.current(operator)).status);
         assertFalse(auth.current(one.actor).containsKey("idNumber"));assertFalse(auth.current(one.actor).containsKey("realName"));
@@ -132,38 +234,115 @@ class ServerIntegrationTest {
     @Test void identityValidationRequiresConsentAndRejectsForgedAgeFlagsAndUnderFourteen(){
         User user=rawUser();String number=syntheticIdentity("19900101");Map<String,Object> input=identityInput(number);input.put("consent",false);
         assertEquals(400,assertThrows(ApiException.class,()->identities.submit(user.actor,input)).status);
+        Map<String,Object> oldConsent=identityInput(number);oldConsent.put("consentVersion","2026-10-31");
+        assertEquals(400,assertThrows(ApiException.class,()->identities.submit(user.actor,oldConsent)).status);
         Map<String,Object> forged=identityInput(number);forged.put("adult",true);assertEquals(400,assertThrows(ApiException.class,()->identities.submit(user.actor,forged)).status);
         assertEquals(400,assertThrows(ApiException.class,()->identities.submit(user.actor,identityInput(number.substring(0,17)+"!"))).status);
         assertEquals(403,assertThrows(ApiException.class,()->identities.submit(user.actor,identityInput(syntheticIdentity("20200101")))).status);
         assertNull(identityDb.get(user.actor.id()).identitySubmittedAt);
         assertEquals(false,identities.submit(user.actor,identityInput(syntheticIdentity("20100101"))).get("adult"));
     }
-    @Test void sameIdentityCannotBindToTwoUsersIncludingConcurrentSubmissions()throws Exception{
-        User first=rawUser(),second=rawUser();String number=syntheticIdentity("19900101");CountDownLatch start=new CountDownLatch(1);ExecutorService executor=Executors.newFixedThreadPool(2);
+    @Test void differentAccountsCanSubmitSameIdentityConcurrentlyAndReadOnlyTheirOwnEntry()throws Exception{
+        User legacy=rawUser(),first=rawUser(),second=rawUser();String number=syntheticIdentity("19900101");
+        String legacyHash=crypto.digest("resident-id:"+number);
+        String legacyNumberCipher=crypto.encrypt(number);
+        jdbc.update("""
+                UPDATE club_user SET real_name_cipher=?, id_number_cipher=?, id_number_hash=?,
+                identity_submitted_at=?, identity_consent_version=? WHERE id=?
+                """,crypto.encrypt("历史填写"),legacyNumberCipher,legacyHash,clock.millis(),"2026-10-31",legacy.actor.id());
+        var firstInput=identityInput(number);firstInput.put("name","甲方填写");
+        var secondInput=identityInput(number);secondInput.put("name","乙方填写");
+        assertEquals(List.of(200,200),submitConcurrently(first,firstInput,second,secondInput));
+        var own=data(request("GET","/v1/account/identity?userId="+second.actor.id(),null,bearer(first)));
+        var other=data(request("GET","/v1/account/identity?userId="+first.actor.id(),null,bearer(second)));
+        assertEquals(first.actor.id(),own.path("userId").asText());assertEquals(second.actor.id(),other.path("userId").asText());
+        assertEquals(ResidentIdentity.maskedName("甲方填写"),own.path("maskedName").asText());
+        assertEquals(ResidentIdentity.maskedName("乙方填写"),other.path("maskedName").asText());
+        assertEquals(own.path("maskedIdNumber").asText(),other.path("maskedIdNumber").asText());
+        assertEquals(number,crypto.decrypt(identityDb.get(first.actor.id()).idNumberCipher));
+        assertEquals(number,crypto.decrypt(identityDb.get(second.actor.id()).idNumberCipher));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM club_user WHERE id IN (?,?) AND id_number_hash IS NULL",Integer.class,first.actor.id(),second.actor.id()));
+        assertEquals(legacyHash,jdbc.queryForObject("SELECT id_number_hash FROM club_user WHERE id=?",String.class,legacy.actor.id()));
+        var legacyIdentity=identityDb.get(legacy.actor.id());
+        assertEquals("2026-10-31",legacyIdentity.identityConsentVersion);
+        assertEquals(legacyNumberCipher,legacyIdentity.idNumberCipher);
+    }
+    @Test void sameAccountCanSubmitOnlyOnceIncludingConcurrentSubmissions()throws Exception{
+        User user=rawUser();
+        var results=submitConcurrently(user,identityInput(syntheticIdentity("19900101")),user,identityInput(syntheticIdentity("19800101")));
+        assertEquals(List.of(200,409),results);
+        assertNotNull(identityDb.get(user.actor.id()).identitySubmittedAt);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE target=? AND action='提交身份信息'",Integer.class,user.actor.id()));
+    }
+    private List<Integer> submitConcurrently(User first,Map<String,Object> firstInput,User second,Map<String,Object> secondInput)throws Exception{
+        CountDownLatch start=new CountDownLatch(1);ExecutorService executor=Executors.newFixedThreadPool(2);
         try{
-            List<Future<Integer>> results=new ArrayList<>();for(User user:List.of(first,second))results.add(executor.submit(()->{start.await();try{identities.submit(user.actor,identityInput(number));return 200;}catch(ApiException e){return e.status;}}));
-            start.countDown();List<Integer> statuses=new ArrayList<>();for(var result:results)statuses.add(result.get(10,TimeUnit.SECONDS));Collections.sort(statuses);assertEquals(List.of(200,409),statuses);
-            assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM club_user WHERE id_number_hash=?",Integer.class,crypto.digest("resident-id:"+number)));
+            var firstResult=executor.submit(()->{start.await();return request("POST","/v1/account/identity",firstInput,bearer(first)).statusCode();});
+            var secondResult=executor.submit(()->{start.await();return request("POST","/v1/account/identity",secondInput,bearer(second)).statusCode();});
+            start.countDown();
+            return java.util.stream.Stream.of(firstResult.get(15,TimeUnit.SECONDS),secondResult.get(15,TimeUnit.SECONDS)).sorted().toList();
         }finally{executor.shutdownNow();}
     }
-    @Test void staleBitmapNegativeCannotBypassDatabaseUniqueness(){
-        User first=rawUser(),second=rawUser();String number=syntheticIdentity("19900101");identities.submit(first.actor,identityInput(number));
-        var empty=org.mockito.Mockito.mock(UserIdentityMapper.class);org.mockito.Mockito.when(empty.hashes("")).thenReturn(List.of());
-        var stale=new UserIdentityService(identityDb,authDb,crypto,clock,new IdentityBitmap(empty),abuse,identityAudit,profiles);
-        assertEquals(409,assertThrows(ApiException.class,()->new TransactionTemplate(transactions).execute(s->stale.submit(second.actor,identityInput(number)))).status);
+    @Test void identitySubmissionRejectsExpectedAccountIfTheAuthenticatedSessionChanged()throws Exception{
+        User first=rawUser(),second=rawUser();var input=identityInput(syntheticIdentity("19900101"));
+        input.put("expectedUserId",first.actor.id());
+        var stale=request("POST","/v1/account/identity",input,bearer(second));
+        assertEquals(409,stale.statusCode());
+        assertEquals("登录账号已变化，请重新打开实名认证",json.readTree(stale.body()).path("message").asText());
+        assertNull(identityDb.get(first.actor.id()).identitySubmittedAt);assertNull(identityDb.get(second.actor.id()).identitySubmittedAt);
+        var saved=request("POST","/v1/account/identity",input,bearer(first));
+        assertEquals(200,saved.statusCode());assertEquals(first.actor.id(),data(saved).path("userId").asText());
         assertNull(identityDb.get(second.actor.id()).identitySubmittedAt);
     }
-    @Test void orderingRequiresAdultDeclarationOrActiveOnboardingAndAlsoProtectsPayment(){
+    @Test void onboardingDoesNotGrantOrderingPermissionOrPreventAMinorFromAcceptingWork(){
         User missing=rawUser(),minor=rawUser(),adult=user();
-        assertEquals(403,assertThrows(ApiException.class,()->create(missing,"hourly",6800)).status);
         identities.submit(minor.actor,identityInput(syntheticIdentity("20100101")));
-        assertEquals(403,assertThrows(ApiException.class,()->create(minor,"hourly",6800)).status);
-        assertDoesNotThrow(()->create(adult,"hourly",6800));
-        approveGame(applyGame(minor,"hourly","delta"));assertEquals(true,identities.current(minor.actor).get("canOrder"));
-        var order=create(minor,"hourly",6800);catalog.updateProfile(operator,minor.actor.playerId(),map("approved",false));
-        assertEquals(false,identities.current(minor.actor).get("canOrder"));
-        assertEquals(403,assertThrows(ApiException.class,()->payments.create(minor.actor,order.id,map("channel","test"),"pay-"+unique())).status);
-        User onboarded=rawUser();approveGame(applyGame(onboarded,"hourly","delta"));assertDoesNotThrow(()->create(onboarded,"hourly",6800));
+        for(User restricted:List.of(missing,minor)){
+            assertEquals(false,identities.current(restricted.actor).get("canOrder"));
+            assertEquals(403,assertThrows(ApiException.class,()->create(restricted,"hourly",6800)).status);
+            approveGame(applyGame(restricted,"hourly","delta"));
+            var identity=identities.current(restricted.actor);
+            assertEquals(true,identity.get("onboarded"));
+            assertEquals(false,identity.get("canOrder"));
+            assertEquals(403,assertThrows(ApiException.class,()->create(restricted,"hourly",6800)).status);
+        }
+        assertEquals(true,identities.current(adult.actor).get("canOrder"));
+        var order=create(adult,"hourly",6800);
+        paid(adult,order);
+        catalog.updateProfile(operator,minor.actor.playerId(),map("available",true));
+        assertEquals("accepted",orders.act(minor.actor,order.id,"accept",Map.of()).get("status"));
+    }
+    @Test void historicalOrdersCannotIssueNewCheckoutButCanReconcileAndRefund(){
+        User buyer=user();
+        approveGame(applyGame(buyer,"hourly","delta"));
+        var pending=create(buyer,"hourly",6800);
+        var queued=create(buyer,"hourly",6800);
+        String prepared=(String)payments.create(buyer.actor,pending.id,map("channel","test"),unique()).get("id");
+        String waiting=(String)payments.create(buyer.actor,queued.id,map("channel","test"),unique()).get("id");
+        payments.prepare(prepared);
+        assertTrue(payments.get(buyer.actor,prepared).containsKey("clientParams"));
+
+        // These attempts predate the age restriction. Only this isolated fixture changes its recorded age.
+        jdbc.update("UPDATE club_user SET id_number_cipher=? WHERE id=?",crypto.encrypt(syntheticIdentity("20100101")),buyer.actor.id());
+        assertEquals(403,assertThrows(ApiException.class,()->payments.create(buyer.actor,pending.id,map("channel","test"),unique())).status);
+        assertFalse(payments.get(buyer.actor,prepared).containsKey("clientParams"));
+        assertFalse(payments.attempts(buyer.actor,pending.id).getFirst().containsKey("clientParams"));
+        payments.prepare(waiting);
+        assertEquals("creating",ledgerDb.payment(waiting).status);
+        assertNull(ledgerDb.payment(waiting).clientParams);
+        var success=new PaymentGateway.VerifiedPayment("test",prepared,"txn-"+prepared,"test-merchant",pending.amount,"CNY","event-"+prepared);
+        payments.acceptVerified(success);
+        assertEquals("paid",payments.get(buyer.actor,prepared).get("status"));
+        orders.act(buyer.actor,pending.id,"refund",map("amount",pending.amount,"reason","历史支付测试退款"));
+        orders.act(operator,pending.id,"review-refund",map("approve",true,"note","历史支付测试退款核实"));
+        assertTrue(payments.processRefund(orderDb.order(pending.id).refundId));
+        assertEquals("refunded",orderDb.order(pending.id).refundStatus);
+
+        jdbc.update("UPDATE club_user SET identity_submitted_at=NULL,real_name_cipher=NULL,id_number_cipher=NULL WHERE id=?",buyer.actor.id());
+        assertEquals(403,assertThrows(ApiException.class,()->payments.create(buyer.actor,queued.id,map("channel","test"),unique())).status);
+        gateway.queryResults.put(waiting,new PaymentGateway.Status("closed",null));
+        assertTrue(payments.query(waiting));
+        assertEquals("closed",payments.get(buyer.actor,waiting).get("status"));
     }
     @Test void userPasswordsAreHashedResetRevokesSessionsAndSmsPurposesCannotBeMixed(){
         User user=user();assertTrue(authDb.userPassword(user.actor.id()).startsWith("$2a$12$"));assertNotEquals(PASSWORD,authDb.userPassword(user.actor.id()));
@@ -196,14 +375,19 @@ class ServerIntegrationTest {
             assertTrue(verified.await(10,TimeUnit.SECONDS));auth.resetPassword(user.phone,code,"NewPassword_45","192.0.2.189");resume.countDown();assertEquals(401,result.get(10,TimeUnit.SECONDS));
         }finally{resume.countDown();executor.shutdownNow();}
     }
-    @Test void accountClosureRequiresFreshOwnedSmsBlocksOpenOrdersAndReleasesBindings(){
-        User user=user();String originalHash=identityDb.get(user.actor.id()).idNumberHash;String number=crypto.decrypt(identityDb.get(user.actor.id()).idNumberCipher);
+    @Test void accountClosureRequiresFreshOwnedSmsBlocksOpenOrdersAndClearsOnlyItsOwnIdentity(){
+        User user=user(),other=rawUser();String number=crypto.decrypt(identityDb.get(user.actor.id()).idNumberCipher);
+        identities.submit(other.actor,identityInput(number));var otherIdentity=identityDb.get(other.actor.id());
+        jdbc.update("UPDATE club_user SET id_number_hash=? WHERE id=?","synthetic-legacy-hash",user.actor.id());
         assertThrows(ApiException.class,()->closure.close(user.actor,map("code","000000","confirm",true),"192.0.2.187"));
         var order=create(user,"hourly",6800);clock.advance(60_001);auth.sendCode(user.phone,"192.0.2.187","close");
         assertEquals(409,assertThrows(ApiException.class,()->closure.close(user.actor,map("code",sms.codes.get(user.phone),"confirm",true),"192.0.2.187")).status);assertNotNull(auth.authenticate(user.token,"user",true));
         orders.act(user.actor,order.id,"cancel",Map.of());clock.advance(60_001);auth.sendCode(user.phone,"192.0.2.187","close");
         closure.close(user.actor,map("code",sms.codes.get(user.phone),"confirm",true),"192.0.2.187");assertNull(auth.authenticate(user.token,"user",true));
-        assertNull(authDb.phone(crypto.digest("phone:"+user.phone)));assertNull(identityDb.owner(originalHash));assertNull(identityDb.get(user.actor.id()).idNumberCipher);assertNull(authDb.userPassword(user.actor.id()));
+        assertNull(authDb.phone(crypto.digest("phone:"+user.phone)));assertNull(identityDb.get(user.actor.id()).idNumberCipher);assertNull(authDb.userPassword(user.actor.id()));
+        assertNull(jdbc.queryForObject("SELECT id_number_hash FROM club_user WHERE id=?",String.class,user.actor.id()));
+        assertEquals(otherIdentity.idNumberCipher,identityDb.get(other.actor.id()).idNumberCipher);
+        assertEquals(otherIdentity.identitySubmittedAt,identityDb.get(other.actor.id()).identitySubmittedAt);
         assertNotNull(orderDb.order(order.id));assertThrows(ApiException.class,()->admin.disableUser(operator,user.actor.id(),false));
         clock.advance(60_001);auth.sendCode(user.phone,"192.0.2.187","register");var again=auth.smsRegister(user.phone,sms.codes.get(user.phone),PASSWORD,"192.0.2.187",true);
         assertNotEquals(user.actor.id(),again.session().get("userId"));var actor=auth.authenticate(again.token(),"user",true);assertDoesNotThrow(()->identities.submit(actor,identityInput(number)));
@@ -315,7 +499,12 @@ class ServerIntegrationTest {
         assertTrue(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));
         orders.act(member.actor,o.id,"accept",Map.of());assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));
         assertTrue(orderDb.publicPoolByIds(List.of(o.id)).isEmpty());
-        assertThrows(ApiException.class,()->orders.create(buyer.actor,map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"playerId",member.actor.playerId()),unique()));
+        var invitation=orders.create(buyer.actor,map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"playerId",member.actor.playerId()),unique());
+        Order directed=orderDb.order((String)invitation.get("id"));
+        assertEquals(member.actor.playerId(),directed.preferredPlayerId);
+        paid(buyer,directed);
+        assertFalse(publicPool.orders().stream().anyMatch(item->item.id.equals(directed.id)));
+        assertTrue(orders.list(member.actor,Map.of()).stream().anyMatch(item->directed.id.equals(item.get("id"))));
     }
     @Test void rebrandAdaptsOldCatalogAndProfileDefaultsWhileKeepingOrderSnapshots() throws Exception {
         assertEquals("君茂竞技",data(request("GET","/v1/club",null,Map.of())).path("name").asText());
@@ -332,6 +521,44 @@ class ServerIntegrationTest {
         jdbc.update("UPDATE club_order SET product_title=? WHERE id=?",titleBeforeRename,historic.id);
         assertEquals(titleBeforeRename,orders.get(buyer.actor,historic.id).get("productTitle"));
     }
+    @Test void accountAvatarsAndEscortDirectoryRespectOwnershipAndQualification() throws Exception {
+        User member=qualified("hourly"),buyer=user();
+        String accountPath="/v1/account/profile";
+        String directory="/v1/catalog/escorts";
+        String memberPath=directory+"/"+member.actor.playerId();
+        assertEquals(401,request("GET",accountPath,null,Map.of()).statusCode());
+        assertEquals(403,request("PATCH",accountPath,map("expectedUserId",buyer.actor.id(),"escort",map("bio","不应公开")),bearer(buyer)).statusCode());
+        assertEquals(409,request("PATCH",accountPath,map("expectedUserId",member.actor.id(),"nickname","越权修改"),bearer(buyer)).statusCode());
+        assertEquals(400,request("PATCH",accountPath,map("expectedUserId",member.actor.id(),"avatar","data:image/jpeg;base64,AAAA"),bearer(member)).statusCode());
+        var image=new java.awt.image.BufferedImage(24,24,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var output=new java.io.ByteArrayOutputStream();
+        assertTrue(javax.imageio.ImageIO.write(image,"JPEG",output));
+        String jpeg="data:image/jpeg;base64,"+Base64.getEncoder().encodeToString(output.toByteArray());
+        var update=map("expectedUserId",member.actor.id(),"nickname","验收护航",
+                "avatar",jpeg,"escort",map("avatar",jpeg,"bio","介绍和头像公开展示"));
+        var updated=request("PATCH",accountPath,update,bearer(member));
+        assertEquals(200,updated.statusCode(),updated.body());
+        assertEquals("验收护航",data(updated).path("nickname").asText());
+        assertTrue(data(updated).path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+        assertEquals("验收护航",data(request("GET","/v1/auth/session",null,bearer(member))).path("name").asText());
+        var publicProfile=data(request("GET",memberPath,null,Map.of()));
+        assertEquals("验收护航",publicProfile.path("name").asText());
+        assertEquals("介绍和头像公开展示",publicProfile.path("bio").asText());
+        assertFalse(publicProfile.has("userId"));
+        assertFalse(publicProfile.has("avatar"));
+        var matched=data(request("GET",directory+"?gameId=delta&serviceType=hourly&query="+
+                java.net.URLEncoder.encode("验收护航",java.nio.charset.StandardCharsets.UTF_8),null,Map.of()));
+        assertEquals(member.actor.playerId(),matched.get(0).path("id").asText());
+        assertEquals(0,data(request("GET",directory+"?query=%25",null,Map.of())).size());
+        var avatar=request("GET",memberPath+"/avatar",null,Map.of());
+        assertEquals(200,avatar.statusCode(),()->avatar.statusCode()!=200?avatar.body():"");
+        assertEquals("image/jpeg",avatar.headers().firstValue("Content-Type").orElseThrow());
+        var wrongGame=data(request("GET",directory+"?gameId=lol&serviceType=hourly",null,Map.of()));
+        for (var entry : wrongGame) assertNotEquals(member.actor.playerId(),entry.path("id").asText());
+        catalog.updateProfile(operator,member.actor.playerId(),map("approved",false));
+        assertEquals(404,request("GET",memberPath+"/avatar",null,Map.of()).statusCode());
+        assertTrue(data(request("GET",accountPath,null,bearer(member))).path("escort").isNull());
+    }
     @Test void oldClientsCannotPublishManageListOrBuyMemberProducts()throws Exception{
         User member=qualified("escort"),buyer=user();
         var publish=map("gameId","delta","serviceType","escort","title","私人商品","description","旧客户端尝试发布商品","price",101,"task","100w纯带出");
@@ -345,7 +572,8 @@ class ServerIntegrationTest {
         body.remove("productId");body.put("playerId",member.actor.playerId());
         assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
         body.put("productId","club-escort-delta");
-        assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+        body.put("playerId",buyer.actor.playerId());
+        assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
     }
     void retainLegacyInvitation(Order order,User member){
         jdbc.update("UPDATE club_order SET product_id=?, product_title=?, preferred_player_id=?, preferred_player_name=? WHERE id=?",
@@ -667,6 +895,21 @@ class ServerIntegrationTest {
         orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","再次核实后部分退款"));orders.act(operator,f.order.id,"review-refund",map("approve",true,"note","核实部分退款通过"));
         // Only the isolated gateway fixture processes this test refund.
         jdbc.update("UPDATE payment_attempt SET channel='test' WHERE id=?",f.payment.id);assertTrue(payments.processRefund(orderDb.order(f.order.id).refundId));assertEquals(7200,available(f.member));assertEquals(7200,ledgerDb.income(f.order.id,f.member.actor.playerId()).amount);
+    }
+
+    @Test void unavailableWeChatQueryKeepsReconcilingWithoutMarkingPaymentFailed() {
+        var payment = org.mockito.Mockito.mock(PaymentService.class);
+        var attempt = new Payment();
+        attempt.id = unique();
+        org.mockito.Mockito.when(payment.payment(attempt.id)).thenReturn(attempt);
+        org.mockito.Mockito.when(payment.configuredFor(attempt)).thenReturn(true);
+        org.mockito.Mockito.when(payment.query(attempt.id)).thenThrow(new ApiException(503,"待确认"));
+        var task = new Task();
+        task.id=unique(); task.type="PAYMENT_QUERY"; task.aggregateId=attempt.id; task.runAt=clock.millis(); task.attempts=12;
+        taskDb.enqueue(task);
+        new TaskRunner(tasks,orders,orderDb,payment,config,clock,authDb,org.mockito.Mockito.mock(SecurityMapper.class)).execute(task);
+        assertEquals("pending",jdbc.queryForObject("SELECT state FROM background_task WHERE id=?",String.class,task.id));
+        assertEquals(clock.millis()+3_600_000,jdbc.queryForObject("SELECT run_at FROM background_task WHERE id=?",Long.class,task.id));
     }
 
     @Test void normalRefundProcessingDoesNotExhaustNetworkFailureRetries(){

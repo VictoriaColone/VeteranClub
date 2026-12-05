@@ -32,6 +32,15 @@ public class ClubConfig {
         if (allowedOrigins.isEmpty() || allowedOrigins.stream().anyMatch(s -> !origin(s))) throw new IllegalStateException("ALLOWED_ORIGINS 必须为完整且明确的来源，不得含路径、通配符或用户信息；正式环境仅限 HTTPS");
         if (!development && Arrays.equals(encryptionKey,hashKey)) throw new IllegalStateException("加密与哈希必须使用不同的随机密钥");
     }
+    public boolean smsEnabled() {
+        return switch (smsProvider) {
+            case "aliyun-pnvs" -> !smsSign.isBlank();
+            case "aliyun" -> !smsSign.isBlank() && !smsTemplate.isBlank();
+            case "outbox" -> development;
+            default -> false;
+        };
+    }
+
     private boolean origin(String value){
         try{URI uri=URI.create(value);return ("https".equals(uri.getScheme())||development&&"http".equals(uri.getScheme()))&&uri.getHost()!=null&&uri.getRawUserInfo()==null&&uri.getRawQuery()==null&&uri.getRawFragment()==null&&uri.getRawPath().isEmpty()&&uri.getPort()!=0&&uri.getPort()<=65535&&!value.contains("*");}
         catch(IllegalArgumentException e){return false;}

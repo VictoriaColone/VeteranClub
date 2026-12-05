@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import {ref} from 'vue';
+import EscortDirectory from './EscortDirectory.vue';
 import { money, type Game, type Product, type ServiceType } from '@stellar/core';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import GameIcon from './GameIcon.vue';
+import {useButtonKeys} from '../services/button-keys';
 
 defineOptions({ options: { styleIsolation: 'apply-shared' } });
+useButtonKeys('.catalog-account[role="button"]');
 
 const props = defineProps<{
   serviceType: ServiceType;
@@ -13,6 +17,7 @@ const props = defineProps<{
   products: Product[];
   miniProgram: boolean;
   icpBeian?: string;
+  guest?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -20,7 +25,11 @@ const emit = defineEmits<{
   game: [id: string];
   search: [value: string];
   book: [product: Product];
+  account: [];
 }>();
+
+const directory = ref<InstanceType<typeof EscortDirectory>>();
+defineExpose({refreshEscorts: () => directory.value?.refresh()});
 
 const services = [
   { id: 'hourly', title: '招募队员', detail: '按时长组队' },
@@ -39,7 +48,10 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
 <template>
   <view class="club-catalog">
     <view class="catalog-hero">
-      <view class="catalog-title">发布招募</view>
+      <view class="catalog-hero-head">
+        <view class="catalog-title">发布招募</view>
+        <button v-if="guest" class="catalog-account" hover-class="club-pressed" role="button" tabindex="0" @tap="emit('account')">登录</button>
+      </view>
       <text class="catalog-intro">选定游戏和服务，下单后由符合资格的成员接单。</text>
     </view>
 
@@ -107,6 +119,7 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
         <text class="catalog-meta">试试切换游戏、服务类型或搜索词。</text>
       </view>
     </view>
+    <EscortDirectory ref="directory" :games="games" :game-id="gameId" :service-type="serviceType"/>
     <!-- #ifdef H5 -->
     <view v-if="icpBeian" class="catalog-icp">
       <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{ icpBeian }}</a>
@@ -141,10 +154,11 @@ function updateSearch(event: { detail?: { value?: string } | number; target?: Ev
   box-shadow: 0 0 0 13px #baa7f20c, 0 0 0 30px #baa7f208;
   pointer-events: none;
 }
+.catalog-hero-head { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.catalog-account { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 56px; min-height: 44px; margin: 0; padding: 8px 14px; border-radius: 8px; background: var(--club-primary); color: #1b2412; font-size: 13px; font-weight: 650; line-height: 1.4; text-align: center; }
 .catalog-title {
   position: relative;
   z-index: 1;
-  margin-bottom: 6px;
   color: var(--club-primary);
   font-size: 29px;
   font-weight: 750;

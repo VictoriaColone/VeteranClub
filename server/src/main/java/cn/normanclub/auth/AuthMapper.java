@@ -11,8 +11,8 @@ public interface AuthMapper {
     class Session { public String tokenHash,accountId,audience,csrfHash;public boolean bearer;public long expiresAt,lastSeenAt,createdAt; }
     class Sms { public String phoneHash,codeHash,purpose;public int attempts;public long sentAt,expiresAt;public boolean consumed; }
     class Challenge { public String tokenHash,staffId,setupCipher;public int attempts;public long expiresAt;public boolean consumed; }
-    @Select("SELECT * FROM club_user WHERE id=#{id}") User user(String id);
-    @Select("SELECT * FROM club_user WHERE id=#{id} FOR UPDATE") User lockUser(String id);
+    @Select("SELECT id,name,disabled,created_at FROM club_user WHERE id=#{id}") User user(String id);
+    @Select("SELECT id,name,disabled,created_at FROM club_user WHERE id=#{id} FOR UPDATE") User lockUser(String id);
     @Insert("INSERT INTO club_user(id,name,disabled,created_at) VALUES(#{id},#{name},FALSE,#{createdAt})") void insertUser(User user);
     @Select("SELECT password_hash FROM club_user WHERE id=#{id}") String userPassword(String id);
     @Select("SELECT password_hash FROM club_user WHERE id=#{id} FOR UPDATE") String latestUserPassword(String id);

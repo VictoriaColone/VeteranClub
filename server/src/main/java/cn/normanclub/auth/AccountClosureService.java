@@ -24,7 +24,7 @@ public class AccountClosureService {
         require(db.openOrders(actor.id(),playerId)==0&&db.openPayments(actor.id())==0,409,"请先处理未完成订单、售后或待确认支付，再申请注销");
         require(db.unpaidIncome(playerId)==0&&db.withdrawals(playerId)==0,409,"还有未结清收益，请联系平台处理后注销");
         require(db.close(actor.id(),clock.millis())==1,409,"账号状态已更新，请重新登录确认");
-        users.revoke(actor.id(),"user");db.identities(actor.id());db.wechatIdentity(actor.id());db.wechatState(actor.id());db.wechatLoginStates(actor.id());db.bank(playerId);db.profile(actor.id());db.qualifications(playerId);db.applications(actor.id(),clock.millis());
-        audit.record(actor.name(),"注销用户账号",actor.id(),"短信验证成功；释放手机号及证件绑定，历史交易记录保留");presence.changed();
+        users.revoke(actor.id(),"user");db.identities(actor.id());db.wechatIdentity(actor.id());db.wechatState(actor.id());db.wechatLoginStates(actor.id());db.bank(playerId);db.avatars(actor.id());db.profile(actor.id());db.qualifications(playerId);db.applications(actor.id(),clock.millis());
+        audit.record(actor.name(),"注销用户账号",actor.id(),"短信验证成功；解除手机号登录，清除本账号身份填报，保留历史交易记录");presence.changed();
     }
 }

@@ -28,9 +28,9 @@
 
 .club-nav-control,
 .club-nav-spacer {
-  flex: 0 0 40px;
-  width: 40px;
-  height: 38px;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
 }
 
 .club-nav-control {
@@ -38,6 +38,10 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--club-radius-sm);
+}
+.club-nav-control:focus-visible {
+  outline: 2px solid var(--club-primary);
+  outline-offset: -2px;
 }
 
 .club-bottom-nav {

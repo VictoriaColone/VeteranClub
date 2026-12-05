@@ -3,17 +3,31 @@ import {computed,onMounted,onUnmounted,ref,watch} from 'vue';
 import {CLUB_NAME,CLUB_NAME_EN,type Session} from '@stellar/core';
 import {accountServiceAvailable,api,useIdentity} from '../store';
 import {isWeixinMiniProgram} from '../services/platform';
+import type {ClubFlow} from '../services/club-flow';
+import {useButtonKeys} from '../services/button-keys';
+import {currentWechatLoginChannel,openWechatOAuth,requestWechatLoginCode} from '../services/wechat-login';
 // #ifdef H5
 import {requestH5PhoneToken} from '../services/h5-phone-login';
 // #endif
 
-defineProps<{wechatNotice?:string;icpBeian?:string}>();
+type LoginMode='phone'|'password'|'reset';
+const props=defineProps<{wechatNotice?:string;icpBeian?:string;checkout?:ClubFlow}>();
 const emit=defineEmits<{authenticated:[]}>();
 const identity=useIdentity();
+useButtonKeys('.sms-login uni-button[role="button"]');
 const channels=ref<{wechatMini:boolean;h5:boolean;sms:boolean}|null>(null);
 const fastEnabled=computed(()=>isWeixinMiniProgram?channels.value?.wechatMini:channels.value?.h5);
 const channelsLoading=ref(false),channelError=ref(false),showSms=ref(false);
-const mode=ref<'phone'|'password'>('phone');
+const mode=ref<LoginMode>('phone');
+const wechatChannel=currentWechatLoginChannel(isWeixinMiniProgram);
+const wechatEnabled=ref(false),wechatCheckFailed=ref(false);
+const repeatPassword=ref(''),notice=ref('');
+const validPhone=computed(()=>/^1[3-9]\d{9}$/.test(phone.value));
+const needsSms=computed(()=>mode.value!=='password');
+const needsPassword=computed(()=>mode.value!=='phone');
+const showFields=computed(()=>mode.value==='password'||channels.value?.sms&&(mode.value==='reset'||showSms.value));
+const canSubmit=computed(()=>validPhone.value&&(!needsSms.value||/^\d{6}$/.test(code.value))
+  &&(!needsPassword.value||password.value.length>0)&&(mode.value!=='reset'||repeatPassword.value.length>0));
 const phone=ref(''),code=ref(''),password=ref(''),busy=ref(false),sending=ref(false),remaining=ref(0),error=ref(''),delivery=ref('');
 let timer:ReturnType<typeof setInterval>|undefined;
 
@@ -21,11 +35,16 @@ async function loadChannels(){
   if(!accountServiceAvailable||channelsLoading.value)return;
   channelsLoading.value=true;
   channelError.value=false;
+  wechatCheckFailed.value=false;
   try{
-    const available=await api.phoneLoginChannels();
+    const [available,wechat]=await Promise.all([
+      api.phoneLoginChannels(),
+      wechatChannel?api.wechatLoginChannels().catch(()=>{wechatCheckFailed.value=true;return null;}):null,
+    ]);
+    wechatEnabled.value=Boolean(wechatChannel&&wechat?.[wechatChannel]);
     channels.value=available;
-    showSms.value=available.sms&&!fastEnabled.value;
-    if(!available.sms&&!fastEnabled.value)mode.value='password';
+    if(!fastEnabled.value)showSms.value=available.sms;
+    if(!available.sms&&!fastEnabled.value&&mode.value==='phone')mode.value='password';
   }catch{
     channelError.value=true;
   }finally{
@@ -39,7 +58,7 @@ async function send(){
   sending.value=true;
   error.value='';
   try{
-    const result=await api.sendSms(phone.value,'login');
+    const result=await api.sendSms(phone.value,mode.value==='reset'?'reset':'login');
     remaining.value=result.retryAfter;
     delivery.value=result.delivery;
     if(timer)clearInterval(timer);
@@ -73,21 +92,51 @@ async function signin(request:()=>Promise<Session>){
   }
 }
 
+async function submit(){
+  if(!canSubmit.value||busy.value||sending.value)return;
+  if(mode.value!=='reset'){
+    if(mode.value==='password')void signin(()=>api.passwordLogin(phone.value,password.value));
+    else loginBySms();
+    return;
+  }
+  if(!channels.value?.sms)return;
+  if(password.value!==repeatPassword.value){error.value='两次填写的密码不一致';return;}
+  busy.value=true;
+  error.value='';
+  try{
+    await api.resetUserPassword(phone.value,code.value,password.value);
+    switchMode('password');
+    notice.value='密码已重置，请使用新密码登录。';
+  }catch(e){error.value=e instanceof Error?e.message:'重置密码失败，请重试';}
+  finally{busy.value=false;}
+}
+
 function loginBySms(){
   if(!channels.value?.sms||!/^1[3-9]\d{9}$/.test(phone.value)||!/^\d{6}$/.test(code.value))return;
   void signin(()=>api.phoneLoginWithSms(phone.value,code.value));
 }
 
-function loginByPassword(){
-  if(!/^1[3-9]\d{9}$/.test(phone.value)||!password.value)return;
-  void signin(()=>api.passwordLogin(phone.value,password.value));
-}
-
-function switchMode(next:'phone'|'password'){
+function switchMode(next:LoginMode){
   mode.value=next;
   error.value='';
+  notice.value='';
+  delivery.value='';
   password.value='';
+  repeatPassword.value='';
   code.value='';
+}
+
+async function loginWithBoundWechat(){
+  if(!wechatEnabled.value||busy.value||sending.value)return;
+  if(wechatChannel==='miniProgram'){
+    await signin(async()=>api.wechatMiniProgramLogin(await requestWechatLoginCode()));
+  }else if(wechatChannel==='h5'){
+    busy.value=true;
+    error.value='';
+    try{openWechatOAuth((await api.wechatH5Login()).url,props.checkout??null);}
+    catch(e){error.value=e instanceof Error?e.message:'微信登录失败，请重试';}
+    finally{busy.value=false;}
+  }
 }
 
 // #ifdef MP-WEIXIN
@@ -125,70 +174,80 @@ async function loginByH5(){
 // #endif
 
 onMounted(loadChannels);
-watch(phone,()=>{code.value='';delivery.value='';error.value='';});
-onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';password.value='';});
+watch(phone,()=>{code.value='';delivery.value='';error.value='';notice.value='';});
+onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';password.value='';repeatPassword.value='';});
 </script>
 
 <template>
   <view class="sms-login">
     <view class="login-brand"><text>✳</text><view>{{CLUB_NAME}}<text>{{CLUB_NAME_EN}}</text></view></view>
-    <view class="login-welcome">{{mode==='password'?'手机号密码登录':'手机号登录'}}</view>
-    <view v-if="!accountServiceAvailable" class="login-notice" role="status">当前预览尚未连接登录服务。</view>
-    <view v-else-if="channelsLoading" class="login-notice" role="status">正在检查登录服务…</view>
+    <view class="login-welcome" role="heading" aria-level="1">{{mode==='reset'?'设置或重置密码':mode==='password'?'手机号密码登录':'手机号登录'}}</view>
+    <view v-if="!accountServiceAvailable" class="login-notice" role="status">当前预览尚未连接账号服务。</view>
+    <view v-else-if="channelsLoading" class="login-notice" role="status">正在检查可用方式…</view>
     <view v-else-if="channelError" class="login-notice" role="status">
-      暂时无法连接登录服务。
+      暂时无法连接账号服务。
       <button hover-class="club-pressed" class="secondary full" @tap="loadChannels">重试</button>
     </view>
     <view v-else-if="channels" class="login-form">
-      <view v-if="wechatNotice" class="login-notice" role="status">{{wechatNotice}}</view>
-      <template v-if="mode==='password'">
-        <view class="form-label">手机号</view>
-        <input v-model="phone" class="form-input" type="number" :maxlength="11" :disabled="busy"
-          aria-label="手机号" placeholder="请输入 11 位手机号" placeholder-class="field-placeholder"/>
-        <view class="form-label">登录密码</view>
-        <input v-model="password" class="form-input" :password="true" :maxlength="72" :disabled="busy"
-          aria-label="登录密码" placeholder="请输入账号密码" placeholder-class="field-placeholder" @confirm="loginByPassword"/>
-        <button hover-class="club-pressed" class="primary full"
-          :disabled="busy||phone.length!==11||!password" @tap="loginByPassword">
-          {{busy?'正在登录…':'登录'}}
-        </button>
-        <button v-if="channels.sms||fastEnabled" hover-class="club-pressed" class="login-alternative" :disabled="busy"
-          @tap="switchMode('phone')">使用手机号验证登录</button>
-        <view v-else class="login-footnote">短信通道开通前，已设置密码的账号可直接登录。</view>
-      </template>
-      <template v-else>
+      <view v-if="wechatNotice&&mode!=='reset'" class="login-notice" role="status">{{wechatNotice}}</view>
+      <view v-if="notice" class="login-notice" role="status">{{notice}}</view>
+      <template v-if="mode==='phone'">
         <!-- #ifdef MP-WEIXIN -->
-        <button v-if="channels.wechatMini" open-type="getPhoneNumber" class="primary full" hover-class="club-pressed"
+        <button v-if="channels.wechatMini" open-type="getPhoneNumber" class="primary full" hover-class="club-pressed" :aria-busy="busy" :aria-disabled="busy||sending"
           :disabled="busy||sending" @getphonenumber="loginByWechat">{{busy?'正在验证…':'手机号一键登录'}}</button>
         <!-- #endif -->
         <!-- #ifdef H5 -->
-        <button v-if="channels.h5" class="primary full" hover-class="club-pressed"
+        <button v-if="channels.h5" class="primary full" hover-class="club-pressed" role="button" :tabindex="busy||sending?-1:0" :aria-busy="busy" :aria-disabled="busy||sending"
           :disabled="busy||sending" @tap="loginByH5">{{busy?'正在验证…':'本机号码一键登录'}}</button>
         <!-- #endif -->
-        <button v-if="channels.sms&&!showSms" hover-class="club-pressed" class="login-alternative" :disabled="busy"
-          @tap="showSms=true">使用短信验证码</button>
-        <template v-if="channels.sms&&showSms">
-          <view class="form-label">手机号</view>
-          <input v-model="phone" class="form-input" type="number" :maxlength="11" :disabled="busy||sending"
-            aria-label="手机号" placeholder="请输入手机号" placeholder-class="field-placeholder"/>
-          <view class="form-label">验证码</view>
+        <view v-if="fastEnabled&&!showSms" class="login-footnote">首次验证手机号后将自动创建账号。</view>
+      </template>
+      <view v-if="mode==='reset'&&!channels.sms" class="login-notice" role="status">短信验证尚未开通，暂时无法设置或重置密码。</view>
+      <button v-if="mode==='phone'&&channels.sms&&!showSms" hover-class="club-pressed" class="login-alternative"
+        role="button" :tabindex="busy||sending?-1:0" :disabled="busy||sending" @tap="showSms=true">使用短信验证码</button>
+      <template v-if="showFields">
+        <view class="form-label">手机号</view>
+        <input v-model="phone" class="form-input" type="number" :maxlength="11" :disabled="busy||sending"
+          aria-label="手机号" placeholder="请输入 11 位手机号" placeholder-class="field-placeholder"/>
+        <template v-if="needsSms">
+          <view class="form-label">短信验证码</view>
           <view class="sms-code-row">
             <input v-model="code" class="form-input" type="number" :maxlength="6" :disabled="busy"
-              aria-label="验证码" placeholder="6 位短信验证码" placeholder-class="field-placeholder" @confirm="loginBySms"/>
-            <button hover-class="club-pressed" class="secondary" :disabled="busy||sending||remaining>0" @tap="send">
+              aria-label="短信验证码" placeholder="6 位验证码" placeholder-class="field-placeholder" @confirm="submit"/>
+            <button hover-class="club-pressed" class="secondary" :disabled="busy||sending||remaining>0||!validPhone" @tap="send">
               {{remaining?remaining+'s 后重发':sending?'发送中…':'获取验证码'}}
             </button>
           </view>
           <view v-if="delivery==='development-outbox'" class="login-notice" role="status">验证码已写入本地联调短信收件箱。</view>
-          <button hover-class="club-pressed" :class="fastEnabled?'secondary full':'primary full'"
-            :disabled="busy||sending||phone.length!==11||code.length!==6" @tap="loginBySms">
-            {{busy?'正在验证…':'验证并登录'}}
-          </button>
         </template>
-        <button hover-class="club-pressed" class="login-alternative" :disabled="busy||sending"
-          @tap="switchMode('password')">使用密码登录</button>
-        <view v-if="channels.sms||fastEnabled" class="login-footnote">首次验证手机号后将自动创建账号。</view>
+        <template v-if="needsPassword">
+          <view class="form-label">{{mode==='reset'?'新密码':'登录密码'}}</view>
+          <input v-model="password" class="form-input" password :maxlength="72" :disabled="busy"
+            aria-label="密码" :placeholder="mode==='reset'?'至少 8 位，包含字母和数字':'请输入账号密码'" placeholder-class="field-placeholder" @confirm="submit"/>
+          <template v-if="mode==='reset'">
+            <view class="form-label">确认密码</view>
+            <input v-model="repeatPassword" class="form-input" password :maxlength="72" :disabled="busy"
+              aria-label="确认密码" placeholder="再次输入密码" placeholder-class="field-placeholder" @confirm="submit"/>
+          </template>
+        </template>
+        <button hover-class="club-pressed" class="primary full" role="button" :tabindex="busy||sending||!canSubmit?-1:0" :aria-disabled="busy||sending||!canSubmit" :disabled="busy||sending||!canSubmit" @tap="submit">
+          {{busy?'正在处理…':mode==='reset'?'保存密码':mode==='phone'?'验证并登录':'登录'}}
+        </button>
+        <view v-if="mode==='phone'" class="login-footnote">首次验证手机号后将自动创建账号。</view>
       </template>
+      <view class="login-links">
+        <button v-if="mode==='reset'" hover-class="club-pressed" class="login-alternative" role="button" :tabindex="busy||sending?-1:0" :disabled="busy||sending"
+          @tap="switchMode('password')">返回登录</button>
+        <button v-else-if="mode==='phone'||channels.sms||fastEnabled" hover-class="club-pressed" class="login-alternative"
+          role="button" :tabindex="busy||sending?-1:0" :disabled="busy||sending"
+          @tap="switchMode(mode==='phone'?'password':'phone')">{{mode==='phone'?'使用密码登录':'使用手机号验证登录'}}</button>
+        <button v-if="mode==='password'&&channels.sms" hover-class="club-pressed" class="login-alternative"
+          role="button" :tabindex="busy||sending?-1:0" :disabled="busy||sending" @tap="switchMode('reset')">设置或找回密码</button>
+      </view>
+      <button v-if="mode!=='reset'&&wechatEnabled" hover-class="club-pressed" class="secondary full" role="button"
+        :tabindex="busy||sending?-1:0" :aria-disabled="busy||sending" :disabled="busy||sending"
+        @tap="loginWithBoundWechat">使用已绑定的微信登录</button>
+      <view v-if="mode!=='reset'&&wechatCheckFailed" class="login-notice" role="status">暂时无法查询微信登录方式。<button class="login-alternative" :disabled="busy||sending" @tap="loadChannels">重试</button></view>
       <view v-if="error" class="login-error" role="alert">{{error}}</view>
     </view>
     <!-- #ifdef H5 -->
@@ -202,17 +261,20 @@ onUnmounted(()=>{if(timer)clearInterval(timer);code.value='';password.value='';}
 <style scoped lang="scss">
 @use "../styles/press-feedback";
 
-.sms-login { min-height: 100%; padding: 48px 26px 36px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; }
-.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 48px; font-size: 23px; font-weight: 700; }
+.sms-login { min-height: 100%; padding: 28px 22px 32px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; }
+.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; font-size: 23px; font-weight: 700; }
 .login-brand > text { color: var(--club-primary); font-size: 42px; }
 .login-brand > view > text { display: block; letter-spacing: 3px; font-size: 10px; color: var(--club-secondary); margin-top: 6px; }
+.login-links { display: flex; justify-content: center; gap: 12px; }
 .login-welcome { font-size: 28px; font-weight: 700; }
 .login-form { margin-top: 16px; }
 .form-label { display: flex; align-items: center; margin: 18px 0 9px; color: var(--club-text); font-size: 13px; font-weight: 550; }
 .form-input { height: 46px; padding: 0 13px; border: 1px solid var(--club-border); border-radius: 10px; color: var(--club-text); background: var(--club-surface); font-size: 16px; }
-.primary, .secondary { display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+.primary, .secondary { display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 10px 14px; border-radius: 10px; font-size: 14px; line-height: 1.4; text-align: center; }
 .primary { background: var(--club-primary); color: #1b2412; font-weight: 650; }
 .secondary { border: 1px solid var(--club-border); background: var(--club-raised); color: var(--club-text); }
+.login-form button[disabled] { background: var(--club-raised); color: var(--club-secondary); opacity: 1; }
+.login-form .login-alternative[disabled] { background: transparent; }
 .full { width: 100%; margin-top: 16px; }
 .login-alternative { min-height: 44px; margin: 8px auto 0; padding: 8px 12px; background: transparent; color: var(--club-purple); font-size: 13px; }
 .sms-code-row { display: flex; align-items: stretch; gap: 10px; }

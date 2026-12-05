@@ -1,8 +1,10 @@
 # 服务器内部验收
 
-2026-12-04更新：域名备案通过后已移除 WireGuard VPN 访问方案，公网生产部署见 `deploy/public/setup-public.py`。本文下方为备案前内部验收环境的历史说明。
+2026-12-05 更新。公网 H5 和管理后台的验收入口分别为 [用户端首页](https://www.veteranclub.icu/) 和 [运营工作台](https://www.veteranclub.icu/home/admin)。旧书签 `/mobile/` 和 `/admin/home` 跳转至对应的新入口。
 
-尚未完成域名实名、备案和短信／商户资料时，可先部署独立验收环境。当前采用服务器本机监听＋SSH 隧道；不开放网站或数据库的公网端口，不修改 DNS。阿里云对中国内地网站正式对外服务的要求见[使用须知](https://help.aliyun.com/zh/simple-application-server/product-overview/usage-notes)。
+旧验收应用和 WireGuard 员工网关已停用。首次公网部署 `20261204-7838805` 采用普通构建并沿用原 RDS。12 月 5 日的公网号码认证与三端收银台状态见[账号与微信收银台](ACCOUNT-CHECKOUT.md)。部署记录见[前端维护手册](maintenance/FRONTEND.md)与[后端维护手册](maintenance/BACKEND.md)。本文下方为旧验收环境的历史说明。
+
+尚未完成域名实名、备案和短信／商户资料时，可先部署独立验收环境。旧验收部署采用服务器本机监听＋SSH 隧道；不开放网站或数据库的公网端口，不修改 DNS。阿里云对中国内地网站正式对外服务的要求见[使用须知](https://help.aliyun.com/zh/simple-application-server/product-overview/usage-notes)。
 
 验收环境用于检查页面、API、数据库和后台任务的完整链路。**用户体验账号和收付款为验收样例**，数据写入服务器 `norman_acceptance` 数据库，用户端和员工后台共用；与浏览器 Mock、开发库 `norman_club` 及未来生产库相互独立。不要录入真实客户资料。
 
@@ -126,6 +128,12 @@ npm run server:deploy -- --bundle artifacts/request-security-deploy-20261028.tar
 
 验证：7项隔离部署测试通过，覆盖命令注入、长度/哈希、穿越/链接/设备/脚本、权限、回退、幂等/篡改和并发；安装脚本shell语法、Python编译与实际44MB发布包安全提取通过。所有者已通过Workbench完成首次管理员授权；已验证固定命令SSH登录、上传和实际部署，云端当前版本为 `uat-20261028-request-security-01`，健康UP。产品仍1.0.1未正式发布，Flyway仍V7。
 
+## 本机独立预览（2026-12-05）
+
+用户端为 [127.0.0.1:4188](http://127.0.0.1:4188/)，管理后台为 [127.0.0.1:4188/home/admin](http://127.0.0.1:4188/home/admin)。两个地址只能在运行预览的开发电脑上访问。预览使用独立 H2 文件库和合成验收账号，运行 Flyway V12。验证码只写本机收件箱，支付开关关闭。
+
+预览文件位于当前 macOS 用户目录下的 `.local/share/junmao-club/private-preview-v12`。其中「本机验收账号.txt」列出可下单的成年样例、已入驻但未实名样例、已实名但未成年样例和后台管理员。「启动本机预览.command」可再次启动服务。旧 HTTPS 私网入口依赖单独的 SSH 转发，当前未启用。
+
 ## 私下域名 HTTPS 预览（2026-10-30）
 
 所有者已确认 Let's Encrypt v1.8 协议及现有预览公钥增加一个 HTTPS 转发目标。`preview.veteranclub.icu` 的 A 记录为 `127.0.0.1`，TTL 600 秒；每台设备访问自己的本地 SSH 转发，服务器未开放公网 Web 监听。根域名及 `www` 未添加网站 A 记录。
@@ -149,7 +157,7 @@ npm run server:deploy -- --bundle artifacts/request-security-deploy-20261028.tar
 
 产品保持1.0.1未正式发布。通过DMS为club_user预建身份密文、证件HMAC唯一索引、同意记录、用户密码Hash及注销字段，为sms_code预建purpose；应用保持原有DML权限，Flyway登记V8。没有变更域名、TLS网关、短信配置、模拟支付或预览公钥权限。
 
-当前客户端仍为验收身份，真实短信未启用；身份表单是真实服务器存储入口，但当前只是用户填报、未联网核验。禁止给既有体验账号自动填入虚构成年证件；普通账号未登记成年且未入驻会被拦截，已入驻按所有者选择豁免。云端UI验收仅打开表单、检查提示与进入确认招募，不提交证件或订单；密码/注销使用隔离的H2和RecordingSms测试，不对验收账号做实际注销。
+该次验收的客户端使用验收身份，当时真实短信未启用；身份表单是真实服务器存储入口，但当前只是用户填报、未联网核验。禁止给既有体验账号自动填入虚构成年证件；普通账号未登记成年且未入驻会被拦截，已入驻按所有者选择豁免。云端UI验收仅打开表单、检查提示与进入确认招募，不提交证件或订单；密码/注销使用隔离的H2和RecordingSms测试，不对验收账号做实际注销。
 
 服务器结构迁移后，旧代码虽能读取新增可空列，仍缺少新准入规则；不要为了回退UI直接恢复旧鉴权业务。保留字段、索引与Flyway历史，优先发布兼容修正。
 

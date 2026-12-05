@@ -1,6 +1,7 @@
 package cn.normanclub.payment;
 
 import cn.normanclub.auth.WechatLoginService;
+import cn.normanclub.auth.UserIdentityService;
 import cn.normanclub.business.CatalogMapper;
 import cn.normanclub.business.OrderMapper;
 import cn.normanclub.business.Rows.Order;
@@ -27,6 +28,7 @@ class WechatVirtualSandboxService {
     private final WechatVirtualSandboxConfig config;
     private final WechatVirtualSandboxClient client;
     private final WechatLoginService login;
+    private final UserIdentityService identities;
     private final OrderMapper orders;
     private final CatalogMapper catalog;
     private final Crypto crypto;
@@ -36,7 +38,8 @@ class WechatVirtualSandboxService {
 
     WechatVirtualSandboxService(WechatVirtualSandboxConfig config, WechatVirtualSandboxClient client,
             WechatLoginService login, OrderMapper orders, CatalogMapper catalog, Crypto crypto,
-            AbuseService abuse, Clock clock, JsonMapper json) {
+            AbuseService abuse, Clock clock, JsonMapper json, UserIdentityService identities) {
+        this.identities = identities;
         this.config = config;
         this.client = client;
         this.login = login;
@@ -58,6 +61,7 @@ class WechatVirtualSandboxService {
         String request = requestId(in);
         String code = in.secret("code", 1, 256);
         Order order = ownedOrder(actor, orderId);
+        identities.requireOrdering(actor);
         require("unpaid".equals(order.status) && order.paidAt == null && order.preferredPlayerId == null
             && order.expiresAt > clock.millis(), 409, "订单当前不能进行沙箱测试");
         var product = order.productId == null ? null : catalog.product(order.productId);

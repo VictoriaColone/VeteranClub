@@ -71,8 +71,11 @@ club:
     mini-enabled: ${WECHAT_PHONE_MINI_ENABLED:false}
   wechat:
     enabled: ${CLUB_WECHAT_ENABLED:false}
+    h5-enabled: ${CLUB_WECHAT_H5_ENABLED:false}
+    native-enabled: ${CLUB_WECHAT_NATIVE_ENABLED:false}
     merchant-id: ${CLUB_WECHAT_MERCHANT_ID:}
     app-id: ${CLUB_WECHAT_APP_ID:}
+    native-app-id: ${CLUB_WECHAT_NATIVE_APP_ID:}
     serial: ${CLUB_WECHAT_SERIAL:}
     private-key-path: ${CLUB_WECHAT_PRIVATE_KEY_PATH:}
     public-key-path: ${CLUB_WECHAT_PUBLIC_KEY_PATH:}

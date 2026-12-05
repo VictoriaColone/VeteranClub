@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import {computed} from 'vue';
+import {CLUB_NAME} from '@stellar/core';
+import {useButtonKeys} from '../services/button-keys';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 
 defineOptions({options:{styleIsolation:'apply-shared'}});
+useButtonKeys('.club-account-role[role="button"], .club-account-edit[role="button"]');
 type WorkRole='buyer'|'worker';
 
 const props=withDefaults(defineProps<{
   name:string;
-  subtitle:string;
+  avatar?:string;
+  bio?:string;
   role:WorkRole;
   canWork:boolean;
-  availability?:string;
   shortcuts:{status:string;label:string;count:number;icon:string}[];
   walletVisible:boolean;
   identityStatus:string;
@@ -22,6 +25,7 @@ const props=withDefaults(defineProps<{
 const emit=defineEmits<{
   'select-role':[role:WorkRole];
   'open-orders':[status?:string];
+  'edit-profile':[];
   onboarding:[];
   wallet:[];
   identity:[];
@@ -30,7 +34,7 @@ const emit=defineEmits<{
   logout:[];
 }>();
 
-const roles=[{id:'buyer',label:'老板'},{id:'worker',label:'打手'}] as const;
+const roles=[{id:'buyer',label:'用户'},{id:'worker',label:'护航'}] as const;
 const isWorker=computed(()=>props.role==='worker');
 const initial=computed(()=>Array.from(props.name.trim())[0]||'✳');
 const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
@@ -40,22 +44,30 @@ const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
   <view class="club-account" :class="{'club-account-worker':isWorker}">
     <view class="club-account-profile">
       <view class="club-account-profile-head">
-        <view class="club-account-avatar" aria-hidden="true">{{initial}}</view>
+        <view class="club-account-avatar" aria-hidden="true">
+          <image v-if="avatar" class="club-account-picture" :src="avatar" mode="aspectFill"/>
+          <text v-else>{{initial}}</text>
+        </view>
         <view class="club-account-profile-copy">
           <view class="club-account-name">{{name}}</view>
-          <view v-if="subtitle" class="club-account-subtitle">{{subtitle}}</view>
-          <text v-if="isWorker&&availability" class="club-account-availability">{{availability}}</text>
+          <view v-if="isWorker && bio" class="club-account-welcome club-account-bio">{{bio}}</view>
+          <view v-else class="club-account-welcome">欢迎加入{{CLUB_NAME}}</view>
         </view>
+        <button class="club-account-edit" role="button" :tabindex="busy?-1:0" :aria-disabled="busy" :disabled="busy"
+          hover-class="club-pressed" @tap="emit('edit-profile')">编辑资料</button>
       </view>
       <view v-if="canWork" class="club-account-role-row">
         <text class="club-account-role-label">当前视图</text>
-        <view class="club-account-roles" role="group" aria-label="工作视图">
+        <view class="club-account-roles" role="group" aria-label="身份切换">
           <button
             v-for="item in roles"
             :key="item.id"
             class="club-account-role"
             :class="{'club-account-role-selected':role===item.id}"
+            role="button"
+            :tabindex="busy?-1:0"
             :aria-pressed="role===item.id"
+            :aria-disabled="busy"
             :disabled="busy"
             hover-class="club-pressed"
             @tap="emit('select-role',item.id)"
@@ -106,6 +118,7 @@ const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
         <button v-if="securityVisible" class="club-account-menu-row" hover-class="club-pressed" :disabled="busy" @tap="emit('security')">
           <UniIcons type="locked" :color="iconColor" :size="20"/>
           <text class="club-account-menu-label">账号安全</text>
+          <text class="club-account-menu-value">密码与微信绑定</text>
           <UniIcons type="arrow-right" color="#8d98ad" :size="13"/>
         </button>
       </view>
@@ -165,6 +178,9 @@ const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
   background:linear-gradient(135deg,var(--account-tint),transparent 63%),var(--club-surface,#191d26);
 }
 .club-account-profile-head{display:flex;align-items:center;gap:14px;padding:17px 15px}
+.club-account .club-account-edit{display:flex;flex:none;align-items:center;justify-content:center;min-height:44px;margin-left:auto;padding:0 6px;color:var(--account-accent);font-size:13px;font-weight:600}
+.club-account-picture{display:block;width:100%;height:100%;border-radius:inherit}
+.club-account-bio{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 .club-account-avatar{
   display:flex;
   flex:0 0 56px;
@@ -180,21 +196,25 @@ const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
 }
 .club-account-profile-copy{min-width:0}
 .club-account-name{font-size:19px;font-weight:700;line-height:1.4;overflow-wrap:anywhere}
-.club-account-subtitle{margin-top:5px;color:var(--club-secondary,#a2aaba);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
-.club-account-availability{display:inline-block;margin-top:7px;color:var(--account-accent);font-size:11px;line-height:1.4}
+.club-account-welcome{margin-top:5px;color:var(--club-secondary,#a2aaba);font-size:13px;line-height:1.5}
 .club-account-role-row{display:flex;align-items:center;gap:12px;padding:0 15px 15px}
 .club-account-role-label{flex:none;color:var(--club-secondary,#a2aaba);font-size:12px}
 .club-account-roles{display:flex;flex:1;min-width:0;gap:4px;padding:3px;border-radius:10px;background:var(--club-bg,#101218)}
 .club-account .club-account-role{
+  display:flex;
+  align-items:center;
+  justify-content:center;
   flex:1;
   min-width:0;
-  min-height:40px;
+  min-height:44px;
   padding:7px 8px;
   border-radius:7px;
   color:var(--club-secondary,#a2aaba);
   font-size:13px;
   font-weight:650;
+  line-height:1.4;
 }
+.club-account-role:focus-visible{outline:2px solid var(--account-accent);outline-offset:-2px}
 .club-account .club-account-role-selected{background:var(--account-tint);color:var(--account-accent)}
 .club-account-section{margin-top:20px}
 .club-account-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:0 2px}

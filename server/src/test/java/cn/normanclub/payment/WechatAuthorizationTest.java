@@ -19,6 +19,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import tools.jackson.databind.json.JsonMapper;
+import cn.normanclub.auth.UserIdentityService;
 import cn.normanclub.auth.AuthMapper;
 import cn.normanclub.business.OrderMapper;
 import cn.normanclub.business.Rows;
@@ -36,6 +37,7 @@ class WechatAuthorizationTest {
     private final WechatIdentityMapper payments=mock(WechatIdentityMapper.class);
     private final OrderMapper orders=mock(OrderMapper.class);
     private final AuthMapper users=mock(AuthMapper.class);
+    private final UserIdentityService identities=mock(UserIdentityService.class);
     private final Crypto crypto=mock(Crypto.class);
     private final Actor actor=new Actor("buyer","测试用户","user",null,"login-hash","user",false);
     private WechatAuthorization authorization;
@@ -53,9 +55,10 @@ class WechatAuthorizationTest {
             .withProperty("club.wechat.enabled","true")
             .withProperty("club.wechat.origin","https://payments.example")
             .withProperty("club.wechat.app-id","wx1234567890123456")
+            .withProperty("club.wechat.native-app-id","wx9876543210987654")
             .withProperty("club.wechat.merchant-id","1234567890")
             .withProperty("club.wechat.serial","A".repeat(40))
-            .withProperty("club.wechat.public-key-id","PUB_KEY_ID_FIXTURE")
+            .withProperty("club.wechat.public-key-id","PUB_KEY_ID_0001")
             .withProperty("club.wechat.private-key-path",readableFile)
             .withProperty("club.wechat.public-key-path",readableFile)
             .withProperty("club.wechat.api-key-file",apiKey)
@@ -68,7 +71,7 @@ class WechatAuthorizationTest {
         var manager=mock(PlatformTransactionManager.class);
         when(manager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         authorization=spy(new WechatAuthorization(config,payments,orders,users,crypto,clock,
-            mock(AbuseService.class),JsonMapper.builder().build(),manager));
+            mock(AbuseService.class),JsonMapper.builder().build(),manager,identities));
         controller=new PaymentController(null,authorization);
     }
 
@@ -78,6 +81,7 @@ class WechatAuthorizationTest {
         var response=new MockHttpServletResponse();
         var result=controller.authorize(actor,Map.of("orderId","order_1"),new MockHttpServletRequest(),response);
         var url=URI.create((String)((Map<?,?>)result.data()).get("url"));
+        assertTrue(url.getRawQuery().contains("appid=wx1234567890123456&"));
         String state=url.getRawQuery().split("&state=",2)[1];
         String header=response.getHeader(HttpHeaders.SET_COOKIE);
         assertNotNull(header);
@@ -97,6 +101,12 @@ class WechatAuthorizationTest {
         var session=new AuthMapper.Session();
         session.accountId=actor.id();session.audience="user";session.expiresAt=clock.millis()+300_000;
         return session;
+    }
+
+    @Test void ineligibleBuyerCannotStartPaymentAuthorizationForAnExistingOrder() {
+        doThrow(new ApiException(403,"未达到下单年龄")).when(identities).requireOrdering(actor);
+        assertEquals(403,assertThrows(ApiException.class,()->authorization.start(actor,Map.of("orderId","order_1"))).status);
+        verifyNoInteractions(payments);
     }
 
     @Test void crossSiteReturnUsesBrowserProofAndBoundSessionWithoutStrictLoginCookie() {
