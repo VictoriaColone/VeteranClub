@@ -1,9 +1,9 @@
 package cn.normanclub.payment;
 
 import cn.normanclub.common.ApiException;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,7 +38,10 @@ class WechatVirtualPushControllerTest {
              "CoinInfo":{"Quantity":5,"ActualPrice":500,"Attach":"recharge-1"}}
             """);
 
-        assertEquals(Map.of("ErrCode", 0, "ErrMsg", "ok"), controller.receive("1", "2", "signature", "aes", BODY).getBody());
+        var response = controller.receive("1", "2", "signature", "aes", BODY);
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(MediaType.TEXT_PLAIN, response.getHeaders().getContentType());
+        assertEquals("success", response.getBody());
         verify(payments).confirmVirtualRecharge("recharge-1", "open-1", 5, 500, "recharge-1");
         verifyNoMoreInteractions(payments);
     }
@@ -50,7 +53,10 @@ class WechatVirtualPushControllerTest {
              "WxRefundId":"cash-refund","WxOrderId":"cash-recharge","RefundFee":500,"RetCode":0}
             """);
 
-        assertEquals(Map.of("ErrCode", 0, "ErrMsg", "ok"), controller.receive("1", "2", "signature", "aes", BODY).getBody());
+        var response = controller.receive("1", "2", "signature", "aes", BODY);
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(MediaType.TEXT_PLAIN, response.getHeaders().getContentType());
+        assertEquals("success", response.getBody());
         verify(payments).confirmVirtualRechargeRefund("recharge-1", "open-1", "cash-refund", 500, true, "cash-recharge");
         verifyNoMoreInteractions(payments);
     }

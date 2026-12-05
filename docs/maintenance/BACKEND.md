@@ -692,3 +692,7 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 公网 `/api/v1/payments/channels` 显示，微信内 JSAPI（`wechat`）和电脑扫码（`wechat_native`）已启用，微信外直连 H5（`wechat_h5`）和小程序金币（`wechat_virtual`）均关闭。本次未执行真实付款、充值、扣币或退款。产品版本保持 **1.0.1，未正式发布**。
 
 同日从生产服务器通过 TLS 调用微信 `stable_token` 接口成功，验证了该出口可使用现有小程序凭据取得令牌。生产应用尚未加载小程序 AppSecret，小程序支付回调与金币收款仍待配置和联调。
+
+### 2026-12-05 小程序安全模式推送应答
+
+充值通知 `xpay_coin_pay_notify` 和现金退款通知 `xpay_refund_notify` 在验签、解密和业务处理成功后返回 HTTP 200、`text/plain` 和正文 `success`。微信安全模式允许使用这个免加密的确认回包。签名错误、消息无效或业务处理失败时返回错误状态。[微信消息推送](https://developers.weixin.qq.com/miniprogram/dev/framework/server-ability/message-push.html) · [微信虚拟支付通知](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)

@@ -1,7 +1,6 @@
 package cn.normanclub.payment;
 
 import cn.normanclub.common.ApiException;
-import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,13 +34,13 @@ final class WechatVirtualPushController {
     }
 
     @PostMapping
-    ResponseEntity<?> receive(@RequestParam String timestamp, @RequestParam String nonce,
+    ResponseEntity<String> receive(@RequestParam String timestamp, @RequestParam String nonce,
             @RequestParam("msg_signature") String signature, @RequestParam("encrypt_type") String encryption,
             @RequestBody byte[] body) {
         require(provider.enabled(), 503, "微信虚拟支付尚未启用");
         require("aes".equals(encryption), 400, "微信推送必须使用安全模式");
         JsonNode event = push.codec().decrypt(timestamp, nonce, signature, provider.appId(), body);
-        if (!"event".equals(event.path("MsgType").asText())) return acknowledgeOtherMessage();
+        if (!"event".equals(event.path("MsgType").asText())) return acknowledge();
         return switch (event.path("Event").asText("")) {
             case "xpay_coin_pay_notify" -> {
                 require(integer(event, "Env") == 0, 400, "微信推送环境不匹配");
@@ -51,7 +50,7 @@ final class WechatVirtualPushController {
                 require(quantity > 0 && (actualFen == null || actualFen >= 0), 400, "微信充值推送金额无效");
                 payments.confirmVirtualRecharge(reference(event, "OutTradeNo", true), reference(event, "OpenId", true),
                         quantity, actualFen, reference(coin, "Attach", false));
-                yield acknowledgePaymentEvent();
+                yield acknowledge();
             }
             case "xpay_refund_notify" -> {
                 boolean successful = integer(event, "RetCode") == 0;
@@ -61,20 +60,16 @@ final class WechatVirtualPushController {
                 payments.confirmVirtualRechargeRefund(reference(event, "MchOrderId", true),
                         reference(event, "OpenId", true), reference(event, "WxRefundId", successful), actualFen,
                         successful, reference(event, "WxOrderId", successful));
-                yield acknowledgePaymentEvent();
+                yield acknowledge();
             }
             case "xpay_subscribe_ios_refund_query_notify" ->
                 // The Apple inquiry needs order-specific evidence. Leave the decision to Apple when unavailable.
                 throw new ApiException(503, "暂未提供 iOS 退款问询依据");
-            default -> acknowledgeOtherMessage();
+            default -> acknowledge();
         };
     }
 
-    private static ResponseEntity<Map<String, Object>> acknowledgePaymentEvent() {
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(Map.of("ErrCode", 0, "ErrMsg", "ok"));
-    }
-
-    private static ResponseEntity<String> acknowledgeOtherMessage() {
+    private static ResponseEntity<String> acknowledge() {
         return ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body("success");
     }
 
