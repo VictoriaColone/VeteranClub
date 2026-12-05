@@ -5,10 +5,10 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 本地及公网均为 **Flyway V12**，和产品版本独立 |
+| 结构版本 | 本地及公网均为 **Flyway V13**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-05，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
-| 覆盖范围 | V12 共 **32 张业务表**及 **1 张 Flyway 迁移历史表**；逐项字段、主键、唯一约束、外键、索引和用途 |
+| 覆盖范围 | V13 共 **35 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
 | 配套手册 | [前端](FRONTEND.md) · [后端](BACKEND.md) |
 
 ## 证件按账号独立填报
@@ -103,6 +103,8 @@ V8 为 `club_user` 增加 7 个可空字段，为 `sms_code` 增加 `purpose`。
 | V8 `V8__User_identity.java` | club_user身份密文/Hash/提交与同意/密码Hash/注销字段；sms_code用途 | 旧用户全部NULL，无默认成年/默认密码；证件 HMAC 的唯一索引约束历史非空值，旧验证码需重发 |
 | V10 `V10__Remove_member_products.java` | 删除个人商品，平台商品设为默认及唯一支持类型 | 保留商品订单快照和钱包等账务数据，RDS 管理员先执行 V10 脚本 |
 | V11 `V11__Wechat_login.java` | 创建公众号登录与绑定的一次性授权状态表 | RDS 管理员先执行 `db/schema/wechat-login-v11.sql`，应用核对并登记 |
+| V12 `V12__Account_avatars.java` | 新增账号头像表 | 既有账号可继续显示默认头像。[V12 字段](#v12-个人与护航头像) |
+| V13 `V13__Wechat_virtual_payments.java` | 新增金币扣款上下文表、充值单表及充值单索引 | DBA 预建后由应用核对并登记。[V13 字段与生产记录](#v13-小程序金币支付) |
 
 SQL迁移位于 [resources/db/migration](../../server/src/main/resources/db/migration/)，Java迁移位于 [java/db/migration](../../server/src/main/java/db/migration/)。
 
@@ -1016,6 +1018,8 @@ V12 新增独立表，现有账号无需回填，空值显示默认头像。昵�
 
 `wechat_virtual_recharge` 独立保存充值单号、关联付款尝试、人民币分金额、充值时记录的目标余额、状态、渠道单号、现金退款标识和创建时间。按付款尝试及充值状态索引。充值单状态与招募订单的扣币状态分别更新。
 
-`payment_attempt.channel` 新增 `wechat_virtual`。虚拟支付成员收入以 `virtual_pending` 进入待渠道对账统计，不计入可提现余额。既有网页支付、Native、沙箱、钱包和提现记录无需回填。先备份，使用 DBA 账号执行 [V13 建表文件](../../server/src/main/resources/db/schema/wechat-virtual-payments-v13.sql)，再部署后端并让 Flyway 登记 V13。真机验收后才开放小程序收款。当前生产数据库为 V12。
+`payment_attempt.channel` 新增 `wechat_virtual`。虚拟支付成员收入以 `virtual_pending` 进入待渠道对账统计，不计入可提现余额。既有网页支付、Native、沙箱、钱包和提现记录无需回填。
 
-2026-12-05 在隔离数据库验证 Flyway 登记 V13、充值单与付款尝试的关联、未确认扣币保留订单及钱包待对账状态。该构建尚未迁移生产库。
+2026-12-05 在隔离数据库验证 Flyway 登记 V13、充值单与付款尝试的关联、未确认扣币保留订单及钱包待对账状态。
+
+同日 15:43（上海时间）核验了生产库 AES-GCM 加密备份，覆盖 V12 的 34 张表、511 行。随后 DBA 通过 DMS 在原 RDS 执行两条建表语句和一条建索引语句。服务端先在 Flyway 仍为 V12 时核对所需结构，再启动新版后端。15:53:30 已确认生产 Flyway 登记 V13，随后切换网页前端。小程序金币收款继续关闭。[V13 建表文件](../../server/src/main/resources/db/schema/wechat-virtual-payments-v13.sql)
