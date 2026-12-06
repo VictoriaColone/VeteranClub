@@ -1,18 +1,27 @@
 package cn.normanclub.payment;
 
 import cn.normanclub.common.ApiException;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,12 +35,15 @@ public class WechatVirtualSandboxClient {
     private static final String API = "https://api.weixin.qq.com";
     private static final URI TOKEN_URI = URI.create(API + "/cgi-bin/stable_token");
     private static final String QUERY_PATH = "/xpay/query_order";
+    private static final String START_ORDER_EXPORT_PATH = "/xpay/start_download_order";
+    private static final String QUERY_ORDER_EXPORT_PATH = "/xpay/query_download_order";
     private static final String BALANCE_PATH = "/xpay/query_user_balance";
     private static final String DEBIT_PATH = "/xpay/currency_pay";
     private static final String CANCEL_DEBIT_PATH = "/xpay/cancel_currency_pay";
     private static final int PRODUCTION = 0;
     private static final int SANDBOX = 1;
     private static final int MAX_RESPONSE_BYTES = 32_768;
+    private static final int MAX_ORDER_EXPORT_BYTES = 512 * 1024;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
 
     private final Clock clock;
@@ -69,6 +81,61 @@ public class WechatVirtualSandboxClient {
     JsonNode queryProductionByWechatId(String appId, String appSecret, String appKey, String openId, String wechatOrderId) {
         var body = json.createObjectNode().put("openid", openId).put("env", PRODUCTION).put("wx_order_id", wechatOrderId);
         return postXpay(QUERY_PATH, body, appId, appSecret, appKey);
+    }
+
+    JsonNode startOrderExport(String appId,String appSecret,String appKey,String openId,int beginDay,int endDay){
+        var body=json.createObjectNode().put("begin_ds",beginDay).put("end_ds",endDay).put("order_type",1)
+            .put("order_info",openId).put("env",PRODUCTION).put("pay_channel",1);
+        return postXpay(START_ORDER_EXPORT_PATH,body,appId,appSecret,appKey);
+    }
+
+    JsonNode queryOrderExport(String appId,String appSecret,String appKey,String taskId){
+        var body=json.createObjectNode().put("task_id",taskId).put("env",PRODUCTION);
+        return postXpay(QUERY_ORDER_EXPORT_PATH,body,appId,appSecret,appKey);
+    }
+
+    byte[] downloadOrderExport(URI target){
+        var request=HttpRequest.newBuilder(target).timeout(REQUEST_TIMEOUT).GET().build();
+        var response=http.sendAsync(request,info->new BoundedOrderExport());
+        try{
+            var file=response.get(REQUEST_TIMEOUT.toMillis(),TimeUnit.MILLISECONDS);
+            if(file.statusCode()!=200||!target.equals(file.uri()))throw unavailable();
+            return file.body();
+        }catch(InterruptedException error){
+            response.cancel(true);
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        }catch(ExecutionException|TimeoutException error){
+            response.cancel(true);
+            throw unavailable();
+        }
+    }
+
+    private static final class BoundedOrderExport implements HttpResponse.BodySubscriber<byte[]> {
+        private final ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+        private final CompletableFuture<byte[]> body=new CompletableFuture<>();
+        private Flow.Subscription subscription;
+
+        @Override public CompletionStage<byte[]> getBody(){return body;}
+        @Override public void onSubscribe(Flow.Subscription subscription){
+            this.subscription=subscription;
+            subscription.request(1);
+        }
+        @Override public void onNext(List<ByteBuffer> chunks){
+            for(var chunk:chunks){
+                if(chunk.remaining()>MAX_ORDER_EXPORT_BYTES-buffer.size()){
+                    subscription.cancel();
+                    body.completeExceptionally(unavailable());
+                    return;
+                }
+                byte[] bytes=new byte[chunk.remaining()];
+                chunk.get(bytes);
+                buffer.writeBytes(bytes);
+            }
+            subscription.request(1);
+        }
+        @Override public void onError(Throwable ignored){body.completeExceptionally(unavailable());}
+        @Override public void onComplete(){body.complete(buffer.toByteArray());}
     }
 
     private JsonNode query(String appId, String appSecret, String appKey, String openId, String orderId, int env) {

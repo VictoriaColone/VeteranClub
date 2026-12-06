@@ -1059,3 +1059,10 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 
 - 完成提交时间取 `order_event` 中本次「服务已结束，等待用户确认」事件的时间。后台使用 `background_task` 的 `AUTO_CONFIRM_ORDER` 类型及其原有唯一约束、到期时间和租约处理。未确认的旧订单取已有事件恢复，表结构无需变更。
 - 买家确认和到期确认均更新 `club_order` 完成状态，在同一事务关联 `income_entry`、`wallet_income` 和 `wallet_entry`。钱包人民币余额是待结算与可提现之和，小程序支付记账的 `virtual_pending` 单独展示，不因此转为可提现。
+
+### 2026-12-06 微信虚拟支付对账 V17
+
+- `wechat_virtual_settlement_receipt` 保存来源充值单号、微信结算流水、小程序、OfferID、付款身份的带密钥摘要、微信支付及结算时间和可分配净额（整数分）。本地充值单号、微信流水分别唯一。累计分配不得超出已核验净额。`wechat_virtual_settlement_allocation` 以订单 ID、凭证 ID 为联合主键，保存每笔凭证分配金额、处理人及时间，关联原订单与凭证。
+- 自动对账足额时，在同一事务更新凭证累计分配、插入分配和 `wallet_entry.kind='virtual_release'`，并切换对应原 `wallet_income.fund_mode`。原记账金额与 `release_at` 保持。迁移时仅建表和索引，旧金币收入由后台任务在有匹配现金凭证后结算。
+- 部署顺序是先备份原库，再由 DBA 执行 [`wechat-virtual-settlement-v17.sql`](../../server/src/main/resources/db/schema/wechat-virtual-settlement-v17.sql)，最后由应用校验、登记 Flyway V17。应用账号沿用 DML 权限。回退应用保留两张表和所有凭证、分配与钱包流水。
+- 本次以 RDS 快照 `3265621654` 作为迁移前恢复点。预建后的两张表均为空，原业务表未改写，临时迁移账号已撤销。后台沿用 `background_task` 存储对账任务的运行时间和租约。

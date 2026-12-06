@@ -5,12 +5,13 @@ import { ArrowRight, Bell, Search, Refresh, Download, TrendCharts, Fold, Expand,
 import { api, useStaff, httpMode, acceptanceMode } from './store';
 import StaffLogin from './components/StaffLogin.vue';
 import WithdrawalDesk from './components/WithdrawalDesk.vue';
+import VirtualSettlementDesk from './components/VirtualSettlementDesk.vue';
 import ProductDesk from './components/ProductDesk.vue';
 import MemberDetailsDialog from './components/MemberDetailsDialog.vue';
 import { CLUB_NAME, CLUB_NAME_EN, ApiError, CATALOG_TTL_MS, adminRefreshResources, refreshDelay, canServe, serviceLabels, orderSummary, orderMembers, participantEarnings, money, compactMoney, statusLabels, roleLabels, time, type Application, type Order, type Player, type Game, type Dashboard, type ClubSettings, type ClubUser, type Product } from '@stellar/core';
 const staff=useStaff();
 const authReady=ref(false);
-const nav=[{id:'dashboard',label:'概览看板',icon:Grid},{id:'orders',label:'订单工作台',icon:Tickets},{id:'products',label:'商品管理',icon:Goods},{id:'players',label:'成员管理',icon:UserFilled},{id:'refunds',label:'退款售后',icon:Service},{id:'withdrawals',label:'钱包提现',icon:CreditCard}];
+const nav=[{id:'dashboard',label:'概览看板',icon:Grid},{id:'orders',label:'订单工作台',icon:Tickets},{id:'products',label:'商品管理',icon:Goods},{id:'players',label:'成员管理',icon:UserFilled},{id:'refunds',label:'退款售后',icon:Service},{id:'withdrawals',label:'钱包管理',icon:CreditCard}];
 const legacyPages:Record<string,string>={customers:'players',users:'players',applications:'players',settlements:'orders',settings:'dashboard'};
 const initialPage=location.hash.slice(1)||'dashboard';
 const page=ref(legacyPages[initialPage]||initialPage);
@@ -43,6 +44,8 @@ let refreshTimer:ReturnType<typeof setTimeout>;
 const isAdmin=computed(()=>staff.session?.role==='admin');
 const icpBeian=computed(()=>settings.value?.icpBeian||(import.meta.env.VITE_ICP_BEIAN||'').trim());
 const canFinance=computed(()=>['admin','finance'].includes(staff.session?.role||''));
+const walletPane=ref<'withdrawals'|'settlement'>('withdrawals');
+watch(()=>staff.session?.userId,()=>{walletPane.value='withdrawals';});
 const canDispatch=computed(()=>['admin','customer_service'].includes(staff.session?.role||''));
 const availableNav=computed(()=>nav.filter(n=>(n.id!=='products'||isAdmin.value)&&(n.id!=='withdrawals'||canFinance.value)));
 const pageLabel=computed(()=>nav.find(n=>n.id===page.value)?.label||'概览看板');
@@ -254,7 +257,14 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
       </template>
 
       <ProductDesk v-else-if="page==='products'&&isAdmin" :products="adminProducts" :games="games" @saved="productSaved"/>
-      <WithdrawalDesk v-else-if="page==='withdrawals'&&canFinance"/>
+      <template v-else-if="page==='withdrawals'&&canFinance">
+        <div class="panel wallet-navigation table-tabs" aria-label="钱包管理">
+          <button type="button" :class="{active:walletPane==='withdrawals'}" :aria-pressed="walletPane==='withdrawals'" @click="walletPane='withdrawals'">提现管理</button>
+          <button type="button" :class="{active:walletPane==='settlement'}" :aria-pressed="walletPane==='settlement'" @click="walletPane='settlement'">虚拟支付对账</button>
+        </div>
+        <WithdrawalDesk v-if="walletPane==='withdrawals'"/>
+        <VirtualSettlementDesk v-else/>
+      </template>
       <template v-else-if="page==='players'">
         <div class="summary-strip">
           <div><span>注册用户</span><strong>{{allMembers.length}}</strong></div>
@@ -390,4 +400,6 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
 .member-toolbar { flex-wrap: wrap; }
 .member-actions { display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; }
 .member-actions .el-button { min-height: 28px; margin: 0; }
+.wallet-navigation{margin-bottom:16px}
+.wallet-navigation>button{min-height:44px}
 </style>

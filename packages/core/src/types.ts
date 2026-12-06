@@ -46,6 +46,9 @@ export const withdrawalLabels:Record<WithdrawalStatus,string>={pending:'待审�
 export interface WalletBank {bankName:string;lastFour:string;maskedHolder:string;updatedAt:number;verification:'manual_required'|'verified'}
 export interface WalletBankInput {holder:string;bankName:string;bankNumber:string;password:string;consent:boolean}
 export interface MemberWallet {total:number;balance?:number;pending:number;available:number;frozen:number;settled:number;simulation:number;virtualPending?:number;holdHours:number;bank?:WalletBank;withdrawals:Withdrawal[];entries:{id:string;fundMode:'real'|'simulation'|'virtual_pending';kind:string;referenceId:string;amount:number;createdAt:number}[]}
+export interface VirtualSettlementReceipt {id:string;reference:string;amount:number;allocated:number;remaining:number;settledAt:number;recordedAt:number}
+export interface VirtualSettlementOrder {orderId:string;orderAmount:number;memberAmount:number;memberCount:number;finishedAt:number;withdrawableAt:number}
+export interface VirtualSettlementOverview {receipts:VirtualSettlementReceipt[];pendingOrders:VirtualSettlementOrder[];holdHours?:number}
 export interface WechatWalletRecharge {
   id:string;
   coins:number;

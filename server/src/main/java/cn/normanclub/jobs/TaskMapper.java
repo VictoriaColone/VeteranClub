@@ -7,10 +7,23 @@ import cn.normanclub.business.Rows.Task;
 @Mapper
 public interface TaskMapper {
     @Insert("INSERT INTO background_task(id,type,aggregate_id,state,run_at,attempts) VALUES(#{id},#{type},#{aggregateId},'pending',#{runAt},0) ON DUPLICATE KEY UPDATE aggregate_id=#{aggregateId}") void enqueue(Task t);
-    @Select("SELECT * FROM background_task WHERE (state='pending' AND run_at<=#{now}) OR (state='running' AND lease_until<=#{now}) ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED") Task due(long now);
+    @Select("""
+        SELECT * FROM background_task WHERE type<>'VIRTUAL_SETTLEMENT'
+        AND ((state='pending' AND run_at<=#{now}) OR (state='running' AND lease_until<=#{now}))
+        ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED
+        """) Task due(long now);
+    @Select("""
+        SELECT * FROM background_task WHERE type='VIRTUAL_SETTLEMENT'
+        AND ((state='pending' AND run_at<=#{now}) OR (state='running' AND lease_until<=#{now}) OR state='failed')
+        ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED
+        """) Task dueVirtualSettlement(long now);
     @Update("UPDATE background_task SET state='running',lease_until=#{lease},attempts=attempts+1 WHERE id=#{id}") void claim(String id,long lease);
     @Update("UPDATE background_task SET state=#{state},run_at=#{runAt},lease_until=NULL,last_error=#{error} WHERE id=#{id}") void finish(String id,String state,long runAt,String error);
     @Update("UPDATE background_task SET state='pending',attempts=0,run_at=#{runAt},lease_until=NULL,last_error=NULL WHERE id=#{id}") void awaitingChannel(String id,long runAt);
+    @Update("""
+        UPDATE background_task SET state=#{state},attempts=#{attempts},run_at=#{runAt},lease_until=NULL,last_error=#{error}
+        WHERE id=#{id} AND type='VIRTUAL_SETTLEMENT' AND state='running' AND lease_until=#{lease}
+        """) void finishVirtualSettlement(String id,long lease,String state,int attempts,long runAt,String error);
     @Insert("""
         INSERT INTO background_task(id,type,aggregate_id,state,run_at,attempts,last_error)
         VALUES(#{id},#{type},#{aggregateId},'blocked',#{runAt},0,#{lastError}) ON DUPLICATE KEY UPDATE aggregate_id=#{aggregateId}

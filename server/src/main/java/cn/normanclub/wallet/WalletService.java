@@ -3,6 +3,7 @@ package cn.normanclub.wallet;
 import java.time.Clock;
 import java.util.*;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,22 +15,31 @@ import cn.normanclub.auth.*;
 import cn.normanclub.business.*;
 import cn.normanclub.business.Rows.*;
 import cn.normanclub.common.*;
+import cn.normanclub.payment.WechatVirtualPaymentGateway;
+import cn.normanclub.payment.WechatVirtualPaymentMapper;
+import cn.normanclub.payment.WechatVirtualSettlementHistory;
+import cn.normanclub.payment.WechatVirtualSettlementVerifier;
 import cn.normanclub.security.*;
 import static cn.normanclub.common.ApiException.require;
 import static cn.normanclub.business.Rows.map;
 
-/** All money mutations lock the member profile first. Orders lock order -> sorted profiles. */
+/** Order-related money mutations lock the order before member profiles. */
 @Service
 public class WalletService {
     private final WalletMapper db;private final CatalogMapper profiles;private final AuthMapper users;private final UserIdentityMapper identities;
     private final LedgerMapper ledger;private final Crypto crypto;private final Clock clock;private final AuditService audit;private final AbuseService abuse;private final PasswordEncoder passwords;
     private final long delay;
     private final BankVerificationProvider bankVerifier;
-    private final TransactionTemplate bankTransaction;
-    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,Environment env,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions){
+    private final TransactionTemplate walletTransaction;
+    private final OrderMapper orders;
+    private final WechatVirtualPaymentMapper virtualPayments;
+    private final WechatVirtualSettlementVerifier settlementVerifier;
+    private final WechatVirtualSettlementHistory settlementHistory;
+    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,Environment env,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions,OrderMapper orders,WechatVirtualPaymentMapper virtualPayments,WechatVirtualSettlementVerifier settlementVerifier,WechatVirtualSettlementHistory settlementHistory){
         this.bankVerifier=bankVerifier;
-        bankTransaction=new TransactionTemplate(transactions);
-        bankTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        walletTransaction=new TransactionTemplate(transactions);
+        walletTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.orders=orders;this.virtualPayments=virtualPayments;this.settlementVerifier=settlementVerifier;this.settlementHistory=settlementHistory;
         this.db=db;this.profiles=profiles;this.users=users;this.identities=identities;this.ledger=ledger;this.crypto=crypto;this.clock=clock;this.audit=audit;this.abuse=abuse;this.passwords=passwords;
         long hours=env.getProperty("club.wallet-hold-hours",Long.class,24L);require(hours>=0&&hours<=720,500,"钱包结算等待时间配置无效");delay=hours*3_600_000L;
     }
@@ -70,14 +80,14 @@ public class WalletService {
         var in = new Inputs(body, "holder", "bankName", "bankNumber", "password", "consent");
         var form = bankForm(in);
         String password = in.secret("password", 1, 72);
-        var original = bankTransaction.execute(status -> {
+        var original = walletTransaction.execute(status -> {
             password(actor, password);
             return verificationSnapshot(actor, form);
         });
         abuse.limit("bank-verification-user", actor.id(), 5, 86_400_000);
         String residentId = ResidentIdentity.number(crypto.decrypt(original.identityCipher), clock);
         bankVerifier.verify(form.holder, residentId, form.number);
-        return bankTransaction.execute(status -> {
+        return walletTransaction.execute(status -> {
             var current = verificationSnapshot(actor, form);
             require(original.equals(current), 409, "身份或收款账户已变更，请重新核验");
             return saveVerifiedCard(actor, form);
@@ -173,9 +183,205 @@ public class WalletService {
     private void entry(String player,String mode,String kind,String reference,long amount){var e=new WalletMapper.Entry();e.id=Crypto.id("WE_");e.playerId=player;e.fundMode=mode;e.kind=kind;e.referenceId=reference;e.amount=amount;e.createdAt=clock.millis();db.entry(e);}
     public static String incomeFundMode(Payment payment){
         if(payment==null||!"paid".equals(payment.status))return "simulation";
-        if(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel))return "virtual_pending";
+        if(WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel))return "virtual_pending";
         return cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel)?"real":"simulation";
     }
+
+    @Transactional(readOnly=true) public Map<String,Object> virtualSettlement(Actor a){
+        a.roles("admin","finance");
+        return map("holdHours",delay/3_600_000L,
+            "receipts",db.virtualReceipts().stream().map(WalletService::settlementReceiptView).toList(),
+            "pendingOrders",db.pendingVirtualSettlementOrders());
+    }
+
+    public List<String> unqueuedVirtualSettlementOrders(){
+        return settlementVerifier.enabled()?db.unqueuedVirtualSettlementOrders():List.of();
+    }
+
+    private record VerifiedCash(WalletMapper.CashSource source,WechatVirtualSettlementVerifier.Receipt receipt) {}
+
+    /** Runs only on the durable reconciliation worker; WeChat calls precede the database transaction. */
+    public boolean reconcileVirtualIncome(String orderId){
+        Order snapshot=orders.order(orderId);
+        if(snapshot==null||"cancelled".equals(snapshot.status))return true;
+        if(!"completed".equals(snapshot.status)||Set.of("pending","processing").contains(snapshot.refundStatus))return false;
+        var booking=db.orderIncome(orderId);
+        if(booking.stream().noneMatch(income->"virtual_pending".equals(income.fundMode)&&income.amount>0))return true;
+        if(!settlementVerifier.enabled())return false;
+        var context=originalVirtualContext(snapshot);
+        String scope=settlementVerifier.payerScope(context.appId,context.offerId,context.openidCipher);
+        var historical=historicalCash(snapshot,context,scope);
+        List<VerifiedCash> proofs=new ArrayList<>();
+        long unverified=db.unverifiedCashSourceCount(snapshot.bossId,context.appId,context.offerId,snapshot.paidAt);
+        if(unverified>0){
+            // Move one page per pending-task retry, including payers with many older recharges.
+            long offset=Math.floorMod(clock.millis()/1_800_000L,(unverified+3)/4)*4;
+            for(var source:db.unverifiedCashSources(snapshot.bossId,context.appId,context.offerId,snapshot.paidAt,offset)){
+                if(!scope.equals(settlementVerifier.payerScope(source.appId,source.offerId,source.openidCipher)))continue;
+                var charge=new WechatVirtualSettlementVerifier.Charge(source.id,source.appId,source.offerId,
+                    source.openidCipher,source.reference,source.amount);
+                try{
+                    settlementVerifier.verify(charge).ifPresent(receipt->proofs.add(new VerifiedCash(source,receipt)));
+                }catch(ApiException unavailable){
+                    // A missing or unavailable provider proof cannot fund any member share.
+                }
+            }
+        }
+        // Store independently verified cash before allocating; no worker holds a new receipt
+        // while also trying to acquire the other receipts for the same payer.
+        if(!proofs.isEmpty()||!historical.isEmpty())walletTransaction.executeWithoutResult(tx->{
+            for(var proof:proofs.stream().sorted(Comparator.comparing(p->p.source.id)).toList()){
+                if(validProof(proof,context,scope,snapshot.paidAt))saveVirtualReceipt(proof.receipt);
+            }
+            for(var proof:historical.values()){
+                if(!db.localCashSourceExists(proof.sourceId()))saveVirtualReceipt(proof);
+            }
+        });
+        return Boolean.TRUE.equals(walletTransaction.execute(tx->reconcileVirtualBooking(orderId,scope,historical)));
+    }
+
+    private Map<String,WechatVirtualSettlementVerifier.Receipt> historicalCash(Order order,WechatVirtualPaymentMapper.Context context,String scope){
+        var local=db.cashSourceIdentities(order.bossId,context.appId,context.offerId,order.paidAt);
+        if(local.size()>=128||local.stream().anyMatch(cipher->scope.equals(settlementVerifier.payerScope(context.appId,context.offerId,cipher))))return Map.of();
+        Map<String,WechatVirtualSettlementVerifier.Receipt> proofs=new TreeMap<>();
+        for(String id:settlementHistory.find(context.appId,context.offerId,context.openidCipher,order.paidAt)){
+            if(!id.matches("[CW][a-f0-9]{31}")||db.localCashSourceExists(id))continue;
+            try{
+                settlementVerifier.verifyHistorical(id,context.appId,context.offerId,context.openidCipher)
+                    .filter(proof->id.equals(proof.sourceId())&&validProof(proof,context,scope,order.paidAt))
+                    .ifPresent(proof->proofs.putIfAbsent(id,proof));
+            }catch(ApiException unavailable){
+                // Historic export inclusion is never enough without fresh official order settlement proof.
+            }
+        }
+        return proofs;
+    }
+
+    private boolean reconcileVirtualBooking(String id,String scope,Map<String,WechatVirtualSettlementVerifier.Receipt> historical){
+        Order order=orders.lock(id);
+        if(order==null||"cancelled".equals(order.status))return true;
+        if(!"completed".equals(order.status)||Set.of("pending","processing").contains(order.refundStatus))return false;
+        var outstanding=db.orderIncome(id);
+        if(outstanding.stream().noneMatch(income->"virtual_pending".equals(income.fundMode)&&income.amount>0))return true;
+        var context=originalVirtualContext(order);
+        require(scope.equals(settlementVerifier.payerScope(context.appId,context.offerId,context.openidCipher)),409,"订单付款来源已变更");
+        List<Member> members=orders.members(id);
+        require(!members.isEmpty(),409,"订单缺少有效成员收入");
+        for(String playerId:members.stream().map(m->m.playerId).sorted().toList()){
+            require(profiles.lockProfile(playerId)!=null,409,"订单成员档案不存在");
+        }
+        var incomes=db.lockOrderIncome(id);
+        long amount=verifiedVirtualEarnedAmount(order,members,incomes);
+        if(amount<=0)return true;
+        var receipts=db.lockAvailableReceipts(context.appId,context.offerId,scope,order.bossId,order.paidAt);
+        long remaining=amount;
+        Map<WalletMapper.SettlementReceipt,Long> matches=new LinkedHashMap<>();
+        for(var receipt:receipts.stream().sorted(Comparator.comparingLong((WalletMapper.SettlementReceipt row)->row.paidAt).reversed()).toList()){
+            long defensible=eligibleCashSource(receipt,order.bossId)?receipt.amount:historicalCapacity(receipt,historical.get(receipt.sourceId));
+            long allocation=Math.min(remaining,defensible-receipt.allocated);
+            if(allocation<=0)continue;
+            matches.put(receipt,allocation);
+            remaining-=allocation;
+            if(remaining==0)break;
+        }
+        if(remaining!=0)return false;
+        long now=clock.millis();
+        for(var part:matches.entrySet()){
+            var receipt=part.getKey();
+            require(db.allocateVirtualReceipt(receipt.id,part.getValue())==1,409,"到账凭证可用额度已经变化");
+            var allocation=new WalletMapper.SettlementAllocation();
+            allocation.orderId=id;allocation.receiptId=receipt.id;allocation.amount=part.getValue();
+            allocation.releasedBy="SYSTEM";allocation.releasedAt=now;
+            db.insertVirtualAllocation(allocation);
+        }
+        for(var income:incomes){
+            require(db.releaseVirtualIncome(income.incomeId)==1,409,"成员收入状态已变更，请稍后重试");
+            if(income.amount>0)entry(income.playerId,"real","virtual_release",income.incomeId,income.amount);
+        }
+        audit.record("系统","微信虚拟支付成员收入对账",id,"核实 "+matches.size()+" 笔到账来源，释放 "+amount+" 分");
+        return true;
+    }
+
+    private boolean validProof(VerifiedCash verified,WechatVirtualPaymentMapper.Context scope,String payerScope,long orderPaidAt){
+        var proof=verified.receipt;
+        return verified.source.id.equals(proof.sourceId())&&proof.amount()<=verified.source.amount
+            &&Objects.equals(proof.reference(),verified.source.reference)&&validProof(proof,scope,payerScope,orderPaidAt);
+    }
+
+    private boolean validProof(WechatVirtualSettlementVerifier.Receipt proof,WechatVirtualPaymentMapper.Context scope,String payerScope,long orderPaidAt){
+        return scope.appId.equals(proof.appId())&&scope.offerId.equals(proof.offerId())&&payerScope.equals(proof.payerScope())
+            &&proof.amount()>0&&proof.paidAt()>0&&proof.paidAt()<=orderPaidAt&&proof.settledAt()>=proof.paidAt()&&proof.settledAt()<=clock.millis()
+            &&proof.reference()!=null
+            &&proof.reference().matches("[A-Za-z0-9][A-Za-z0-9_-]{0,119}");
+    }
+
+    private long historicalCapacity(WalletMapper.SettlementReceipt receipt,WechatVirtualSettlementVerifier.Receipt proof){
+        if(proof==null||db.localCashSourceExists(receipt.sourceId))return 0;
+        if(!receipt.sourceId.equals(proof.sourceId())||!receipt.appId.equals(proof.appId())||!receipt.offerId.equals(proof.offerId())
+            ||!receipt.payerScope.equals(proof.payerScope())||!receipt.reference.equals(proof.reference().toUpperCase(Locale.ROOT))
+            ||receipt.paidAt!=proof.paidAt())return 0;
+        return Math.min(receipt.amount,proof.amount());
+    }
+
+    private void saveVirtualReceipt(WechatVirtualSettlementVerifier.Receipt proof){
+        if(db.virtualReceiptBySource(proof.sourceId())!=null)return;
+        var receipt=new WalletMapper.SettlementReceipt();
+        receipt.id=Crypto.id("VR_");receipt.reference=proof.reference().toUpperCase(Locale.ROOT);
+        receipt.sourceId=proof.sourceId();receipt.appId=proof.appId();receipt.offerId=proof.offerId();receipt.payerScope=proof.payerScope();
+        receipt.amount=proof.amount();receipt.paidAt=proof.paidAt();receipt.settledAt=proof.settledAt();
+        receipt.recordedBy="SYSTEM";receipt.recordedAt=clock.millis();
+        try{db.insertVirtualReceipt(receipt);}
+        catch(DuplicateKeyException alreadyRecorded){return;}
+        audit.record("系统","核实微信金币充值到账",receipt.id,"已核实到账 "+receipt.amount+" 分");
+    }
+
+    private boolean eligibleCashSource(WalletMapper.SettlementReceipt receipt,String buyerId){
+        var tied=db.lockTiedCashSource(receipt.sourceId,buyerId);
+        var standalone=db.lockStandaloneCashSource(receipt.sourceId,buyerId);
+        if((tied==null)==(standalone==null))return false;
+        var current=tied==null?standalone:tied;
+        return current.amount>=receipt.amount&&current.reference!=null&&receipt.reference.equals(current.reference.toUpperCase(Locale.ROOT))
+            &&receipt.appId.equals(current.appId)&&receipt.offerId.equals(current.offerId)
+            &&receipt.payerScope.equals(settlementVerifier.payerScope(current.appId,current.offerId,current.openidCipher));
+    }
+
+    private static Map<String,Object> settlementReceiptView(WalletMapper.SettlementReceipt receipt){
+        return map("id",receipt.id,"reference",receipt.reference,"amount",receipt.amount,"allocated",receipt.allocated,
+            "remaining",receipt.amount-receipt.allocated,"settledAt",receipt.settledAt,"recordedAt",receipt.recordedAt);
+    }
+
+    private WechatVirtualPaymentMapper.Context originalVirtualContext(Order order){
+        var payment=ledger.payment(order.paymentId);
+        require(order.paidAt!=null&&order.finishedAt!=null&&payment!=null&&WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)
+            &&"paid".equals(payment.status)&&order.id.equals(payment.orderId)&&order.bossId.equals(payment.userId)&&payment.amount==order.amount
+            &&payment.amount>0&&payment.amount%100==0&&"CNY".equals(payment.currency)&&("xpay:"+payment.id).equals(payment.transactionId),
+            409,"订单没有可核实的原始微信金币付款");
+        var context=virtualPayments.context(payment.id);
+        require(context!=null&&context.appId!=null&&context.offerId!=null&&context.offerId.equals(payment.merchantId),
+            409,"订单原始金币付款归属不一致");
+        return context;
+    }
+
+    private long verifiedVirtualEarnedAmount(Order order,List<Member> members,List<WalletMapper.Income> incomes){
+        require(incomes.size()==members.size(),409,"订单成员收入尚未完整记账");
+        var byPlayer=new HashMap<String,WalletMapper.Income>();
+        for(var income:incomes){
+            require(byPlayer.putIfAbsent(income.playerId,income)==null,409,"订单包含重复成员收入");
+        }
+        long amount=0;
+        for(int index=0;index<members.size();index++){
+            Member member=members.get(index);
+            var wallet=byPlayer.get(member.playerId);
+            var income=ledger.income(order.id,member.playerId);
+            require(wallet!=null&&income!=null&&wallet.incomeId.equals(member.settlementId)&&wallet.incomeId.equals(income.id)
+                &&"virtual_pending".equals(wallet.fundMode)&&wallet.frozen==0&&wallet.paid==0&&!wallet.blocked
+                &&wallet.amount==income.amount&&wallet.amount==CommissionAmounts.share(order,members,index),
+                409,"订单成员收入与微信金币账务状态不一致");
+            amount+=wallet.amount;
+        }
+        return amount;
+    }
+
     /** No legacy backfill: only newly credited orders enter the new wallet. */
     public void credit(Order order,List<Member> members){
         members.stream().map(m->m.playerId).sorted().forEach(profiles::lockProfile);

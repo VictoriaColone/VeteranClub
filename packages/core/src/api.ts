@@ -2,7 +2,7 @@ import { createMockTransport, ApiError } from './mock';
 import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
-import type {MemberWallet,ProductCreate,ProductUpdate,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
+import type {MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
 import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, AdminMemberDetails, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
@@ -130,6 +130,9 @@ export class ClubApi {
   withdraw(amount:number,password:string,key:string){return this.request<Withdrawal>('POST','/v1/wallet/withdrawals',{amount,password},key);}
   cancelWithdrawal(id:string){return this.request<Withdrawal>('POST',`/v1/wallet/withdrawals/${id}/cancel`);}
   withdrawals(){return this.request<Withdrawal[]>('GET','/v1/admin/withdrawals');}
+  virtualSettlement(){
+    return this.request<VirtualSettlementOverview>('GET','/v1/admin/wallet/virtual-settlement');
+  }
   withdrawalAction(id:string,action:string,input:{note:string;password:string;reference?:string;confirm?:boolean}){return this.request<Withdrawal>('POST',`/v1/admin/withdrawals/${id}/${action}`,input);}
   withdrawalBank(id:string,password:string){return this.request<{holder:string;bankName:string;bankNumber:string;amount:number}>('POST',`/v1/admin/withdrawals/${id}/bank`,{password});}
   dashboard(){return this.request<Dashboard>('GET','/v1/admin/dashboard');}

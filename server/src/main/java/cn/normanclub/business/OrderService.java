@@ -145,7 +145,9 @@ public class OrderService {
     }
     private void complete(Order order,String actor,String label){
         order.status="completed";order.finishedAt=clock.millis();db.release(order.id);ledger.credit(order);
-        String note=switch(cn.normanclub.wallet.WalletService.incomeFundMode(payments.payment(order.paymentId))){
+        String mode=cn.normanclub.wallet.WalletService.incomeFundMode(payments.payment(order.paymentId));
+        if("virtual_pending".equals(mode))tasks.enqueueVirtualSettlement(order.id,order.finishedAt);
+        String note=switch(mode){
             case "virtual_pending" -> "成员报酬已记入钱包，等待小程序支付对账";
             case "real" -> "成员报酬已记入钱包，结算等待期结束后可申请提现";
             default -> "模拟报酬已记账，仅供验收";

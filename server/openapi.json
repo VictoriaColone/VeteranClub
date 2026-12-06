@@ -8981,6 +8981,27 @@
         ]
       }
     },
+    "/v1/admin/wallet/virtual-settlement": {
+      "get": {
+        "summary": "管理员和财务查看小程序金币自动对账进度",
+        "description": "只读。微信确认结算的现金充值可用于自动对账。凭证金额和成员报酬单位为分，时间为 Unix 毫秒。",
+        "security": [{ "StaffCookie": [] }],
+        "parameters": [
+          { "name": "X-Session-Audience", "in": "header", "required": true, "schema": { "const": "staff" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "已确认的结算凭证及待对账订单",
+            "content": { "application/json": { "schema": { "allOf": [
+              { "$ref": "#/components/schemas/Envelope" },
+              { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/VirtualSettlementOverview" } } }
+            ] } } }
+          },
+          "401": { "description": "请先登录" },
+          "403": { "description": "需要管理员或财务权限" }
+        }
+      }
+    },
     "/v1/admin/withdrawals": {
       "get": {
         "summary": "管理员或财务查看最近200笔真实提现",
@@ -10755,6 +10776,36 @@
           "requestId": {
             "type": "string"
           }
+        }
+      },
+      "VirtualSettlementOverview": {
+        "type": "object",
+        "required": ["holdHours", "receipts", "pendingOrders"],
+        "properties": {
+          "holdHours": { "type": "integer", "minimum": 0 },
+          "receipts": { "type": "array", "items": {
+            "type": "object", "required": ["id", "reference", "amount", "allocated", "remaining", "settledAt", "recordedAt"],
+            "properties": {
+              "id": { "type": "string" },
+              "reference": { "type": "string" },
+              "amount": { "type": "integer", "format": "int64", "minimum": 1 },
+              "allocated": { "type": "integer", "format": "int64", "minimum": 0 },
+              "remaining": { "type": "integer", "format": "int64", "minimum": 0 },
+              "settledAt": { "type": "integer", "format": "int64" },
+              "recordedAt": { "type": "integer", "format": "int64" }
+            }
+          } },
+          "pendingOrders": { "type": "array", "items": {
+            "type": "object", "required": ["orderId", "orderAmount", "memberAmount", "memberCount", "finishedAt", "withdrawableAt"],
+            "properties": {
+              "orderId": { "type": "string" },
+              "orderAmount": { "type": "integer", "format": "int64", "minimum": 0 },
+              "memberAmount": { "type": "integer", "format": "int64", "minimum": 0 },
+              "memberCount": { "type": "integer", "minimum": 1 },
+              "finishedAt": { "type": "integer", "format": "int64" },
+              "withdrawableAt": { "type": "integer", "format": "int64" }
+            }
+          } }
         }
       },
       "AccountIdentityResponse": {

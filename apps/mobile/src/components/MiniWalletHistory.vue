@@ -19,6 +19,7 @@ const cancelling = ref('');
 const title = computed(() => props.kind === 'withdrawals' ? '提现记录' : '收支明细');
 const entryLabels: Record<string, string> = {
   credit: '订单收入', refund: '退款调整', freeze: '申请提现', unfreeze: '提现解冻', paid: '提现已付款',
+  virtual_release: '金币收入对账',
 };
 let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -120,7 +121,7 @@ onUnmounted(() => { revision++; clearTimeout(timer); });
                 <text>{{entryLabels[e.kind] || e.kind}}</text>
                 <text>{{e.amount<0?'−':''}}{{miniCashAmount(Math.abs(e.amount))}}</text>
               </view>
-              <view class="account-subpage-note">{{time(e.createdAt)}}<text v-if="e.fundMode==='simulation'"> · 模拟</text><text v-else-if="e.fundMode==='virtual_pending'"> · 待渠道对账</text></view>
+              <view class="account-subpage-note">{{time(e.createdAt)}}<text v-if="e.kind==='virtual_release'"> · 转入人民币收益</text><text v-else-if="e.fundMode==='simulation'"> · 模拟</text><text v-else-if="e.fundMode==='virtual_pending'"> · 待渠道对账</text></view>
             </view>
           </view>
         </template>

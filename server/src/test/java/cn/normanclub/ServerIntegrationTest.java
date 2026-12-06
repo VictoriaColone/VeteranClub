@@ -88,6 +88,10 @@ class ServerIntegrationTest {
     PaymentGateway webGateway;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     cn.normanclub.payment.WechatVirtualPaymentGateway virtualGateway;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    WechatVirtualSettlementVerifier settlementVerifier;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    WechatVirtualSettlementHistory settlementHistory;
     @LocalServerPort int port;
     final Actor operator=new Actor("integration-operator","测试管理员","admin",null,"","staff",false);
     record User(Actor actor,String token,String phone) { }
@@ -1399,6 +1403,162 @@ class ServerIntegrationTest {
         // Only the isolated gateway fixture processes this test refund.
         jdbc.update("UPDATE payment_attempt SET channel='test' WHERE id=?",f.payment.id);assertTrue(payments.processRefund(orderDb.order(f.order.id).refundId));assertEquals(7200,available(f.member));assertEquals(7200,ledgerDb.income(f.order.id,f.member.actor.playerId()).amount);
         assertEquals(7200L,wallets.summary(f.member.actor).get("balance"));
+    }
+
+    private Order completedVirtualSettlementOrder(User buyer,List<User> members,int amount){
+        Order order=create(buyer,"escort",amount);
+        Payment payment=insertVirtualAttempt(order,"unknown");
+        jdbc.update("INSERT INTO wechat_virtual_payment_context(payment_id,app_id,offer_id,openid_cipher) VALUES(?,?,?,?)",
+            payment.id,"wx0000000000000001","virtual-offer-fixture",crypto.encrypt("virtual-reconciliation-test-openid"));
+        payments.acceptVerified(virtualAuthorization(payment));
+        var lead=members.getFirst().actor;
+        orders.act(lead,order.id,"accept",Map.of());
+        for(User assistant:members.subList(1,members.size()))orders.act(lead,order.id,"add-assistant",map("playerId",assistant.actor.playerId()));
+        orders.act(lead,order.id,"start",Map.of());
+        orders.act(lead,order.id,"finish",map("taskCompleted",true));
+        orders.act(buyer.actor,order.id,"confirm",Map.of());
+        return orderDb.order(order.id);
+    }
+
+    private void enableVirtualReconciliationFixture(){
+        org.mockito.Mockito.doReturn(true).when(virtualGateway).configured();
+        org.mockito.Mockito.doReturn("virtual-offer-fixture").when(virtualGateway).merchantId();
+        org.mockito.Mockito.when(settlementVerifier.enabled()).thenReturn(true);
+        org.mockito.Mockito.when(settlementVerifier.payerScope(org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString())).thenAnswer(call->
+                settlementScope(crypto.decrypt(call.getArgument(2))));
+        org.mockito.Mockito.when(settlementVerifier.verify(org.mockito.ArgumentMatchers.any())).thenReturn(Optional.empty());
+    }
+
+    private String settlementScope(String openid){
+        return crypto.digest("xpay-settlement:wx0000000000000001:virtual-offer-fixture:"+openid);
+    }
+
+    private String standaloneCash(Order order,int coins,String openid,String providerRef){
+        String id="W"+unique().substring(1);
+        jdbc.update("INSERT INTO wechat_coin_wallet_recharge(id,user_id,request_hash,app_id,offer_id,openid_cipher,coins,status,channel_order_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            id,order.bossId,crypto.digest(id),"wx0000000000000001","virtual-offer-fixture",crypto.encrypt(openid),coins,"paid",providerRef,order.paidAt-1000);
+        return id;
+    }
+
+    private String tiedCash(Order order,int amount,String providerRef){
+        String id="C"+unique().substring(1);
+        jdbc.update("INSERT INTO wechat_virtual_recharge(id,payment_id,amount,target_coins,status,channel_order_id,created_at) VALUES(?,?,?,?,?,?,?)",
+            id,order.paymentId,amount,amount/100,"credited",providerRef,order.paidAt-1000);
+        return id;
+    }
+
+    private void verifySettledCash(String source,String reference,long net,long paidAt){
+        org.mockito.Mockito.when(settlementVerifier.verify(org.mockito.ArgumentMatchers.argThat(
+            (WechatVirtualSettlementVerifier.Charge item)->item!=null&&item.id().equals(source)))).thenAnswer(call->{
+                assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+                return Optional.of(new WechatVirtualSettlementVerifier.Receipt(reference,source,"wx0000000000000001",
+                    "virtual-offer-fixture",settlementScope("virtual-reconciliation-test-openid"),net,paidAt,clock.millis()));
+            });
+    }
+
+    @Test void automaticVirtualReconciliationReleasesOnlyFullyBackedEarnedShares() throws Exception{
+        enableVirtualReconciliationFixture();
+        User buyer=user(),lead=qualified("escort"),assistant=qualified("escort");
+        Order order=completedVirtualSettlementOrder(buyer,List.of(lead,assistant),10000);
+        String base="/v1/admin/wallet/virtual-settlement";
+        var login=request("POST","/v1/auth/staff/login",map("username",staffAccount("finance"),"password",PASSWORD),Map.of());
+        var headers=cookieHeaders(login,true);
+        assertEquals(401,request("GET",base,null,Map.of()).statusCode());
+        assertEquals(403,request("GET",base,null,bearer(lead)).statusCode());
+        assertFalse(wallets.reconcileVirtualIncome(order.id));
+        org.mockito.Mockito.verify(settlementVerifier,org.mockito.Mockito.never()).verify(org.mockito.ArgumentMatchers.any());
+        var listed=data(request("GET",base,null,headers));
+        assertEquals(24,listed.path("holdHours").asInt());
+        assertTrue(listed.path("pendingOrders").toString().contains(order.id));
+
+        String firstProof="first_"+unique(),secondProof="second_"+unique(),foreignProof="foreign_"+unique();
+        String first=tiedCash(order,5000,firstProof);
+        String second=standaloneCash(order,40,"virtual-reconciliation-test-openid",secondProof);
+        String foreign=standaloneCash(order,100,"another-wechat-identity",foreignProof);
+        verifySettledCash(first,firstProof,4600,order.paidAt);
+        verifySettledCash(foreign,foreignProof,10000,order.paidAt);
+        assertFalse(wallets.reconcileVirtualIncome(order.id));
+        assertNull(walletDb.virtualReceiptBySource(foreign));
+        assertEquals(0,walletDb.virtualReceiptBySource(first).allocated);
+        assertEquals(4000L,wallets.summary(lead.actor).get("virtualPending"));
+        verifySettledCash(second,secondProof,3500,order.paidAt+1000);
+        assertFalse(wallets.reconcileVirtualIncome(order.id));
+        verifySettledCash(second,secondProof,3500,order.paidAt);
+        assertTrue(wallets.reconcileVirtualIncome(order.id));
+        assertTrue(wallets.reconcileVirtualIncome(order.id));
+
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM wechat_virtual_settlement_allocation WHERE order_id=?",Integer.class,order.id));
+        assertEquals(8000,walletDb.virtualReceiptBySource(first).allocated+walletDb.virtualReceiptBySource(second).allocated);
+        assertFalse(data(request("GET",base,null,headers)).path("pendingOrders").toString().contains(order.id));
+        for(User member:List.of(lead,assistant)){
+            var summary=wallets.summary(member.actor);
+            assertEquals(0L,summary.get("virtualPending"));assertEquals(4000L,summary.get("pending"));
+            assertEquals(4000L,summary.get("balance"));assertEquals(0L,summary.get("available"));
+            var entry=ledgerDb.income(order.id,member.actor.playerId());
+            assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE kind='credit' AND reference_id=?",Integer.class,entry.id));
+            assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE kind='virtual_release' AND reference_id=?",Integer.class,entry.id));
+        }
+        clock.advance(86_400_001);
+        assertEquals(4000,available(lead));assertEquals(4000,available(assistant));
+    }
+
+    @Test void concurrentVirtualReconciliationCannotAllocateTheSameReceiptMoneyTwice() throws Exception{
+        enableVirtualReconciliationFixture();
+        User buyer=user(),first=qualified("escort"),second=qualified("escort");
+        Order a=completedVirtualSettlementOrder(buyer,List.of(first),10000),b=completedVirtualSettlementOrder(buyer,List.of(second),10000);
+        String reference="verified_"+unique();
+        String source=standaloneCash(a,100,"virtual-reconciliation-test-openid",reference);
+        verifySettledCash(source,reference,9000,a.paidAt);
+        var gate=new CountDownLatch(1);
+        try(var workers=Executors.newFixedThreadPool(2)){
+            Callable<Boolean> one=()->{gate.await();return wallets.reconcileVirtualIncome(a.id);};
+            Callable<Boolean> two=()->{gate.await();return wallets.reconcileVirtualIncome(b.id);};
+            var x=workers.submit(one);var y=workers.submit(two);gate.countDown();
+            assertNotEquals(x.get(15,TimeUnit.SECONDS),y.get(15,TimeUnit.SECONDS));
+        }
+        var receipt=walletDb.virtualReceiptBySource(source);
+        assertEquals(8000,receipt.allocated);
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wechat_virtual_settlement_allocation WHERE receipt_id=?",Integer.class,receipt.id));
+    }
+
+    @Test void historicalCashRequiresFreshNetProofAndCannotBypassKnownLocalRefunds(){
+        enableVirtualReconciliationFixture();
+        User buyer=user(),member=qualified("escort");
+        Order order=completedVirtualSettlementOrder(buyer,List.of(member),500);
+        String source="C"+unique().substring(1),reference="historic_"+unique();
+        String refunded=standaloneCash(order,10,"virtual-reconciliation-test-openid","refunded_"+unique());
+        jdbc.update("UPDATE wechat_coin_wallet_recharge SET status='refunded' WHERE id=?",refunded);
+        org.mockito.Mockito.when(settlementHistory.find(org.mockito.ArgumentMatchers.eq("wx0000000000000001"),
+            org.mockito.ArgumentMatchers.eq("virtual-offer-fixture"),org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.eq(order.paidAt))).thenReturn(List.of(source,refunded));
+        org.mockito.Mockito.when(settlementVerifier.verifyHistorical(org.mockito.ArgumentMatchers.eq(source),
+            org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString()))
+            .thenReturn(Optional.empty());
+        assertFalse(wallets.reconcileVirtualIncome(order.id));assertNull(walletDb.virtualReceiptBySource(source));
+        org.mockito.Mockito.verify(settlementVerifier,org.mockito.Mockito.never()).verifyHistorical(
+            org.mockito.ArgumentMatchers.eq(refunded),org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString());
+
+        long cashPaidAt=order.paidAt-1000;
+        String payerScope=settlementScope("virtual-reconciliation-test-openid");
+        var previous=new cn.normanclub.wallet.WalletMapper.SettlementReceipt();
+        previous.id=unique();previous.sourceId=source;previous.reference=reference.toUpperCase(Locale.ROOT);
+        previous.appId="wx0000000000000001";previous.offerId="virtual-offer-fixture";previous.payerScope=payerScope;
+        previous.amount=500;previous.paidAt=cashPaidAt;previous.settledAt=order.paidAt;
+        previous.recordedAt=clock.millis();previous.recordedBy="SYSTEM";
+        walletDb.insertVirtualReceipt(previous);
+        org.mockito.Mockito.when(settlementVerifier.verifyHistorical(org.mockito.ArgumentMatchers.eq(source),
+            org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString()))
+            .thenReturn(Optional.of(new WechatVirtualSettlementVerifier.Receipt(reference,source,previous.appId,previous.offerId,
+                payerScope,399,cashPaidAt,previous.settledAt)));
+        assertFalse(wallets.reconcileVirtualIncome(order.id));assertEquals(0,walletDb.virtualReceiptBySource(source).allocated);
+        org.mockito.Mockito.when(settlementVerifier.verifyHistorical(org.mockito.ArgumentMatchers.eq(source),
+            org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString()))
+            .thenReturn(Optional.of(new WechatVirtualSettlementVerifier.Receipt(reference,source,previous.appId,previous.offerId,
+                payerScope,450,cashPaidAt,previous.settledAt)));
+        assertTrue(wallets.reconcileVirtualIncome(order.id));assertEquals(400,walletDb.virtualReceiptBySource(source).allocated);
+        assertEquals(400L,wallets.summary(member.actor).get("balance"));assertEquals(0,available(member));
     }
 
     @Test void unavailableWeChatQueryKeepsReconcilingWithoutMarkingPaymentFailed() {

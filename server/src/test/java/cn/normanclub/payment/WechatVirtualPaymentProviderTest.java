@@ -4,8 +4,12 @@ import cn.normanclub.auth.WechatLoginService;
 import cn.normanclub.auth.WechatLoginService.MiniPaymentIdentity;
 import cn.normanclub.common.ApiException;
 import cn.normanclub.config.ClubConfig;
+import cn.normanclub.security.Crypto;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,6 +60,42 @@ class WechatVirtualPaymentProviderTest {
         assertThrows(ApiException.class, () -> paused.signRecharge(RECHARGE_ID, AMOUNT, identity));
         assertThrows(ApiException.class, () -> paused.debit(PAYMENT_ID, AMOUNT, USER_IP, identity));
         verifyNoInteractions(client);
+    }
+
+    @Test void acceptsOnlySettledCashTopUpsAndSubtractsRefundsAndProviderFees() {
+        var now = Instant.parse("2026-12-06T02:00:00Z");
+        var club = new ClubConfig(env);
+        var crypto = new Crypto(club);
+        var verifier = new WechatVirtualSettlementVerifier(new WechatVirtualPaymentConfig(env,club),
+            client,crypto,Clock.fixed(now,ZoneOffset.UTC));
+        String originalReference = "fixture-cash-charge";
+        var charge = new WechatVirtualSettlementVerifier.Charge(RECHARGE_ID,APP_ID,"fixture-offer",
+            crypto.encrypt(OPEN_ID),originalReference,AMOUNT);
+        long paid = now.minusSeconds(400_000).getEpochSecond(), confirmed = now.minusSeconds(600).getEpochSecond();
+        var order = json.createObjectNode().put("order_id",RECHARGE_ID).put("wx_order_id",originalReference)
+            .put("openid",OPEN_ID).put("env_type",1).put("order_type",0).put("status",4).put("sett_state",2)
+            .put("paid_time",paid).put("sett_time",confirmed).put("order_fee",AMOUNT).put("paid_fee",AMOUNT)
+            .put("left_fee",AMOUNT-100).put("platform_fee_fen",500).put("cps_fee_fen",25);
+        var proof = json.createObjectNode().put("errcode",0);
+        when(client.queryProduction(APP_ID,APP_SECRET,APP_KEY,OPEN_ID,RECHARGE_ID)).thenReturn(
+            proof.deepCopy().set("order",order.deepCopy().put("sett_state",1)),
+            proof.deepCopy().set("order",order.deepCopy().put("wx_order_id","different-cash-charge")),
+            proof.deepCopy().set("order",order.deepCopy().put("platform_fee_fen",-1)),
+            proof.deepCopy().set("order",order));
+        assertTrue(verifier.verify(charge).isEmpty());
+        assertEquals(502,assertThrows(ApiException.class,()->verifier.verify(charge)).status);
+        assertEquals(502,assertThrows(ApiException.class,()->verifier.verify(charge)).status);
+        var receipt = verifier.verify(charge).orElseThrow();
+        assertEquals(originalReference,receipt.reference());
+        assertEquals(RECHARGE_ID,receipt.sourceId());
+        assertEquals(APP_ID,receipt.appId());
+        assertEquals("fixture-offer",receipt.offerId());
+        assertEquals(verifier.payerScope(APP_ID,"fixture-offer",charge.openidCipher()),receipt.payerScope());
+        assertEquals(6175,receipt.amount());
+        assertEquals(paid*1000,receipt.paidAt());
+        assertEquals(confirmed*1000,receipt.settledAt());
+        assertEquals(receipt,verifier.verifyHistorical(RECHARGE_ID,APP_ID,"fixture-offer",charge.openidCipher()).orElseThrow());
+        assertTrue(verifier.verifyHistorical(RECHARGE_ID,APP_ID,"other-offer",charge.openidCipher()).isEmpty());
     }
 
     @Test void requiresLiveBoundPaymentBeforeConfirmingAmountsOrSettlement() {
