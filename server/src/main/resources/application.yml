@@ -98,6 +98,19 @@ club:
     app-key-file: ${WECHAT_VIRTUAL_APP_KEY_FILE:}
     push-token-file: ${WECHAT_VIRTUAL_PUSH_TOKEN_FILE:}
     push-aes-key-file: ${WECHAT_VIRTUAL_PUSH_AES_KEY_FILE:}
+  wechat-transfer:
+    enabled: ${CLUB_WECHAT_TRANSFER_ENABLED:false}
+    merchant-id: ${CLUB_WECHAT_TRANSFER_MERCHANT_ID:}
+    app-id: ${CLUB_WECHAT_TRANSFER_APP_ID:}
+    origin: ${CLUB_WECHAT_TRANSFER_ORIGIN:}
+    serial: ${CLUB_WECHAT_TRANSFER_SERIAL:}
+    private-key-path: ${CLUB_WECHAT_TRANSFER_PRIVATE_KEY_PATH:}
+    public-key-path: ${CLUB_WECHAT_TRANSFER_PUBLIC_KEY_PATH:}
+    public-key-id: ${CLUB_WECHAT_TRANSFER_PUBLIC_KEY_ID:}
+    api-key-file: ${CLUB_WECHAT_TRANSFER_API_KEY_FILE:}
+    single-limit-fen: ${CLUB_WECHAT_TRANSFER_SINGLE_LIMIT_FEN:20000}
+    user-daily-limit-fen: ${CLUB_WECHAT_TRANSFER_USER_DAILY_LIMIT_FEN:20000}
+    merchant-daily-limit-fen: ${CLUB_WECHAT_TRANSFER_MERCHANT_DAILY_LIMIT_FEN:500000}
   manager-password-hash-file: ${CLUB_MANAGER_PASSWORD_HASH_FILE:}
   development: ${CLUB_DEVELOPMENT:false}
   encryption-key: ${CLUB_ENCRYPTION_KEY:}

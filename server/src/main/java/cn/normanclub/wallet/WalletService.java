@@ -38,8 +38,12 @@ public class WalletService {
     private final WechatVirtualPaymentMapper virtualPayments;
     private final WechatVirtualSettlementVerifier settlementVerifier;
     private final WechatVirtualSettlementHistory settlementHistory;
-    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions,OrderMapper orders,WechatVirtualPaymentMapper virtualPayments,WechatVirtualSettlementVerifier settlementVerifier,WechatVirtualSettlementHistory settlementHistory){
+    private final WechatWithdrawalService wechatWithdrawals;
+    private final WechatWithdrawalMapper wechatPayouts;
+    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions,OrderMapper orders,WechatVirtualPaymentMapper virtualPayments,WechatVirtualSettlementVerifier settlementVerifier,WechatVirtualSettlementHistory settlementHistory,WechatWithdrawalService wechatWithdrawals,WechatWithdrawalMapper wechatPayouts){
         this.bankVerifier=bankVerifier;
+        this.wechatWithdrawals=wechatWithdrawals;
+        this.wechatPayouts=wechatPayouts;
         walletTransaction=new TransactionTemplate(transactions);
         walletTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.orders=orders;this.virtualPayments=virtualPayments;this.settlementVerifier=settlementVerifier;this.settlementHistory=settlementHistory;
@@ -75,11 +79,12 @@ public class WalletService {
     }
     Map<String,Object> verificationStatus(Actor actor) {
         actor.user();
-        return map("enabled", bankVerifier.enabled());
+        return map("enabled", bankVerifier.enabled() && !wechatWithdrawals.enabled());
     }
 
     public Map<String,Object> saveVerifiedBank(Actor actor, Map<String,Object> body) {
         actor.user();
+        require(!wechatWithdrawals.enabled(), 409, "余额提现请使用微信零钱");
         require(bankVerifier.enabled(), 503, "银行卡核验服务尚未开通");
         var in = new Inputs(body, "holder", "bankName", "bankNumber", "password", "consent");
         var form = bankForm(in);
@@ -147,29 +152,101 @@ public class WalletService {
         audit.record(a.name(), "更新收款银行卡", a.playerId(), "已通过阿里云银行卡三要素核验");
         return bankView(bank);
     }
-    @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> withdraw(Actor a,Map<String,Object> body,String key){
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public Map<String,Object> withdraw(Actor a,Map<String,Object> body,String key){
         a.user();Inputs in=new Inputs(body,"amount","password");password(a,in.secret("password",1,72));Profile p=member(a);
-        require(key!=null&&key.matches("[A-Za-z0-9_-]{8,80}"),400,"提现需要有效的 Idempotency-Key");long amount=in.integer("amount",100,5_000_000);
-        var prior=db.request(a.id(),key);if(prior!=null){require(prior.amount==amount,409,"同一请求号不能用于不同提现金额");return view(prior);}
+        long amount=withdrawalAmount(in,key);
+        var prior=priorWithdrawal(a,key,amount,"bank");if(prior!=null)return view(prior);
+        require(!wechatWithdrawals.enabled(),409,"余额提现请使用微信零钱");
         abuse.limit("wallet-withdraw",a.id(),20,86_400_000);var bank=db.bank(a.playerId());require(bank!=null,409,"请先设置本人收款银行卡");
         require(BankVerificationProvider.SOURCE.equals(bank.verificationProvider), 409, "请先核验本人收款银行卡再申请提现");
-        require(db.balance(a.playerId(),clock.millis()).available>=amount,409,"可提现余额不足，待结算与模拟收入不能提现");
-        WalletMapper.Withdrawal w=new WalletMapper.Withdrawal();w.id=Crypto.id("WD_");w.userId=a.id();w.playerId=p.id;w.playerName=p.name;w.requestKey=key;w.amount=amount;w.status="pending";w.holderCipher=bank.holderCipher;w.numberCipher=bank.numberCipher;w.bankName=bank.bankName;w.lastFour=bank.lastFour;w.createdAt=clock.millis();w.updatedAt=w.createdAt;db.insertWithdrawal(w);
-        long left=amount;for(var i:db.available(p.id,clock.millis())){long part=Math.min(left,i.amount-i.frozen-i.paid);if(part<=0)continue;i.frozen+=part;db.updateIncome(i);db.allocate(w.id,i.incomeId,part);left-=part;if(left==0)break;}require(left==0,409,"钱包余额已更新，请重试");
-        entry(p.id,"real","freeze",w.id,amount);audit.record(a.name(),"申请提现",w.id,amount+" 分；余额已冻结");return view(w);
+        var w=newWithdrawal(a,p,amount,key,"bank");
+        w.holderCipher=bank.holderCipher;w.numberCipher=bank.numberCipher;w.bankName=bank.bankName;w.lastFour=bank.lastFour;
+        freezeWithdrawal(a,w);
+        return view(w);
     }
-    public Map<String,Object> view(WalletMapper.Withdrawal w){return map("id",w.id,"playerId",w.playerId,"playerName",w.playerName,"amount",w.amount,"status",w.status,"bankName",w.bankName,"lastFour",w.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(w.holderCipher)),"reviewNote",w.reviewNote,"paymentReference",w.paymentReference,"paymentNote",w.paymentNote,"createdAt",w.createdAt,"updatedAt",w.updatedAt,"paidAt",w.paidAt);}
+
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    void requireWechatWithdrawalMember(Actor actor) { member(actor); }
+
+    Map<String,Object> withdrawToWechat(Actor actor,Map<String,Object> body,String key) {
+        actor.user();
+        var in=new Inputs(body,"amount","password");
+        long amount=withdrawalAmount(in,key);
+        var prior=walletTransaction.execute(status->{
+            password(actor,in.secret("password",1,72));
+            member(actor);
+            var previous=priorWithdrawal(actor,key,amount,"wechat");
+            if(previous==null)abuse.limit("wallet-withdraw",actor.id(),20,86_400_000);
+            return previous;
+        });
+        if(prior!=null)return view(prior);
+        var payout=wechatWithdrawals.prepareRequest(actor);
+        return walletTransaction.execute(status->{
+            var profile=member(actor);
+            var previous=priorWithdrawal(actor,key,amount,"wechat");
+            if(previous!=null)return view(previous);
+            wechatWithdrawals.verifyRequestSnapshot(actor,payout);
+            var withdrawal=newWithdrawal(actor,profile,amount,key,"wechat");
+            freezeWithdrawal(actor,withdrawal);
+            payout.withdrawalId=withdrawal.id;
+            wechatPayouts.insertPayout(payout);
+            withdrawal.paidAmount=0L;
+            return view(withdrawal);
+        });
+    }
+
+    private long withdrawalAmount(Inputs in,String key) {
+        require(key!=null&&key.matches("[A-Za-z0-9_-]{8,80}"),400,"提现需要有效的 Idempotency-Key");
+        return in.integer("amount",100,5_000_000);
+    }
+
+    private WalletMapper.Withdrawal priorWithdrawal(Actor actor,String key,long amount,String channel) {
+        var prior=db.request(actor.id(),key);
+        require(prior==null||(prior.amount==amount&&channel.equals(prior.payoutChannel)),409,"同一请求号不能用于不同提现金额或渠道");
+        return prior;
+    }
+
+    private WalletMapper.Withdrawal newWithdrawal(Actor actor,Profile profile,long amount,String key,String channel) {
+        var withdrawal=new WalletMapper.Withdrawal();
+        withdrawal.id=Crypto.id("WD_");withdrawal.userId=actor.id();withdrawal.playerId=profile.id;withdrawal.playerName=profile.name;
+        withdrawal.requestKey=key;withdrawal.amount=amount;withdrawal.status="pending";withdrawal.payoutChannel=channel;
+        withdrawal.createdAt=clock.millis();withdrawal.updatedAt=withdrawal.createdAt;
+        return withdrawal;
+    }
+
+    private void freezeWithdrawal(Actor actor,WalletMapper.Withdrawal w) {
+        long now=clock.millis();
+        require(db.balance(w.playerId,now).available>=w.amount,409,"可提现余额不足，待结算与模拟收入不能提现");
+        db.insertWithdrawal(w);
+        long remaining=w.amount;
+        for(var income:db.available(w.playerId,now)){
+            long part=Math.min(remaining,income.amount-income.frozen-income.paid);
+            if(part<=0)continue;
+            income.frozen+=part;
+            db.updateIncome(income);
+            db.allocate(w.id,income.incomeId,part);
+            remaining-=part;
+            if(remaining==0)break;
+        }
+        require(remaining==0,409,"钱包余额已更新，请重试");
+        entry(w.playerId,"real","freeze",w.id,w.amount);
+        audit.record(actor.name(),"申请提现",w.id,w.amount+" 分；余额已冻结");
+    }
+
+    public Map<String,Object> view(WalletMapper.Withdrawal w){return map("id",w.id,"playerId",w.playerId,"playerName",w.playerName,"amount",w.amount,"status",w.status,"payoutChannel",w.payoutChannel,"paidAmount",w.paidAmount,"bankName",w.bankName,"lastFour",w.lastFour,"maskedHolder",w.holderCipher==null?null:ResidentIdentity.maskedName(crypto.decrypt(w.holderCipher)),"reviewNote",w.reviewNote,"paymentReference",w.paymentReference,"paymentNote",w.paymentNote,"createdAt",w.createdAt,"updatedAt",w.updatedAt,"paidAt",w.paidAt);}
     public List<Map<String,Object>> list(Actor a){a.roles("admin","finance");return db.withdrawals(null).stream().map(this::view).toList();}
-    private WalletMapper.Withdrawal locked(String id){var snapshot=db.withdrawal(Inputs.identifier(id));require(snapshot!=null,404,"提现记录不存在");require(profiles.lockProfile(snapshot.playerId)!=null,409,"成员档案缺失");return db.withdrawal(id);}
-    @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> cancel(Actor a,String id){a.user();var w=locked(id);require(w.userId.equals(a.id()),403,"无权撤销该提现");require(w.status.equals("pending"),409,"仅待审核提现可以撤销");release(w,"cancelled");audit.record(a.name(),"撤销提现",w.id,"余额已解冻");return view(w);}
+    WalletMapper.Withdrawal locked(String id){var snapshot=db.withdrawal(Inputs.identifier(id));require(snapshot!=null,404,"提现记录不存在");require(profiles.lockProfile(snapshot.playerId)!=null,409,"成员档案缺失");return db.withdrawal(id);}
+    @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> cancel(Actor a,String id){a.user();var w=locked(id);require(w.userId.equals(a.id()),403,"无权撤销该提现");require(w.status.equals("pending"),409,"仅待审核提现可以撤销");release(w,"cancelled");closeWechatPayout(w);audit.record(a.name(),"撤销提现",w.id,"余额已解冻");return view(w);}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> details(Actor a,String id,Map<String,Object> body){
-        a.roles("admin","finance");Inputs in=new Inputs(body,"password");password(a,in.secret("password",1,72));var w=locked(id);require(Set.of("approved","processing").contains(w.status),409,"审核通过后可核对付款账户");audit.record(a.name(),"查看提现付款账户",w.id,"敏感账户信息仅本次展示，不记入日志");return map("holder",crypto.decrypt(w.holderCipher),"bankNumber",crypto.decrypt(w.numberCipher),"bankName",w.bankName,"amount",w.amount);
+        a.roles("admin","finance");Inputs in=new Inputs(body,"password");password(a,in.secret("password",1,72));var w=locked(id);require(!isWechat(w),409,"微信零钱提现无需核对银行卡");require(Set.of("approved","processing").contains(w.status),409,"审核通过后可核对付款账户");audit.record(a.name(),"查看提现付款账户",w.id,"敏感账户信息仅本次展示，不记入日志");return map("holder",crypto.decrypt(w.holderCipher),"bankNumber",crypto.decrypt(w.numberCipher),"bankName",w.bankName,"amount",w.amount);
     }
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> action(Actor a,String id,String action,Map<String,Object> body){
         a.roles("admin","finance");Inputs in=new Inputs(body,"note","password","reference","confirm");password(a,in.secret("password",1,72));var w=locked(id);String note=plain(in,"note",2,500);
+        require(!isWechat(w)||Set.of("approve","reject").contains(action),409,"微信零钱提现按微信到账结果更新");
         switch(action){
-            case "approve" -> {if(w.status.equals("approved"))return view(w);require(w.status.equals("pending"),409,"提现已经审核");w.status="approved";w.reviewNote=note;}
-            case "reject" -> {require(Set.of("pending","approved").contains(w.status),409,"已进入付款处理，须先核对实际打款结果");w.reviewNote=note;release(w,"rejected");}
+            case "approve" -> {if(w.status.equals("approved"))return view(w);require(w.status.equals("pending"),409,"提现已经审核");w.status="approved";w.reviewNote=note;if(isWechat(w))queueWechatPayout(w);}
+            case "reject" -> {require(Set.of("pending","approved").contains(w.status),409,"已进入付款处理，须先核对实际打款结果");w.reviewNote=note;release(w,"rejected");closeWechatPayout(w);}
             case "start" -> {if(w.status.equals("processing"))return view(w);require(w.status.equals("approved"),409,"请先审核提现");w.status="processing";w.paymentNote=note;}
             case "paid" -> {
                 String reference=plain(in,"reference",4,100);require(in.bool("confirm"),400,"请确认已核对实际到账及银行流水");
@@ -183,7 +260,94 @@ public class WalletService {
         }
         w.updatedAt=clock.millis();db.updateWithdrawal(w);audit.record(a.name(),"提现："+action,w.id,w.amount+" 分；"+w.status);return view(w);
     }
-    private void release(WalletMapper.Withdrawal w,String status){for(var x:db.allocations(w.id)){var i=db.income(x.incomeId);require(i.frozen>=x.amount,409,"冻结余额异常");i.frozen-=x.amount;db.updateIncome(i);}w.status=status;w.updatedAt=clock.millis();db.updateWithdrawal(w);entry(w.playerId,"real","unfreeze",w.id,w.amount);}
+    private static boolean isWechat(WalletMapper.Withdrawal w){return "wechat".equals(w.payoutChannel);}
+
+    private void queueWechatPayout(WalletMapper.Withdrawal w){
+        require(wechatWithdrawals.enabled(),503,"微信提现暂未开通");
+        var payout=wechatPayouts.lockPayout(w.id);
+        require(payout!=null&&"pending".equals(payout.state),409,"微信零钱提现状态不符");
+        payout.state="queued";
+        payout.runAt=clock.millis();
+        wechatPayouts.updatePayout(payout);
+    }
+
+    private void closeWechatPayout(WalletMapper.Withdrawal w){
+        if(!isWechat(w))return;
+        var payout=wechatPayouts.lockPayout(w.id);
+        require(payout!=null&&payout.activeBillNo==null&&payout.paidAmount==0,409,"微信零钱提现已进入付款处理");
+        payout.state="done";
+        payout.leaseToken=null;
+        payout.leaseUntil=null;
+        wechatPayouts.updatePayout(payout);
+    }
+
+    void settleWechatBill(WalletMapper.Withdrawal w,WechatWithdrawalMapper.Bill bill,String providerBillNo,long paidTotal){
+        require(isWechat(w)&&"processing".equals(w.status)&&paidTotal<=w.amount,409,"微信提现到账记录不一致");
+        long now=clock.millis();
+        long remaining=bill.amount;
+        for(var allocation:db.allocations(w.id)){
+            long paid=Math.min(remaining,allocation.amount-allocation.settledAmount);
+            if(paid<=0)continue;
+            var income=db.income(allocation.incomeId);
+            require(income.frozen>=paid,409,"提现冻结记录不一致");
+            income.frozen-=paid;
+            income.paid+=paid;
+            db.updateIncome(income);
+            if(income.paid==income.amount)db.syncIncome(income.incomeId,(int)income.amount,"paid",now);
+            db.settleAllocation(w.id,income.incomeId,allocation.settledAmount+paid);
+            remaining-=paid;
+            if(remaining==0)break;
+        }
+        require(remaining==0,409,"微信零钱到账金额无法核对");
+        if(paidTotal==w.amount){
+            w.status="paid";
+            w.paidAt=now;
+            w.paymentReference=providerBillNo;
+            w.paymentNote="已核验微信零钱全部到账";
+        }else{
+            w.paymentNote="部分款项已到账，余款等待渠道转账";
+        }
+        w.updatedAt=now;
+        db.updateWithdrawal(w);
+        entry(w.playerId,"real","paid",bill.billNo,bill.amount);
+        audit.record("系统","微信零钱转账到账",w.id,bill.amount+" 分；已核对微信转账单");
+    }
+
+    void inProgressWechatPayout(WalletMapper.Withdrawal w){
+        w.status="processing";
+        w.paymentNote="已进入微信零钱转账处理";
+        w.updatedAt=clock.millis();
+        db.updateWithdrawal(w);
+    }
+
+    void failedWechatPayout(WalletMapper.Withdrawal w,long paidAmount){
+        require(isWechat(w),409,"渠道状态不匹配");
+        w.paymentNote=paidAmount>0?"部分款项已到账，余款已恢复为可提现余额":"未付款项已恢复为可提现余额";
+        release(w,"failed");
+        audit.record("系统","微信零钱提现未完成",w.id,"经核对未付款项已恢复余额");
+    }
+
+    void reviewWechatPayout(WalletMapper.Withdrawal w){
+        w.paymentNote="微信零钱转账结果需人工核对，待确认金额保持冻结";
+        w.updatedAt=clock.millis();
+        db.updateWithdrawal(w);
+        audit.record("系统","微信零钱转账待核对",w.id,"待确认金额保持冻结");
+    }
+
+    private void release(WalletMapper.Withdrawal w,String status){
+        long released=0;
+        for(var allocation:db.allocations(w.id)){
+            long pending=allocation.amount-allocation.settledAmount;
+            if(pending==0)continue;
+            var income=db.income(allocation.incomeId);
+            require(pending>0&&income.frozen>=pending,409,"冻结余额异常");
+            income.frozen-=pending;
+            db.updateIncome(income);
+            released+=pending;
+        }
+        require(released==w.amount-Objects.requireNonNullElse(w.paidAmount,0L),409,"可解冻余额不一致");
+        w.status=status;w.updatedAt=clock.millis();db.updateWithdrawal(w);entry(w.playerId,"real","unfreeze",w.id,released);
+    }
     private void entry(String player,String mode,String kind,String reference,long amount){var e=new WalletMapper.Entry();e.id=Crypto.id("WE_");e.playerId=player;e.fundMode=mode;e.kind=kind;e.referenceId=reference;e.amount=amount;e.createdAt=clock.millis();db.entry(e);}
     public static String incomeFundMode(Payment payment){
         if(payment==null||!"paid".equals(payment.status))return "simulation";

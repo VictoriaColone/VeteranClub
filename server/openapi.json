@@ -8719,10 +8719,73 @@
         }
       }
     },
+    "/v1/wallet/wechat-withdrawal": {
+      "get": {
+        "summary": "查询成员的微信零钱提现能力",
+        "description": "两端查询同一小程序 AppID 下的微信绑定和免确认收款授权。限额单位为分。渠道关闭时 enabled=false。",
+        "security": [{ "UserCookie": [] }, { "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "本人提现能力",
+            "content": { "application/json": { "schema": { "allOf": [
+              { "$ref": "#/components/schemas/Envelope" },
+              { "type": "object", "required": ["data"], "properties": { "data": {
+                "type": "object", "required": ["enabled", "wechatBound", "authorized", "singleLimit", "dailyLimit"],
+                "properties": { "enabled": { "type": "boolean" }, "wechatBound": { "type": "boolean" },
+                  "authorized": { "type": "boolean" }, "singleLimit": { "type": "integer", "minimum": 0 },
+                  "dailyLimit": { "type": "integer", "minimum": 0 } }
+              } } }
+            ] } } }
+          },
+          "401": { "description": "请先登录" },
+          "403": { "description": "需要成员资格" }
+        }
+      }
+    },
+    "/v1/wallet/wechat-withdrawal/authorize": {
+      "post": {
+        "summary": "已绑定的成员在小程序发起免确认收款授权",
+        "description": "首次在原生小程序页面授权。若授权已生效则返回 authorized=true，否则返回 appId、mchId 和用于调起微信授权的 packageInfo。实际状态由微信验签通知或可信查单确认。",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "已授权或可调起授权", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Envelope" } } } },
+          "403": { "description": "需在绑定本人微信的小程序中操作" },
+          "409": { "description": "绑定或实名状态不适用，或正在处理授权" },
+          "503": { "description": "渠道未启用或微信暂不可用" }
+        }
+      }
+    },
+    "/v1/wallet/wechat-withdrawal/requests": {
+      "post": {
+        "summary": "申请将可提现余额转入本人微信零钱",
+        "description": "小程序和 H5 共用已生效的收款授权。冻结一笔提现申请，财务审核后按商户审批的单笔及日累计限额发起转账。日期按 Asia/Shanghai。金额单位为分，响应中的 payoutChannel 为 wechat，paidAmount 表示已确认到账金额。H5 Cookie 会话写请求还需通过 CSRF 和来源校验。",
+        "security": [{ "UserCookie": [] }, { "BearerAuth": [] }],
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["amount", "password"], "additionalProperties": false,
+          "properties": { "amount": { "type": "integer", "minimum": 100, "maximum": 5000000 }, "password": { "type": "string", "writeOnly": true } }
+        } } } },
+        "responses": {
+          "200": { "description": "已受理或返回原申请", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Envelope" } } } },
+          "401": { "description": "请先登录" },
+          "403": { "description": "无权限或未通过操作校验" },
+          "409": { "description": "余额、收款授权或请求号状态不符合条件" },
+          "503": { "description": "渠道未启用或微信暂不可用" }
+        }
+      }
+    },
+    "/v1/payments/notify/wechat-transfer-authorization": {
+      "post": {
+        "summary": "接收微信免确认收款授权通知",
+        "description": "校验微信支付签名及授权资源加密，核对原授权单和收款身份。仅处理授权状态。",
+        "security": [],
+        "responses": { "204": { "description": "成功处理" }, "400": { "description": "通知格式或签名无效" }, "503": { "description": "渠道未启用" } }
+      }
+    },
     "/v1/wallet/withdrawals": {
       "post": {
-        "summary": "幂等申请提现并原子冻结",
-        "description": "H5 和小程序的新提现均要求本人已核验银行卡。",
+        "summary": "兼容银行卡提现申请及请求重放",
+        "description": "银行卡提现要求本人已核验银行卡。小程序和 H5 钱包已隐藏该入口，零钱提现开启后新的银行卡申请返回 409。",
         "responses": {
           "200": {
             "description": "成功",

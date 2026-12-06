@@ -117,6 +117,13 @@ public class WechatLoginService {
         return verifyOpenId(miniBinding(actor));
     }
 
+    /** Server-side recipient lookup shared by the mini program and H5 wallets. */
+    public String boundMiniOpenId(String userId) {
+        if (!config.mini.enabled()) return null;
+        var identity = users.wechatByUser(userId, MINI_PROVIDER, miniAppId());
+        return identity == null ? null : verifyOpenId(identity);
+    }
+
     private AuthMapper.Identity verifiedMiniBinding(Actor actor) {
         var identity=miniBinding(actor);
         verifyOpenId(identity);

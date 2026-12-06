@@ -2,7 +2,7 @@ import { createMockTransport, ApiError } from './mock';
 import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
-import type {AdminWalletOverview,MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
+import type {AdminWalletOverview,MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,WechatWithdrawalAuthorization,WechatWithdrawalCapability,Withdrawal} from './types';
 import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, AdminMemberDetails, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
@@ -128,6 +128,11 @@ export class ClubApi {
   wechatWalletRecharges(){return this.request<WechatWalletRecharge[]>('GET','/v1/wallet/wechat-coins/recharges');}
   wechatWalletRecharge(id:string){return this.request<WechatWalletRecharge>('GET',`/v1/wallet/wechat-coins/recharges/${id}`);}
   withdraw(amount:number,password:string,key:string){return this.request<Withdrawal>('POST','/v1/wallet/withdrawals',{amount,password},key);}
+  wechatWithdrawalCapability(){return this.request<WechatWithdrawalCapability>('GET','/v1/wallet/wechat-withdrawal');}
+  authorizeWechatWithdrawal(){return this.request<WechatWithdrawalAuthorization>('POST','/v1/wallet/wechat-withdrawal/authorize',{});}
+  requestWechatWithdrawal(amount:number,password:string,key:string){
+    return this.request<Withdrawal>('POST','/v1/wallet/wechat-withdrawal/requests',{amount,password},key);
+  }
   cancelWithdrawal(id:string){return this.request<Withdrawal>('POST',`/v1/wallet/withdrawals/${id}/cancel`);}
   withdrawals(){return this.request<Withdrawal[]>('GET','/v1/admin/withdrawals');}
   adminWalletOverview(page=1){return this.request<AdminWalletOverview>('GET',`/v1/admin/wallet/overview?page=${page}`);}
@@ -175,7 +180,7 @@ export function createHttpTransport(baseUrl:string,audience:'user'|'staff'='user
   return async<T>(method:string,path:string,body?:unknown,token?:string,idempotencyKey?:string):Promise<T>=>{
     const csrf=csrfToken(audience);const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);
     try{
-      const response=await fetch(apiRequestUrl(baseUrl,path),{method,credentials:'include',redirect:'error',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json','X-Session-Audience':audience,'X-Client-Type':'h5',...(csrf?{'X-CSRF-Token':csrf}:{}),...(token?{Authorization:`Bearer ${token}`}:{}) ,...(method==='POST'&&(path==='/v1/orders'||path==='/v1/wallet/withdrawals'||path.endsWith('/payment-attempts'))?{'Idempotency-Key':idempotencyKey||requestKey()}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+      const response=await fetch(apiRequestUrl(baseUrl,path),{method,credentials:'include',redirect:'error',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json','X-Session-Audience':audience,'X-Client-Type':'h5',...(csrf?{'X-CSRF-Token':csrf}:{}),...(token?{Authorization:`Bearer ${token}`}:{}) ,...(method==='POST'&&(path==='/v1/orders'||path==='/v1/wallet/withdrawals'||path==='/v1/wallet/wechat-withdrawal/requests'||path.endsWith('/payment-attempts'))?{'Idempotency-Key':idempotencyKey||requestKey()}:{})},body:body===undefined?undefined:JSON.stringify(body)});
       const result=await response.json();if(!response.ok||result.code!==0)throw new ApiError(result.code||response.status,result.message||'请求失败');return result.data as T;
     }catch(error){if(error instanceof ApiError)throw error;throw new ApiError(503,'网络连接失败，请稍后重试');}finally{clearTimeout(timer);}
   };

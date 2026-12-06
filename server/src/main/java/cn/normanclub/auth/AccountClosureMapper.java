@@ -16,6 +16,7 @@ public interface AccountClosureMapper {
     @Select("SELECT COUNT(*) FROM wechat_coin_wallet_recharge WHERE user_id=#{userId} AND status IN ('pending','review')") int openCoinRecharges(String userId);
     @Update("UPDATE club_user SET disabled=TRUE,closed_at=#{now},password_hash=NULL,real_name_cipher=NULL,id_number_cipher=NULL,id_number_hash=NULL,identity_submitted_at=NULL,identity_consent_version=NULL WHERE id=#{userId} AND closed_at IS NULL") int close(String userId,long now);
     @Delete("DELETE FROM wechat_payment_identity WHERE user_id=#{userId}") void wechatIdentity(String userId);
+    @Delete("DELETE FROM wallet_wechat_authorization WHERE user_id=#{userId}") void wechatWithdrawalAuthorization(String userId);
     @Delete("DELETE FROM wechat_oauth_state WHERE user_id=#{userId}") void wechatState(String userId);
     @Delete("DELETE FROM wechat_login_state WHERE account_id=#{userId}") void wechatLoginStates(String userId);
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{playerId}") void bank(String playerId);

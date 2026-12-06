@@ -8,8 +8,8 @@ public interface WalletMapper {
     class Bank {public String playerId,holderCipher,numberCipher,bankName,lastFour,verificationProvider;public long updatedAt;}
     class Balance {public long total,pending,available,frozen,paid,simulation,virtualPending,virtualHolding;}
     class Income {public String incomeId,orderId,playerId,fundMode;public long amount,frozen,paid,releaseAt;public boolean blocked;}
-    class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
-    class Allocation {public String incomeId;public long amount;}
+    class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote,payoutChannel;public long amount,createdAt,updatedAt;public Long paidAt,paidAmount;}
+    class Allocation {public String incomeId;public long amount,settledAmount;}
     class Entry {public String id,playerId,fundMode,kind,referenceId;public long amount,createdAt;}
     class PlatformFunds {public long orderNet,memberCost;}
     class MemberFundTotals {public long balance,withdrawing,withdrawn,totalCount;}
@@ -60,15 +60,21 @@ public interface WalletMapper {
     @Select("SELECT * FROM wallet_income WHERE income_id=#{id} FOR UPDATE") Income income(String id);
     @Insert("INSERT INTO wallet_income(income_id,order_id,player_id,fund_mode,amount,release_at) VALUES(#{incomeId},#{orderId},#{playerId},#{fundMode},#{amount},#{releaseAt})") void insertIncome(Income i);
     @Update("UPDATE wallet_income SET amount=#{amount},frozen=#{frozen},paid=#{paid},blocked=#{blocked} WHERE income_id=#{incomeId}") void updateIncome(Income i);
-    @Select("SELECT * FROM withdrawal_request WHERE user_id=#{user} AND request_key=#{key}") Withdrawal request(String user,String key);
-    @Select("SELECT * FROM withdrawal_request WHERE id=#{id}") Withdrawal withdrawal(String id);
-    @Select("<script>SELECT * FROM withdrawal_request <where><if test='player!=null'>player_id=#{player}</if></where> ORDER BY created_at DESC,id DESC LIMIT 200</script>") List<Withdrawal> withdrawals(String player);
+    String WITHDRAWAL_VIEW = """
+        SELECT w.*, CASE WHEN p.withdrawal_id IS NULL THEN 'bank' ELSE 'wechat' END payout_channel, p.paid_amount
+        FROM withdrawal_request w LEFT JOIN wallet_wechat_payout p ON p.withdrawal_id=w.id
+        """;
+    @Select(WITHDRAWAL_VIEW + " WHERE w.user_id=#{user} AND w.request_key=#{key}") Withdrawal request(String user,String key);
+    @Select(WITHDRAWAL_VIEW + " WHERE w.id=#{id}") Withdrawal withdrawal(String id);
+    @Select("<script>" + WITHDRAWAL_VIEW + " <where><if test='player!=null'>w.player_id=#{player}</if></where> ORDER BY w.created_at DESC,w.id DESC LIMIT 200</script>") List<Withdrawal> withdrawals(String player);
     @Select("SELECT COUNT(*) FROM withdrawal_request WHERE player_id=#{id} AND status IN ('pending','approved','processing')") int active(String id);
     @Select("SELECT id FROM withdrawal_request WHERE payment_reference=#{reference}") String referenceOwner(String reference);
     @Insert("INSERT INTO withdrawal_request(id,user_id,player_id,player_name,request_key,amount,status,holder_cipher,number_cipher,bank_name,last_four,created_at,updated_at) VALUES(#{id},#{userId},#{playerId},#{playerName},#{requestKey},#{amount},#{status},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{createdAt},#{updatedAt})") void insertWithdrawal(Withdrawal w);
     @Update("UPDATE withdrawal_request SET status=#{status},review_note=#{reviewNote},payment_reference=#{paymentReference},payment_note=#{paymentNote},updated_at=#{updatedAt},paid_at=#{paidAt} WHERE id=#{id}") void updateWithdrawal(Withdrawal w);
     @Insert("INSERT INTO withdrawal_allocation(withdrawal_id,income_id,amount) VALUES(#{withdrawal},#{income},#{amount})") void allocate(String withdrawal,String income,long amount);
-    @Select("SELECT income_id,amount FROM withdrawal_allocation WHERE withdrawal_id=#{id} ORDER BY income_id") List<Allocation> allocations(String id);
+    @Select("SELECT income_id,amount,settled_amount FROM withdrawal_allocation WHERE withdrawal_id=#{id} ORDER BY income_id") List<Allocation> allocations(String id);
+    @Update("UPDATE withdrawal_allocation SET settled_amount=#{settled} WHERE withdrawal_id=#{withdrawal} AND income_id=#{income}")
+    void settleAllocation(String withdrawal,String income,long settled);
     @Insert("INSERT INTO wallet_entry(id,player_id,fund_mode,kind,reference_id,amount,created_at) VALUES(#{id},#{playerId},#{fundMode},#{kind},#{referenceId},#{amount},#{createdAt})") void entry(Entry e);
     @Select("SELECT * FROM wallet_entry WHERE player_id=#{id} ORDER BY created_at DESC,id DESC LIMIT 100") List<Entry> entries(String id);
     @Update("UPDATE income_entry SET amount=#{amount},status=#{status},paid_at=#{paidAt} WHERE id=#{id}") void syncIncome(String id,int amount,String status,Long paidAt);

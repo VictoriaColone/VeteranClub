@@ -41,8 +41,15 @@ export interface OrderInput { productId?:string; serviceType?:ServiceType; task?
 export interface Dashboard { todayRevenue: number; todayOrders: number; liveOrders: number; refundPending: number; onlinePlayers: number; totalPlayers: number; availablePlayers: number; unassigned: number; pendingPayout: number; revenueTrend: {label: string; revenue: number; orders: number}[]; gameDistribution: {name: string; orders: number; color: string}[]; recentOrders: Order[]; activity: Audit[] }
 export interface Wallet { total: number; pending: number; settled: number; available: number; orders: Order[]; settlements: Settlement[] }
 export type WithdrawalStatus='pending'|'approved'|'processing'|'paid'|'rejected'|'cancelled'|'failed';
-export interface Withdrawal {id:string;playerId:string;playerName:string;amount:number;status:WithdrawalStatus;bankName:string;lastFour:string;maskedHolder:string;reviewNote?:string;paymentReference?:string;paymentNote?:string;createdAt:number;updatedAt:number;paidAt?:number}
+export interface Withdrawal {id:string;playerId:string;playerName:string;amount:number;status:WithdrawalStatus;payoutChannel?:'bank'|'wechat';paidAmount?:number|null;bankName?:string|null;lastFour?:string|null;maskedHolder?:string|null;reviewNote?:string;paymentReference?:string;paymentNote?:string;createdAt:number;updatedAt:number;paidAt?:number}
 export const withdrawalLabels:Record<WithdrawalStatus,string>={pending:'待审核',approved:'待付款',processing:'付款处理中',paid:'已付款',rejected:'未通过',cancelled:'已撤销',failed:'确认未付款'};
+export function withdrawalStatusLabel(withdrawal:Withdrawal){
+  return withdrawal.payoutChannel==='wechat'&&withdrawal.status==='failed'&&(withdrawal.paidAmount??0)>0
+    ?'部分到账':withdrawalLabels[withdrawal.status];
+}
+export interface WechatWithdrawalCapability {enabled:boolean;wechatBound:boolean;authorized:boolean;singleLimit:number;dailyLimit:number;handoffUrl?:string}
+export interface WechatWithdrawalChallenge {appId:string;mchId:string;packageInfo:string}
+export type WechatWithdrawalAuthorization={authorized:true}|(WechatWithdrawalChallenge&{authorized?:false});
 export interface WalletBank {bankName:string;lastFour:string;maskedHolder:string;updatedAt:number;verification:'manual_required'|'verified'}
 export interface WalletBankInput {holder:string;bankName:string;bankNumber:string;password:string;consent:boolean}
 export interface MemberWallet {total:number;balance?:number;pending:number;available:number;frozen:number;settled:number;simulation:number;virtualPending?:number;virtualHolding?:number;virtualHoldDays?:number;holdHours:number;bank?:WalletBank;withdrawals:Withdrawal[];entries:{id:string;fundMode:'real'|'simulation'|'virtual_pending';kind:string;referenceId:string;amount:number;createdAt:number}[]}
