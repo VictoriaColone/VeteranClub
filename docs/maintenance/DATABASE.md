@@ -1083,5 +1083,5 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 
 - `wallet_wechat_authorization` 记录成员在指定小程序 AppID 和出款商户下的授权申请编号、微信授权编号、状态、收款和实名的带密钥摘要。`wallet_wechat_payout` 记录提现关联的出款身份、加密实名快照、已实际到账金额、任务时间和租约。`wallet_wechat_bill` 记录每个子转账的固定单号、金额、额度日期和微信单号。`wallet_wechat_merchant_quota` 提供每个出款商户的额度预占事务锁。
 - `withdrawal_request` 的银行账户快照字段允许为空，供零钱申请使用。`withdrawal_allocation.settled_amount` 记录该分配中已确认的分笔到账金额。旧申请按照关联记录区分渠道，既有银行卡账户、金额、提现流水和历史结算不回填重算。
-- RDS 先做快照，再由 DBA 执行 [`wechat-balance-withdrawals-v20.sql`](../../server/src/main/resources/db/schema/wechat-balance-withdrawals-v20.sql)。部署后由应用核验表、列和索引并登记 Flyway V20。应用账号沿用 DML 权限。配置未完成真实付款验收前将 `CLUB_WECHAT_TRANSFER_ENABLED` 保持默认值。
+- RDS 先做快照，再由 DBA 执行 [`wechat-balance-withdrawals-v20.sql`](../../server/src/main/resources/db/schema/wechat-balance-withdrawals-v20.sql)。部署后由应用核验表、列和索引并登记 Flyway V20。应用账号沿用 DML 权限。核对出款商户、权限、AppID、凭据及限额后可开启 `CLUB_WECHAT_TRANSFER_ENABLED`，实际到账由微信转账查单确认。
 - 生产通过 RDS 快照 `3266266802` 建立恢复点，预建后的新增表为空，原提现申请及流转数据保留，临时 DDL 账号已移除。23:09（上海时间）生产 Flyway 完成 V20 核验和登记。
