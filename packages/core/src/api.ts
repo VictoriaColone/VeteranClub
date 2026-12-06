@@ -39,7 +39,11 @@ export class ClubApi {
     this.session=session;
     return session;
   }
-  bindWechatMiniProgram(code:string,smsCode:string){return this.request<void>('POST','/v1/auth/wechat/mini-program/bind',{code,smsCode});}
+  bindWechatMiniProgram(code:string,verification:string|{phoneCode:string},contactWechat?:string){
+    const proof=typeof verification==='string'?{smsCode:verification}:verification;
+    return this.request<void>('POST','/v1/auth/wechat/mini-program/bind',
+      {...proof,code,...(contactWechat===undefined?{}:{contactWechat})});
+  }
   wechatH5Login(){return this.request<{url:string}>('POST','/v1/auth/wechat/h5/authorize',{});}
   bindWechatH5(smsCode:string){return this.request<{url:string}>('POST','/v1/auth/wechat/h5/bind',{smsCode});}
   resetUserPassword(phone:string,code:string,password:string){return this.request<void>('POST','/v1/auth/password/reset',{phone,code,password});}

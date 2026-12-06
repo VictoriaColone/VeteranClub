@@ -41,6 +41,7 @@ public class WechatLoginService {
     private final WechatLoginConfig config;
     private final ClubConfig club;
     private final WechatLoginProvider provider;
+    private final WechatMiniPhoneProvider miniPhone;
     private final WechatLoginStateMapper states;
     private final AuditService audit;
     private final Clock clock;
@@ -49,7 +50,8 @@ public class WechatLoginService {
     private final TransactionTemplate tx;
 
     WechatLoginService(AuthMapper users, CatalogMapper catalog, AuthService auth, WechatLoginConfig config,
-            ClubConfig club, WechatLoginProvider provider, WechatLoginStateMapper states, AuditService audit,
+            ClubConfig club, WechatLoginProvider provider, WechatMiniPhoneProvider miniPhone,
+            WechatLoginStateMapper states, AuditService audit,
             Clock clock, Crypto crypto, AbuseService abuse, PlatformTransactionManager manager) {
         this.users = users;
         this.catalog = catalog;
@@ -57,6 +59,7 @@ public class WechatLoginService {
         this.config = config;
         this.club = club;
         this.provider = provider;
+        this.miniPhone = miniPhone;
         this.states = states;
         this.audit = audit;
         this.clock = clock;
@@ -85,14 +88,20 @@ public class WechatLoginService {
         return login(MINI_PROVIDER, config.mini.id(), provider.miniProgram(code).openId(), true);
     }
 
-    void miniBind(Actor actor, String code, String smsCode, String ip) {
+    void miniBind(Actor actor, String code, String smsCode, String phoneCode, String contact, String ip) {
         actor.user();
         require(actor.bearer(), 403, "请在微信小程序中绑定");
         miniEnabled(ip);
         abuse.limit("wechat-bind-user", actor.id(), 10, 300_000);
+        String verifiedPhone = null;
+        if (phoneCode != null) {
+            require(miniPhone.enabled(), 503, "微信手机号授权暂不可用，请使用短信验证");
+            abuse.limit("phone-wechat-mini-ip", ip, 20, 60_000);
+            verifiedPhone = AuthService.phone(miniPhone.verifiedPhone(phoneCode));
+        }
         String openId = provider.miniProgram(code).openId();
-        auth.verifyWechatBindCode(actor, smsCode, ip);
-        bind(MINI_PROVIDER, config.mini.id(), openId, actor.id(), actor.tokenHash(), true);
+        if (smsCode != null) auth.verifyWechatBindCode(actor, smsCode, ip);
+        bind(MINI_PROVIDER, config.mini.id(), openId, actor.id(), actor.tokenHash(), true, contact, verifiedPhone);
     }
 
     private void miniEnabled(String ip) {
@@ -130,6 +139,13 @@ public class WechatLoginService {
     }
 
     record Contact(String contactWechat) {}
+    public record MiniContactStatus(boolean bound, String contactWechat) {}
+
+    static String contactFrom(Inputs in) {
+        String contact=in.text("contactWechat",6,20);
+        require(contact.matches("[A-Za-z][A-Za-z0-9_-]{5,19}"),400,"请填写6至20位微信号，以字母开头，可包含数字、下划线和短横线");
+        return contact;
+    }
 
     Contact contact(Actor actor) {
         return new Contact(contactValue(verifiedMiniBinding(actor)));
@@ -138,8 +154,7 @@ public class WechatLoginService {
     Contact saveContact(Actor actor,Map<String,Object> body) {
         actor.user();
         require(actor.bearer(),403,"请使用微信小程序");
-        String contact=new Inputs(body,"contactWechat").text("contactWechat",6,20);
-        require(contact.matches("[A-Za-z][A-Za-z0-9_-]{5,19}"),400,"请填写6至20位微信号，以字母开头，可包含数字、下划线和短横线");
+        String contact=contactFrom(new Inputs(body,"contactWechat"));
         return tx.execute(status->{
             var user=users.lockUser(actor.id());
             require(user!=null&&!user.disabled,403,"当前账号不可用");
@@ -147,10 +162,7 @@ public class WechatLoginService {
             var session=users.lockSession(actor.tokenHash());
             require(session!=null&&session.bearer&&"user".equals(session.audience)&&actor.id().equals(session.accountId)
                 &&session.expiresAt>clock.millis(),401,"登录已失效，请重新登录");
-            if(!contact.equals(contactValue(binding))) {
-                require(users.updateMiniContact(binding.id,actor.id(),miniAppId(),crypto.encrypt(contact))==1,
-                    409,"微信绑定已变更，请重新填写");
-            }
+            updateContact(binding,contact);
             return new Contact(contact);
         });
     }
@@ -161,8 +173,16 @@ public class WechatLoginService {
         return contact;
     }
 
-    public String savedMiniContact(String userId) {
-        return contactValue(users.wechatByUser(userId,MINI_PROVIDER,miniAppId()));
+    public MiniContactStatus miniContactStatus(String userId) {
+        var binding=users.wechatByUser(userId,MINI_PROVIDER,miniAppId());
+        return new MiniContactStatus(binding!=null,contactValue(binding));
+    }
+
+    private void updateContact(AuthMapper.Identity binding,String contact) {
+        if(!contact.equals(contactValue(binding))) {
+            require(users.updateMiniContact(binding.id,binding.userId,binding.appId,crypto.encrypt(contact))==1,
+                409,"微信绑定已变更，请重新填写");
+        }
     }
 
     private String contactValue(AuthMapper.Identity binding) {
@@ -216,7 +236,7 @@ public class WechatLoginService {
         try {
             String openId = provider.h5(code);
             if (binding) {
-                bind(H5_PROVIDER, config.h5.id(), openId, state.accountId, state.sessionHash, false);
+                bind(H5_PROVIDER, config.h5.id(), openId, state.accountId, state.sessionHash, false, null, null);
                 return callback(true, "success", null, true);
             }
             return callback(false, "success", login(H5_PROVIDER, config.h5.id(), openId, false), true);
@@ -255,7 +275,8 @@ public class WechatLoginService {
         });
     }
 
-    private void bind(String channel, String appId, String openId, String userId, String sessionHash, boolean bearer) {
+    private void bind(String channel, String appId, String openId, String userId, String sessionHash, boolean bearer,
+            String contact, String verifiedPhone) {
         try {
             tx.executeWithoutResult(status -> {
                 var user = users.lockUser(userId);
@@ -263,10 +284,16 @@ public class WechatLoginService {
                 require(user != null && !user.disabled && session != null && "user".equals(session.audience)
                     && user.id.equals(session.accountId) && session.bearer == bearer && session.expiresAt > clock.millis(),
                     403, "登录状态已失效，请重新登录");
+                if (verifiedPhone != null) {
+                    var registered = users.phoneByUser(userId);
+                    require(registered != null && Crypto.equal(registered.subjectHash, crypto.digest("phone:" + verifiedPhone)),
+                        403, "微信授权手机号与当前账号的注册手机号不一致，请使用短信验证");
+                }
                 String hash = subject(channel, appId, openId);
                 var previous = users.wechatByUser(userId, channel, appId);
                 if (previous != null) {
                     require(Crypto.equal(previous.subjectHash, hash), 409, ALREADY_BOUND);
+                    if (contact != null) updateContact(previous,contact);
                     return;
                 }
                 var other = users.wechatIdentity(channel, appId, hash);
@@ -278,6 +305,7 @@ public class WechatLoginService {
                 identity.appId = appId;
                 identity.subjectHash = hash;
                 identity.subjectCipher = crypto.encrypt(openId);
+                identity.contactWechatCipher = contact == null ? null : crypto.encrypt(contact);
                 identity.maskedValue = "微信";
                 identity.createdAt = clock.millis();
                 users.insertIdentity(identity);

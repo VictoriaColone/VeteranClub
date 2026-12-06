@@ -268,9 +268,8 @@ const walletVisible=computed(()=>isWeixinMiniProgram || !!identity.profile?.esco
 function openWallet(){if(walletVisible.value)uni.navigateTo({url:'/pages/account/wallet'});}
 const nativeCheckout=isWeixinMiniProgram&&httpMode;
 // #ifdef MP-WEIXIN
-const wechatContactState=ref<'loading'|'bound'|'unbound'|'failed'>('loading');
-const wechatContactError=ref(''),savedWechatContact=ref('');
-const wechatEdited=ref(false);
+const wechatContactState=ref<'loading'|'ready'|'missing'|'unbound'|'failed'>('loading');
+const wechatContactError=ref('');
 let wechatLookup=0;
 async function reloadWechatContact(){
   const owner=identity.session?.userId,lookup=++wechatLookup;
@@ -281,23 +280,22 @@ async function reloadWechatContact(){
   try{
     const result=await api.wechatContact();
     if(!current())return;
-    savedWechatContact.value=result.contactWechat??'';
-    if(!wechatEdited.value)contactWechat.value=savedWechatContact.value;
-    wechatContactState.value='bound';
+    contactWechat.value=result.contactWechat??'';
+    wechatContactState.value=contactWechat.value?'ready':'missing';
   }catch(cause){
     if(!current())return;
+    contactWechat.value='';
     if(cause instanceof ApiError && cause.code===409){
       wechatContactState.value='unbound';
-      savedWechatContact.value='';contactWechat.value='';wechatEdited.value=false;
     }else{
       wechatContactState.value='failed';
       wechatContactError.value=cause instanceof Error?cause.message:'暂时无法查询微信绑定状态';
     }
   }
 }
-function bindCheckoutWechat(){
+function openCheckoutWechat(){
   if(busy.value)return;
-  uni.navigateTo({url:'/pages/account/security?mode=bind-wechat&returnTo=checkout',fail:()=>notify('未能打开微信绑定，请重试')});
+  uni.navigateTo({url:'/pages/account/security?mode=bind-wechat&returnTo=checkout',fail:()=>notify('未能打开账号安全，请重试')});
 }
 // #endif
 function paymentUrl(orderId:string){return '/pages/account/wechat-pay?orderId='+encodeURIComponent(orderId);}
@@ -342,7 +340,7 @@ function prepareCheckout(item:Product){
   quantity.value=1;copies.value=1;contactPhone.value='';contactWechat.value='';note.value='';contactPhoneTouched.value=false;sheet.value='checkout';
   void prefillRegistrationPhone();
   // #ifdef MP-WEIXIN
-  wechatEdited.value=false;savedWechatContact.value='';void reloadWechatContact();
+  void reloadWechatContact();
   // #endif
 }
 async function initializeFlow(){
@@ -390,12 +388,11 @@ async function createOrder(){await run(async()=>{
   if(!validContactPhone(contactPhone.value)){notify('请填写有效联系电话（手机或座机）');return;}
   const wechatId=contactWechat.value.trim();
   // #ifdef MP-WEIXIN
-  if(wechatContactState.value!=='bound'){
-    notify(wechatContactState.value==='unbound'?'请先绑定微信再下单':'请先确认微信绑定状态');
+  if(wechatContactState.value!=='ready'||!wechatId){
+    if(wechatContactState.value==='unbound')notify('请先绑定微信再下单');
+    else if(wechatContactState.value==='missing')notify('请先保存本人微信号再下单');
+    else notify('请先确认微信绑定状态');
     return;
-  }
-  if(!/^[A-Za-z][A-Za-z0-9_-]{5,19}$/.test(wechatId)){
-    wechatContactError.value='请填写 6 至 20 位微信号，以字母开头，可含数字、下划线和短横线。';return;
   }
   // #endif
   if(!await checkOrdering() || !current())return;
@@ -405,16 +402,6 @@ async function createOrder(){await run(async()=>{
   }
   const region=games.value.find(game=>game.id===product.gameId)?.regions[0];
   if(!region)throw new Error('游戏区服配置暂时不可用，请重新打开商品');
-  // #ifdef MP-WEIXIN
-  if(wechatId!==savedWechatContact.value){
-    try{
-      const result=await api.saveWechatContact(wechatId);
-      if(!current())return;
-      if(result.contactWechat!==wechatId)throw new Error('微信号保存未确认，请重试');
-      savedWechatContact.value=wechatId;wechatEdited.value=false;
-    }catch(cause){if(current())void reloadWechatContact();throw cause;}
-  }
-  // #endif
   const orderRequest=api.createOrder({productId:product.id,...(member?{playerId:member.id}:{}),serviceType:product.serviceType,gameId:product.gameId,region,quantity:product.serviceType==='escort'?1:quantity.value,copies:product.serviceType==='escort'?copies.value:1,contactPhone:contactPhone.value.trim(),contactWechat:wechatId,note:note.value});
   const order=await orderRequest.catch(cause=>{
     // #ifdef MP-WEIXIN
@@ -656,14 +643,16 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 </view>
                 <!-- #ifdef MP-WEIXIN -->
                 <view class="checkout-field-row"><text class="checkout-label">微信号<text class="required-mark"> *</text></text>
-                  <input v-if="wechatContactState==='bound'" v-model="contactWechat" class="checkout-input" aria-label="本人微信号" placeholder-class="field-placeholder"
-                    :cursor-spacing="24" :maxlength="20" :disabled="busy" placeholder="请输入本人微信号" @input="wechatEdited=true;wechatContactError=''"/>
-                  <button v-else-if="wechatContactState==='unbound'" class="checkout-wechat-link" hover-class="club-pressed" @tap="bindCheckoutWechat">去绑定微信</button>
-                  <button v-else-if="wechatContactState==='failed'" class="checkout-wechat-link" hover-class="club-pressed" @tap="reloadWechatContact">重新查询</button>
-                  <text v-else class="checkout-label" role="status">正在查询微信绑定状态…</text>
+                  <text v-if="wechatContactState==='ready'" class="checkout-contact-value">{{contactWechat}}</text>
+                  <button v-else-if="wechatContactState==='unbound'||wechatContactState==='missing'" class="checkout-wechat-link"
+                    hover-class="club-pressed" :disabled="busy" @tap="openCheckoutWechat">
+                    {{wechatContactState==='unbound'?'去绑定微信':'去填写微信号'}}
+                  </button>
+                  <button v-else-if="wechatContactState==='failed'" class="checkout-wechat-link"
+                    hover-class="club-pressed" :disabled="busy" @tap="reloadWechatContact">重新查询</button>
+                  <text v-else class="checkout-contact-note" role="status">正在查询微信号…</text>
                 </view>
                 <view v-if="wechatContactError" class="checkout-contact-note checkout-contact-error" role="alert">{{wechatContactError}}</view>
-                <view v-else-if="wechatContactState==='bound'&&!savedWechatContact" class="checkout-contact-note">微信号可在微信「我」页面查看，提交后下次自动填入。</view>
                 <!-- #endif -->
                 <!-- #ifndef MP-WEIXIN -->
                 <view class="checkout-field-row"><text class="checkout-label">微信号</text>

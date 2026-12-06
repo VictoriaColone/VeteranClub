@@ -7,6 +7,13 @@ import cn.normanclub.business.Rows.*;
 @Mapper
 public interface LedgerMapper {
     @Select("SELECT * FROM income_entry WHERE order_id=#{order} AND player_id=#{player}") Income income(String order,String player);
+    @Select("""
+        <script>
+        SELECT order_id,player_id FROM income_entry WHERE status='paid' AND order_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<Income> paidSharesForOrders(@Param("ids") List<String> ids);
     @Select("<script>SELECT * FROM income_entry <if test='player!=null'>WHERE player_id=#{player}</if> ORDER BY created_at DESC LIMIT 1000</script>") List<Income> incomes(String player);
     @Select("SELECT COALESCE(SUM(amount-paid),0) FROM wallet_income WHERE fund_mode='real'") long realPending();
     @Select("<script>SELECT COALESCE(SUM(amount),0) AS total,COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) AS paid FROM income_entry <if test='player!=null'>WHERE player_id=#{player}</if></script>") WalletTotals totals(String player);

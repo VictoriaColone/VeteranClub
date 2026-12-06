@@ -15,9 +15,24 @@ import cn.normanclub.config.ClubConfig;
 import static cn.normanclub.common.ApiException.require;
 
 public class ApiSecurityFilter extends OncePerRequestFilter {
+    private static final String PRESENCE_AUTH = ApiSecurityFilter.class.getName()+".PRESENCE_AUTH";
     private final AuthService auth;private final AbuseService abuse;private final ClubConfig config;private final JsonMapper json;
     public ApiSecurityFilter(AuthService auth,AbuseService abuse,ClubConfig config,JsonMapper json){this.auth=auth;this.abuse=abuse;this.config=config;this.json=json;}
+    private static boolean presenceStream(HttpServletRequest request) {
+        return "GET".equals(request.getMethod())&&"/v1/players/events".equals(request.getRequestURI());
+    }
+    @Override protected boolean shouldNotFilterAsyncDispatch(){return false;}
+    @Override protected boolean shouldNotFilter(HttpServletRequest request){
+        return isAsyncDispatch(request)&&!presenceStream(request);
+    }
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain)throws ServletException,IOException {
+        if(isAsyncDispatch(request)){
+            if(request.getAttribute(PRESENCE_AUTH) instanceof UsernamePasswordAuthenticationToken authentication){
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+            }
+            chain.doFilter(request,response);
+            return;
+        }
         String requestId=UUID.randomUUID().toString();request.setAttribute("requestId",requestId);response.setHeader("X-Request-ID",requestId);response.setHeader("Cache-Control","no-store");
         try{
             require(Set.of("GET","POST","PATCH","DELETE","OPTIONS").contains(request.getMethod()),405,"请求方法不支持");
@@ -50,7 +65,12 @@ public class ApiSecurityFilter extends OncePerRequestFilter {
             if(actor!=null){
                 if(!Set.of("GET","OPTIONS").contains(request.getMethod())&&!actor.bearer())auth.csrf(actor,request.getHeader("X-CSRF-Token"));
                 abuse.limit("api-account",actor.id(),300,60_000);
-                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor,null,List.of(new SimpleGrantedAuthority("ROLE_"+actor.role().toUpperCase(Locale.ROOT)))));
+                var authentication=new UsernamePasswordAuthenticationToken(actor,null,List.of(new SimpleGrantedAuthority("ROLE_"+actor.role().toUpperCase(Locale.ROOT))));
+                SecurityContextHolder.getContext().setAuthentication(authentication);
+                // SSE completion dispatches again in a new thread. Retain the authenticated user only for this servlet request.
+                if(!actor.staff()&&presenceStream(request)){
+                    request.setAttribute(PRESENCE_AUTH,authentication);
+                }
             }
             String override=request.getHeader("X-HTTP-Method-Override");
             HttpServletRequest bounded=new BoundedRequest(request);

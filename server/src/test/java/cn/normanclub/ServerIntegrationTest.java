@@ -2,6 +2,9 @@ package cn.normanclub;
 
 import java.net.URI;
 import java.net.http.*;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -71,6 +74,7 @@ class ServerIntegrationTest {
     @Autowired UserIdentityService identities;@Autowired UserIdentityMapper identityDb;
     @Autowired AuditService identityAudit;@Autowired AccountClosureService closure;
     @Autowired OrderService orders;@Autowired OrderMapper orderDb;@Autowired LedgerMapper ledgerDb;@Autowired LedgerService ledger;
+    @Autowired PresenceUpdates presence;
     @Autowired PaymentService payments;@Autowired TaskService tasks;@Autowired TaskMapper taskDb;@Autowired TaskRunner runner;
     @Autowired StaffService staff;@Autowired AdminService admin;@Autowired RecordingSms sms;@Autowired TestClock clock;
     @Autowired AbuseService abuse;@Autowired ClubConfig config;@Autowired Crypto crypto;@Autowired JsonMapper json;@Autowired JdbcTemplate jdbc;
@@ -105,6 +109,32 @@ class ServerIntegrationTest {
     }
     JsonNode data(HttpResponse<String> response){return json.readTree(response.body()).path("data");}
     Map<String,String> bearer(User user){return Map.of("Authorization","Bearer "+user.token,"X-Session-Audience","user","X-Client-Type","mini-program");}
+    @Test @Timeout(15) void authenticatedPresenceCompletesAsyncWithoutCreatingAnHttpSession()throws Exception{
+        String path="/v1/players/events";
+        assertEquals(401,request("GET",path,null,Map.of("Accept","text/event-stream")).statusCode());
+        var account=rawUser();
+        var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path))
+            .header("Accept","text/event-stream")
+            .header("Cookie","norman-user-session="+auth.passwordLogin(account.phone(),PASSWORD,"192.0.2.42",false).token())
+            .GET().build();
+        try{
+            var response=HttpClient.newHttpClient().send(req,HttpResponse.BodyHandlers.ofInputStream());
+            try(var stream=new BufferedReader(new InputStreamReader(response.body(),StandardCharsets.UTF_8))){
+                assertEquals(200,response.statusCode());
+                assertTrue(response.headers().allValues("Set-Cookie").isEmpty());
+                assertEquals("event:presence",stream.readLine());
+                assertEquals("data:refresh",stream.readLine());
+                assertEquals("retry:1500",stream.readLine());
+                assertEquals("",stream.readLine());
+                presence.close();
+                // A committed stream must end cleanly, without another authorization response or a broken chunk.
+                assertNull(stream.readLine());
+            }
+        }finally{
+            presence.close();
+        }
+        assertEquals(401,request("GET",path,null,Map.of("Accept","text/event-stream")).statusCode());
+    }
     Map<String,String> cookieHeaders(HttpResponse<String> login,boolean csrf){
         Map<String,String> headers=new HashMap<>();headers.put("X-Session-Audience","staff");StringJoiner cookies=new StringJoiner("; ");for(String value:login.headers().allValues("set-cookie")){String pair=value.split(";",2)[0];cookies.add(pair);if(csrf&&pair.startsWith("norman-staff-csrf="))headers.put("X-CSRF-Token",pair.substring("norman-staff-csrf=".length()));}headers.put("Cookie",cookies.toString());return headers;
     }
@@ -1030,6 +1060,10 @@ class ServerIntegrationTest {
         orders.act(lead.actor,o.id,"start",Map.of());orders.act(lead.actor,o.id,"finish",map("taskCompleted",true,"note","约定任务已经完成"));orders.act(buyer.actor,o.id,"confirm",Map.of());orders.act(buyer.actor,o.id,"confirm",Map.of());
         assertEquals(4050,ledgerDb.income(o.id,lead.actor.playerId()).amount);assertEquals(3600,ledgerDb.income(o.id,assistant.actor.playerId()).amount);
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM income_entry WHERE order_id=?",Integer.class,o.id));
+        var completed = orders.list(lead.actor,Map.of("status","completed")).stream()
+            .filter(view->o.id.equals(view.get("id"))).findFirst().orElseThrow();
+        assertEquals(orders.get(lead.actor,o.id).get("settlementStatus"),completed.get("settlementStatus"));
+        assertEquals("13800000000",completed.get("contactPhone"));
     }
     @Test void legacyOrderCommissionAndAllocationsDoNotChangeAfterMemberRatesAreAdjusted(){
         User buyer=user(),lead=qualified("escort"),assistant=qualified("escort");Order o=create(buyer,"escort",10000);
@@ -1129,14 +1163,22 @@ class ServerIntegrationTest {
         User target=qualified("escort");
         bind(target);
         String id=target.actor.id(),profile="/v1/admin/users/"+id+"/details",contact="Fixture_Wechat";
-        jdbc.update("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,contact_wechat_cipher,masked_value,created_at) VALUES(?,?,'wechat-mini','wx0000000000000001',?,?,?,'',1)",
-            unique(),id,crypto.digest("fixture-binding:"+id),crypto.encrypt("fixture-openid-not-contact"),crypto.encrypt(contact));
         var adminLogin=request("POST","/v1/auth/staff/login",map("username",staffAccount("admin"),"password",PASSWORD),Map.of());
         var financeLogin=request("POST","/v1/auth/staff/login",map("username",staffAccount("finance"),"password",PASSWORD),Map.of());
         var adminHeaders=cookieHeaders(adminLogin,true);
         assertEquals(401,request("GET",profile,null,Map.of()).statusCode());
         assertEquals(403,request("GET",profile,null,bearer(target)).statusCode());
         assertEquals(403,request("GET",profile,null,cookieHeaders(financeLogin,true)).statusCode());
+        var unbound=data(request("GET",profile,null,adminHeaders));
+        assertFalse(unbound.path("wechatBound").asBoolean());
+        assertTrue(unbound.path("contactWechat").isNull());
+        String bindingId=unique();
+        jdbc.update("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,masked_value,created_at) VALUES(?,?,'wechat-mini','wx0000000000000001',?,?,'',1)",
+            bindingId,id,crypto.digest("fixture-binding:"+id),crypto.encrypt("fixture-openid-not-contact"));
+        var missingContact=data(request("GET",profile,null,adminHeaders));
+        assertTrue(missingContact.path("wechatBound").asBoolean());
+        assertTrue(missingContact.path("contactWechat").isNull());
+        jdbc.update("UPDATE login_identity SET contact_wechat_cipher=? WHERE id=?",crypto.encrypt(contact),bindingId);
         var list=request("GET","/v1/admin/users",null,adminHeaders);
         assertFalse(list.body().contains(target.phone));assertFalse(list.body().contains(contact));
         var details=request("GET",profile,null,adminHeaders);
@@ -1144,12 +1186,13 @@ class ServerIntegrationTest {
         assertTrue(details.headers().firstValue("cache-control").orElse("").contains("no-store"));
         var found=data(details);
         assertEquals(target.phone,found.path("phone").asText());
+        assertTrue(found.path("wechatBound").asBoolean());
         assertEquals(contact,found.path("contactWechat").asText());
         assertEquals("测试银行",found.path("bank").path("bankName").asText());
         assertEquals("1111",found.path("bank").path("lastFour").asText());
         assertEquals("verified",found.path("bank").path("verification").asText());
         assertFalse(details.body().contains("4111111111111111"));assertFalse(details.body().contains("fixture-openid-not-contact"));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE target=? AND action='查看成员详情'",Integer.class,id));
+        assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE target=? AND action='查看成员详情'",Integer.class,id));
         assertEquals(0,data(request("GET","/v1/admin/audit",null,adminHeaders)).size());
         assertEquals(0,data(request("GET","/v1/admin/dashboard",null,adminHeaders)).path("activity").size());
     }

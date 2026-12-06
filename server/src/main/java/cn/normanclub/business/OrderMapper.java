@@ -48,6 +48,14 @@ public interface OrderMapper {
     @Select("SELECT * FROM club_order WHERE status='unpaid' AND expires_at<=#{now} ORDER BY expires_at LIMIT 100") List<Order> expired(long now);
     @Select("SELECT * FROM club_order WHERE status='waiting' AND paid_at IS NOT NULL AND preferred_player_id IS NULL AND refund_status NOT IN ('pending','processing') AND boss_id!=#{user} AND service_type=#{type} ORDER BY created_at LIMIT 100") List<Order> candidates(String user,String type);
     @Select("SELECT * FROM order_member WHERE order_id=#{id} ORDER BY position") List<Member> members(String id);
+    @Select("""
+        <script>
+        SELECT * FROM order_member WHERE order_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY order_id,position
+        </script>
+        """)
+    List<Member> membersForOrders(@Param("ids") List<String> ids);
     @Insert("INSERT INTO order_member(order_id,player_id,name,position,settlement_id,commission_bps) VALUES(#{orderId},#{playerId},#{name},#{position},#{settlementId},#{commissionBps})") void addMember(Member m);
     @Delete("DELETE FROM order_member WHERE order_id=#{order} AND player_id=#{player}") void removeMember(String order,String player);
     @Delete("DELETE FROM order_member WHERE order_id=#{id}") void clearMembers(String id);
@@ -58,6 +66,14 @@ public interface OrderMapper {
     @Delete("DELETE FROM busy_slot WHERE order_id=#{order} AND player_id=#{player}") void releaseMember(String order,String player);
     @Delete("DELETE FROM busy_slot WHERE order_id=#{id}") void release(String id);
     @Select("SELECT * FROM order_event WHERE order_id=#{id} ORDER BY at,id") List<Event> events(String id);
+    @Select("""
+        <script>
+        SELECT * FROM order_event WHERE order_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY order_id,at,id
+        </script>
+        """)
+    List<Event> eventsForOrders(@Param("ids") List<String> ids);
     @Insert("INSERT INTO order_event(id,order_id,at,actor,label,note) VALUES(#{id},#{orderId},#{at},#{actor},#{label},#{note})") void event(Event e);
     @Select("SELECT * FROM idempotency_request WHERE owner_id=#{owner} AND request_key=#{key}") Request request(String owner,String key);
     @Insert("INSERT INTO idempotency_request(owner_id,request_key,request_hash,order_id,created_at) VALUES(#{ownerId},#{requestKey},#{requestHash},#{orderId},#{createdAt})") void requestInsert(Request r);

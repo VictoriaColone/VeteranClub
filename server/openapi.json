@@ -422,7 +422,7 @@
     "/v1/auth/wechat/mini-program/bind": {
       "post": {
         "summary": "为正在登录的账号绑定小程序微信",
-        "description": "使用一次性微信 code 和注册手机号的 bind-wechat 验证码。",
+        "description": "使用一次性微信登录 code。手机号验证任选其一：注册手机号的 bind-wechat 短信，或与注册手机号匹配的微信手机号授权凭证。本人填写的联系微信号与绑定在同一事务保存。",
         "security": [
           {
             "BearerAuth": []
@@ -448,6 +448,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "微信授权手机号与当前注册手机号不一致或会话类型不符"
           },
           "409": {
             "description": "绑定冲突",
@@ -488,11 +491,22 @@
                     "type": "string",
                     "pattern": "^[0-9]{6}$",
                     "writeOnly": true
+                  },
+                  "phoneCode": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,256}$",
+                    "writeOnly": true
+                  },
+                  "contactWechat": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{5,19}$",
+                    "description": "本人填写的联系微信号。兼容旧客户端，可省略。"
                   }
                 },
-                "required": [
-                  "code",
-                  "smsCode"
+                "required": ["code"],
+                "oneOf": [
+                  {"required": ["smsCode"]},
+                  {"required": ["phoneCode"]}
                 ]
               }
             }
@@ -6219,7 +6233,7 @@
     "/v1/admin/users/{id}/details": {
       "get": {
         "summary": "查询在册成员联系与收款资料",
-        "description": "仅限管理员本人 StaffCookie。返回注册手机号、用户保存的联系微信号，以及银行卡名称、尾号和核验状态。",
+        "description": "仅限管理员本人 StaffCookie。返回注册手机号、当前小程序微信绑定状态、用户保存的联系微信号，以及银行卡名称、尾号和核验状态。",
         "security": [
           {
             "StaffCookie": []
@@ -6267,6 +6281,9 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "wechatBound": {
+                              "type": "boolean"
                             },
                             "contactWechat": {
                               "type": [

@@ -21,7 +21,7 @@ public interface AuthMapper {
     @Select("SELECT * FROM login_identity WHERE user_id=#{userId} AND provider='phone' AND app_id='' ORDER BY created_at DESC,id LIMIT 1") Identity phoneByUser(String userId);
     @Select("SELECT * FROM login_identity WHERE provider=#{provider} AND app_id=#{appId} AND subject_hash=#{hash}") Identity wechatIdentity(String provider,String appId,String hash);
     @Select("SELECT * FROM login_identity WHERE user_id=#{userId} AND provider=#{provider} AND app_id=#{appId} ORDER BY created_at DESC,id LIMIT 1") Identity wechatByUser(String userId,String provider,String appId);
-    @Insert("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,masked_value,created_at) VALUES(#{id},#{userId},#{provider},#{appId},#{subjectHash},#{subjectCipher},#{maskedValue},#{createdAt})") void insertIdentity(Identity id);
+    @Insert("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,contact_wechat_cipher,masked_value,created_at) VALUES(#{id},#{userId},#{provider},#{appId},#{subjectHash},#{subjectCipher},#{contactWechatCipher},#{maskedValue},#{createdAt})") void insertIdentity(Identity id);
     @Update("UPDATE login_identity SET contact_wechat_cipher=#{cipher} WHERE id=#{id} AND user_id=#{userId} AND provider='wechat-mini' AND app_id=#{appId}")
     int updateMiniContact(String id,String userId,String appId,String cipher);
     @Select("SELECT * FROM staff_account WHERE username=#{username}") Staff staffByUsername(String username);

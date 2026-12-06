@@ -215,11 +215,13 @@
 
 .checkout-wechat-link {
   min-height: 44px;
+  margin-left: auto;
   padding: 0 8px;
   color: var(--club-primary);
   font-size: 14px;
   text-align: left;
 }
+.checkout-contact-value { min-width: 0; color: var(--club-text); font-size: 14px; overflow-wrap: anywhere; }
 .checkout-contact-note { padding: 6px 0; color: var(--club-secondary); font-size: 12px; line-height: 1.55; }
 .checkout-contact-error { color: var(--club-danger); }
 

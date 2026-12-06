@@ -28,16 +28,19 @@ public class OrderService {
         if(type!=null)CatalogService.type(type);if(game!=null)CatalogService.game(game);
         if(status!=null)require(Set.of("unpaid","waiting","accepted","serving","confirming","completed","cancelled").contains(status),400,"订单状态无效");
         if(refund!=null)require(Set.of("none","pending","processing","refunded","rejected").contains(refund),400,"售后状态无效");
-        boolean hall=scope.equals("hall");if(hall&&!a.staff())require(!catalog.qualifications(a.playerId()).isEmpty(),403,"尚未取得接单资格");
+        boolean hall=scope.equals("hall"), memberHall=hall&&!a.staff();
+        var qualifications=memberHall?catalog.qualifications(a.playerId()):List.<Qualification>of();
+        if(memberHall)require(!qualifications.isEmpty(),403,"尚未取得接单资格");
         String query=filter.get("query")==null?null:Inputs.like(filter.get("query"));
-        Profile receiver=hall&&!a.staff()?catalog.profile(a.playerId()):null;
-        Set<String> permissions=receiver!=null&&receiver.approved?catalog.qualifications(receiver.id).stream().map(q->q.serviceType+":"+q.gameId).collect(java.util.stream.Collectors.toSet()):Set.of();
+        Profile receiver=memberHall?catalog.profile(a.playerId()):null;
+        Set<String> permissions=receiver!=null&&receiver.approved?qualifications.stream().map(q->q.serviceType+":"+q.gameId).collect(java.util.stream.Collectors.toSet()):Set.of();
         List<Order> source=hall?pool.orders():db.list(a.staff(),false,a.id(),a.playerId(),type,game,status,refund,query);
         String term=filter.getOrDefault("query","").trim().toLowerCase(Locale.ROOT);
-        return source.stream().filter(o->!hall||((a.staff()||(!o.bossId.equals(a.id())&&permissions.contains(o.serviceType+":"+o.gameId)))
+        List<Order> selected=source.stream().filter(o->!hall||((a.staff()||(!o.bossId.equals(a.id())&&permissions.contains(o.serviceType+":"+o.gameId)))
             &&(type==null||type.equals(o.serviceType))&&(game==null||game.equals(o.gameId))&&(status==null||status.equals(o.status))&&(refund==null||refund.equals(o.refundStatus))
             &&(term.isEmpty()||(o.id+" "+o.bossName+" "+o.playerName+" "+o.gameName).toLowerCase(Locale.ROOT).contains(term))))
-            .sorted(Comparator.comparingLong((Order o)->o.createdAt).reversed()).limit(500).map(o->hall?views.offer(o,a):views.view(o,a)).toList();
+            .sorted(Comparator.comparingLong((Order o)->o.createdAt).reversed()).limit(500).toList();
+        return views.list(selected,a,hall,receiver);
     }
     private String nonAll(String value){return value==null||value.isBlank()||value.equals("all")?null:value;}
     @Transactional public Map<String,Object> create(Actor a,Map<String,Object> body,String requestKey){

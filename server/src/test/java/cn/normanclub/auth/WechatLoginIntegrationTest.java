@@ -196,9 +196,13 @@ class WechatLoginIntegrationTest {
         assertEquals(403, request("POST", ROOT + "/sms/send", Map.of("phone", other.phone, "purpose", "bind-wechat"), headers(owner)).statusCode());
 
         when(provider.miniProgram("bind-code")).thenReturn(new WechatLoginProvider.MiniSession(OPEN_ID, SESSION_KEY));
+        String smsCode=bindCode(owner);
+        assertEquals(400, request("POST", WECHAT + "/mini-program/bind",
+            Map.of("code","bind-code","smsCode",smsCode,"contactWechat","123456"), headers(owner)).statusCode());
         assertEquals(200, request("POST", WECHAT + "/mini-program/bind",
-            Map.of("code", "bind-code", "smsCode", bindCode(owner)), headers(owner)).statusCode());
+            Map.of("code","bind-code","smsCode",smsCode,"contactWechat","Fixture_SMS"), headers(owner)).statusCode());
         assertTrue(data(request("GET", WECHAT + "/bindings", null, headers(owner))).path("miniProgram").asBoolean());
+        assertEquals("Fixture_SMS",data(request("GET","/v1/account/wechat-contact",null,headers(owner))).path("contactWechat").asText());
         String cipher = db.queryForObject("SELECT subject_cipher FROM login_identity WHERE provider='wechat-mini' AND user_id=?",
             String.class, owner.login.session().get("userId"));
         assertNotNull(cipher);
@@ -252,6 +256,37 @@ class WechatLoginIntegrationTest {
         clock.advance(301_000);
         assertEquals(ORIGIN + "/mobile/?wechatLogin=error#/", location(callback(expired.state, expired.cookie, "expired")));
         verifyNoMoreInteractions(provider);
+    }
+
+    @Test
+    void miniBindingWithWechatPhoneGrantSavesContactOnlyForTheRegisteredPhone() throws Exception {
+        var owner=register(true);
+        String bindPath=WECHAT+"/mini-program/bind";
+        String contactPath="/v1/account/wechat-contact";
+        String contact="Fixture_Grant";
+        String openId="fixture_phone_grant_openid";
+        Map<String,Object> grant=Map.of("code","phone-grant-bind","phoneCode","phone-grant","contactWechat"," "+contact+" ");
+        var twoProofs=new HashMap<>(grant);
+        twoProofs.put("smsCode","123456");
+        assertEquals(400,request("POST",bindPath,twoProofs,headers(owner)).statusCode());
+        assertEquals(503,request("POST",bindPath,grant,headers(owner)).statusCode());
+        verifyNoInteractions(provider);
+        when(miniPhone.enabled()).thenReturn(true);
+        when(miniPhone.verifiedPhone("phone-grant")).thenReturn(nextPhone(),owner.phone);
+        when(provider.miniProgram("phone-grant-bind")).thenReturn(new WechatLoginProvider.MiniSession(openId,SESSION_KEY));
+        assertEquals(403,request("POST",bindPath,grant,headers(owner)).statusCode());
+        assertEquals(409,request("GET",contactPath,null,headers(owner)).statusCode());
+        var bound=request("POST",bindPath,grant,headers(owner));
+        assertEquals(200,bound.statusCode());
+        assertFalse(bound.body().contains(openId));
+        assertEquals(contact,data(request("GET",contactPath,null,headers(owner))).path("contactWechat").asText());
+        var status=login.miniContactStatus((String)owner.login.session().get("userId"));
+        assertTrue(status.bound());
+        assertEquals(contact,status.contactWechat());
+        String ciphertext=db.queryForObject("SELECT contact_wechat_cipher FROM login_identity WHERE provider='wechat-mini' AND user_id=?",
+            String.class,owner.login.session().get("userId"));
+        assertNotNull(ciphertext);
+        assertNotEquals(contact,ciphertext);
     }
 
     @Test
