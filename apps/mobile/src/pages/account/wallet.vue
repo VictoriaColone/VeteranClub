@@ -4,7 +4,7 @@ import {onShow,onHide,onResize} from '@dcloudio/uni-app';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import BankSelector from '../../components/BankSelector.vue';
 import {accountServiceAvailable,api,useIdentity} from '../../store';
-import {accountHeaderStyle,accountPageStyle,getPlatformLayout} from '../../services/platform';
+import {accountHeaderStyle,accountPageStyle,getPlatformLayout,isWeixinMiniProgram} from '../../services/platform';
 import {cashAmount} from '../../services/mobile-amounts';
 // #ifdef MP-WEIXIN
 import {httpMode} from '../../store';
@@ -17,14 +17,7 @@ const sheetStyle=computed(()=>layout.value?{height:layout.value.sheetHeight+'px'
 const demoMode=!accountServiceAvailable;
 const holder=ref(''),bankName=ref(''),bankNumber=ref(''),password=ref(''),amount=ref(''),bankConsent=ref(false);
 const memberUnavailable=ref(false);
-const balanceHint=computed(()=>{
-  if(memberUnavailable.value)return '当前无成员收益';
-  if(wallet.value)return demoMode?'演示余额':'';
-  return loading.value?'正在查询':'暂未取得余额';
-});
-const memberHint=computed(()=>memberUnavailable.value?'仅俱乐部成员可使用':!identity.session&&!loading.value?'请先登录':!wallet.value?'等待钱包数据':'');
 const bankHint=computed(()=>{
-  if(memberHint.value)return memberHint.value;
   const bank=wallet.value?.bank;
   if(!bank)return '绑定本人的收款银行卡';
   return bank.bankName+' · 尾号'+bank.lastFour+' · '+(bank.verification==='verified'?'已核验':'待实名核验');
@@ -115,7 +108,7 @@ function close(){
 function back(){uni.navigateBack({fail:()=>uni.reLaunch({url:'/pages/index/index'})});}
 async function load(silent=false){
   const revision=++walletRevision;
-  if(!silent)loading.value=true;
+  if(!silent){loading.value=true;wallet.value=null;memberUnavailable.value=false;}
   let owner:string|undefined;
   try{
     if(!identity.session)await identity.restore();
@@ -126,14 +119,19 @@ async function load(silent=false){
     if(!owner){coinBalance.value=null;coinHint.value='登录后可查看';}
     // #endif
     if(!owner)throw new Error('请先返回首页登录');
+    const profile=await identity.refreshProfile();
+    if(!alive || revision!==walletRevision || owner!==identity.session?.userId)return;
+    if(!profile || profile.userId!==owner || !profile.escort){
+      wallet.value=null;memberUnavailable.value=true;error.value='';close();return;
+    }
     const value=await api.memberWallet();
     if(alive && revision===walletRevision && identity.session?.userId===owner){
       wallet.value=value;memberUnavailable.value=false;error.value='';
     }
   }catch(e){
     if(!alive || revision!==walletRevision || owner!==identity.session?.userId)return;
-    if(e instanceof ApiError && e.code===403 && !identity.session?.playerId){
-      wallet.value=null;memberUnavailable.value=true;error.value='';
+    if(e instanceof ApiError && e.code===403){
+      wallet.value=null;memberUnavailable.value=true;error.value='';close();
     }else{
       memberUnavailable.value=false;
       if(e instanceof ApiError && (e.code===401||e.code===403))wallet.value=null;
@@ -143,7 +141,7 @@ async function load(silent=false){
     if(alive && revision===walletRevision)loading.value=false;
   }
 }
-function schedule(){clearTimeout(timer);if(alive)timer=setTimeout(async()=>{if(!sheet.value&&!busy.value)await load(true);schedule();},30000);}
+function schedule(){clearTimeout(timer);if(alive)timer=setTimeout(async()=>{if(!sheet.value&&!busy.value&&!memberUnavailable.value)await load(true);schedule();},30000);}
 async function submit(){
   const owner=identity.session?.userId, action=sheet.value;
   if(!alive || !owner || demoMode || !action || !canSubmit.value)return;
@@ -201,16 +199,16 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 
     <scroll-view class="account-subpage-scroll" :scroll-y="!sheet" :show-scrollbar="false">
       <view class="account-subpage-body">
-        <view class="wallet-balances">
-          <view class="wallet-balance">
+        <view v-if="wallet||isWeixinMiniProgram" class="wallet-balances" :class="{'wallet-balances-member':!!wallet}">
+          <view v-if="wallet" class="wallet-balance">
             <view class="wallet-balance-head">
               <text>余额</text>
               <button hover-class="club-pressed" class="wallet-refresh" aria-label="刷新钱包" :disabled="busy||loading" @tap="load()">
                 <UniIcons type="refresh" :size="18" color="#c4cbb6"/>
               </button>
             </view>
-            <view class="wallet-number"><text>{{wallet?money(wallet.available):memberUnavailable?'0.00':'—'}}</text><text class="wallet-unit">元</text></view>
-            <view v-if="balanceHint" class="wallet-balance-note" role="status">{{balanceHint}}</view>
+            <view class="wallet-number"><text>{{money(wallet.available)}}</text><text class="wallet-unit">元</text></view>
+            <view v-if="demoMode" class="wallet-balance-note" role="status">演示余额</view>
           </view>
           <!-- #ifdef MP-WEIXIN -->
           <view class="wallet-balance wallet-coins">
@@ -220,15 +218,15 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           </view>
           <!-- #endif -->
         </view>
-        <view class="account-subpage-group wallet-actions">
-          <button hover-class="club-pressed" class="wallet-bank" @tap="openBank">
+        <view v-if="wallet||isWeixinMiniProgram" class="account-subpage-group wallet-actions">
+          <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openBank">
             <view class="wallet-bank-icon"><UniIcons type="wallet" :size="21" color="#bdb5f5"/></view>
             <view class="wallet-bank-copy"><text>银行卡</text><text class="account-subpage-note">{{bankHint}}</text></view>
             <UniIcons type="arrow-right" :size="16" color="#9299aa"/>
           </button>
-          <button hover-class="club-pressed" class="wallet-bank" @tap="openWithdraw">
+          <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openWithdraw">
             <view class="wallet-bank-icon wallet-income-icon"><UniIcons type="paperplane" :size="20" color="#d0e6a4"/></view>
-            <view class="wallet-bank-copy"><text>余额提现</text><text class="account-subpage-note">{{memberHint||'提现至已核验的本人银行卡'}}</text></view>
+            <view class="wallet-bank-copy"><text>余额提现</text><text class="account-subpage-note">提现至已核验的本人银行卡</text></view>
             <UniIcons type="arrow-right" :size="16" color="#9299aa"/>
           </button>
           <!-- #ifdef MP-WEIXIN -->
@@ -240,7 +238,7 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           <!-- #endif -->
         </view>
         <!-- #ifdef MP-WEIXIN -->
-        <view class="account-subpage-group history-links">
+        <view v-if="wallet" class="account-subpage-group history-links">
           <button class="wallet-link" hover-class="club-pressed" @tap="openHistory('withdrawals')">提现记录<UniIcons type="arrow-right" :size="16" color="#9299aa"/></button>
           <button class="wallet-link" hover-class="club-pressed" @tap="openHistory('entries')">收支明细<UniIcons type="arrow-right" :size="16" color="#9299aa"/></button>
         </view>
@@ -250,6 +248,10 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           <view v-else-if="wallet.simulation" class="account-subpage-note wallet-simulation">另有模拟收入 {{cashAmount(wallet.simulation)}}，仅供内部验收，不计入可提现余额。</view>
           <view v-if="wallet.virtualPending" class="account-subpage-note wallet-reconciliation">小程序支付待渠道对账 {{cashAmount(wallet.virtualPending)}}，对账期间不可提现。</view>
         </template>
+        <!-- #endif -->
+        <!-- #ifdef H5 -->
+        <view v-if="loading&&!wallet" class="account-subpage-feedback" role="status">正在查询钱包资格…</view>
+        <view v-else-if="memberUnavailable" class="account-subpage-feedback" role="status">我的钱包仅对已取得服务资格的成员开放。</view>
         <!-- #endif -->
         <view v-if="error&&!sheet" class="account-subpage-feedback account-subpage-error" role="alert">
           {{error}}<button hover-class="club-pressed" v-if="!wallet" class="secondary small" @tap="load()">重新加载</button>
@@ -320,7 +322,7 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 .wallet-number .wallet-unit { font-size: 13px; font-weight: 500; }
 .wallet-balance-note { color: #bcc3b1; font-size: 11px; line-height: 1.5; }
 /* #ifdef MP-WEIXIN */
-.wallet-balances { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wallet-balances-member { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .wallet-coins { border-color: #6c5636; background: linear-gradient(135deg, #392f22, var(--club-surface)); }
 .wallet-coins .wallet-number { color: #f4d493; }
 .wallet-coins .wallet-balance-note { color: #c8bda9; }

@@ -23,14 +23,14 @@ test('order details refresh income while profile and product data stay scoped to
   assert.ok(mobileRefreshResources('orders', null, true, true).includes('products'), 'mutations can force a complete refresh');
 });
 
-test('admin polling skips customer dossiers and audit history outside the relevant views', () => {
-  const orders = adminRefreshResources('orders', true);
+test('admin polling loads directory data on the members page and skips the removed audit view', () => {
+  const orders = adminRefreshResources('orders');
   assert.ok(orders.includes('orders') && orders.includes('players'));
-  assert.ok(!orders.includes('users') && !orders.includes('applications') && !orders.includes('audit'));
-  assert.ok(adminRefreshResources('customers', true).includes('applications'));
-  const members = adminRefreshResources('players', false);
+  assert.ok(!orders.includes('users') && !orders.includes('applications'));
+  assert.ok(adminRefreshResources('customers').includes('applications'));
+  const members = adminRefreshResources('players');
   assert.ok((['orders','players','users','applications'] as const).every(resource=>members.includes(resource)));
-  assert.ok(!adminRefreshResources('audit', false, true).includes('audit'), 'read-only staff never request admin audit');
+  assert.deepEqual(adminRefreshResources('dashboard', true),['dashboard','orders','players','users','applications']);
 });
 
 test('active order views refresh faster and every page has bounded jitter', () => {

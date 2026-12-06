@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, nextTick, ref, watch } from 'vue';
 import {getPlatformLayout,isWeixinMiniProgram} from '../services/platform';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
-import UniNumberBox from '@club-ui/uni-number-box/uni-number-box.vue';
+import CheckoutQuantity from './CheckoutQuantity.vue';
 import { acceptanceMode, accountServiceAvailable, api, useIdentity, httpMode, type ClubWorkspace } from '../store';
 import SmsLogin from './SmsLogin.vue';
 import GameIcon from './GameIcon.vue';
@@ -98,7 +98,7 @@ const contentScrollTop=ref(0);
 let lastContentScrollTop=0;
 function trackContentScroll(event:{detail:{scrollTop:number}}){lastContentScrollTop=event.detail.scrollTop;}
 function resetContentScroll(){contentScrollTop.value=lastContentScrollTop;void nextTick(()=>{contentScrollTop.value=0;lastContentScrollTop=0;});}
-const checkoutGame=ref('valorant'),checkoutType=ref<ServiceType>('hourly'),region=ref(''),quantity=ref(1),copies=ref(1),contactPhone=ref(''),contactWechat=ref(''),note=ref(''),agreed=ref(true);
+const checkoutType=ref<ServiceType>('hourly'),quantity=ref(1),copies=ref(1),contactPhone=ref(''),contactWechat=ref(''),note=ref('');
 const refundReason=ref(''),refundAmount=ref(0),finishNote=ref(''),taskConfirmed=ref(false),applyType=ref<ServiceType>('hourly'),applyGame=ref('delta'),introduction=ref('');
 const refundMode=ref<'cash'|'coins'|'checking'|'unavailable'>('cash');
 const now=ref(Date.now()),toast=ref('');let toastTimer:ReturnType<typeof setTimeout>;let interval:ReturnType<typeof setTimeout>;let ticker:ReturnType<typeof setInterval>;
@@ -141,7 +141,6 @@ const orderShortcuts=computed(()=>shortcutStatus.value.map(item=>({...item,
 })));
 const orderIncomeById=computed(()=>Object.fromEntries(orders.value.map(o=>[o.id,orderIncome(o,me.value?.id,settlements.value)])));
 const selectedIncome=computed(()=>selectedOrder.value?orderIncome(selectedOrder.value,me.value?.id,settlements.value):null);
-const currentGame=computed(()=>games.value.find(g=>g.id===checkoutGame.value));
 const checkoutPrice=computed(()=>selectedProduct.value?.price||0);
 const checkoutTotal=computed(()=>checkoutPrice.value*(checkoutType.value==='escort'?copies.value:quantity.value));
 const assistantSearch=ref('');
@@ -265,8 +264,42 @@ function resetAccountView(){
   statusFilter.value='all';tab.value='home';
 }
 async function logout(){await run(()=>identity.logout());}
-function openWallet(){uni.navigateTo({url:'/pages/account/wallet'});}
+const walletVisible=computed(()=>isWeixinMiniProgram || !!identity.profile?.escort);
+function openWallet(){if(walletVisible.value)uni.navigateTo({url:'/pages/account/wallet'});}
 const nativeCheckout=isWeixinMiniProgram&&httpMode;
+// #ifdef MP-WEIXIN
+const wechatContactState=ref<'loading'|'bound'|'unbound'|'failed'>('loading');
+const wechatContactError=ref(''),savedWechatContact=ref('');
+const wechatEdited=ref(false);
+let wechatLookup=0;
+async function reloadWechatContact(){
+  const owner=identity.session?.userId,lookup=++wechatLookup;
+  if(!owner || sheet.value!=='checkout')return;
+  const current=()=>lookup===wechatLookup && owner===identity.session?.userId && appVisible && sheet.value==='checkout';
+  wechatContactState.value='loading';
+  wechatContactError.value='';
+  try{
+    const result=await api.wechatContact();
+    if(!current())return;
+    savedWechatContact.value=result.contactWechat??'';
+    if(!wechatEdited.value)contactWechat.value=savedWechatContact.value;
+    wechatContactState.value='bound';
+  }catch(cause){
+    if(!current())return;
+    if(cause instanceof ApiError && cause.code===409){
+      wechatContactState.value='unbound';
+      savedWechatContact.value='';contactWechat.value='';wechatEdited.value=false;
+    }else{
+      wechatContactState.value='failed';
+      wechatContactError.value=cause instanceof Error?cause.message:'暂时无法查询微信绑定状态';
+    }
+  }
+}
+function bindCheckoutWechat(){
+  if(busy.value)return;
+  uni.navigateTo({url:'/pages/account/security?mode=bind-wechat&returnTo=checkout',fail:()=>notify('未能打开微信绑定，请重试')});
+}
+// #endif
 function paymentUrl(orderId:string){return '/pages/account/wechat-pay?orderId='+encodeURIComponent(orderId);}
 function requestPayment(){
   if(!httpMode||!selectedOrder.value)return;
@@ -305,9 +338,12 @@ async function checkOrdering(){
 }
 function prepareCheckout(item:Product){
   selectedProduct.value=item;
-  checkoutType.value=item.serviceType;checkoutGame.value=item.gameId;region.value=games.value.find(g=>g.id===item.gameId)?.regions[0]||'';
-  quantity.value=1;copies.value=1;contactPhone.value='';contactWechat.value='';note.value='';contactPhoneTouched.value=false;agreed.value=true;sheet.value='checkout';
+  checkoutType.value=item.serviceType;
+  quantity.value=1;copies.value=1;contactPhone.value='';contactWechat.value='';note.value='';contactPhoneTouched.value=false;sheet.value='checkout';
   void prefillRegistrationPhone();
+  // #ifdef MP-WEIXIN
+  wechatEdited.value=false;savedWechatContact.value='';void reloadWechatContact();
+  // #endif
 }
 async function initializeFlow(){
   if(!flow)return;
@@ -349,14 +385,44 @@ async function book(item:Product){
 }
 async function createOrder(){await run(async()=>{
   const product=selectedProduct.value;if(!product)return;
-  if(!agreed.value){notify('请先确认服务说明');return;}
+  const owner=identity.session?.userId,attempt=checkoutAttempt;
+  const current=()=>!!owner && owner===identity.session?.userId && attempt===checkoutAttempt && appVisible && sheet.value==='checkout';
   if(!validContactPhone(contactPhone.value)){notify('请填写有效联系电话（手机或座机）');return;}
-  if(!await checkOrdering())return;
+  const wechatId=contactWechat.value.trim();
+  // #ifdef MP-WEIXIN
+  if(wechatContactState.value!=='bound'){
+    notify(wechatContactState.value==='unbound'?'请先绑定微信再下单':'请先确认微信绑定状态');
+    return;
+  }
+  if(!/^[A-Za-z][A-Za-z0-9_-]{5,19}$/.test(wechatId)){
+    wechatContactError.value='请填写 6 至 20 位微信号，以字母开头，可含数字、下划线和短横线。';return;
+  }
+  // #endif
+  if(!await checkOrdering() || !current())return;
   const member=selectedEscort.value;
   if(member&&(memberPicker.value?.unavailable||!canRecruitMember(member,product,identity.session?.playerId))){
     throw new Error('所选成员当前不可选，请更换成员或选择公开招募');
   }
-  const order=await api.createOrder({productId:product.id,...(member?{playerId:member.id}:{}),serviceType:product.serviceType,gameId:product.gameId,region:region.value,quantity:product.serviceType==='escort'?1:quantity.value,copies:product.serviceType==='escort'?copies.value:1,contactPhone:contactPhone.value.trim(),contactWechat:contactWechat.value.trim(),note:note.value});
+  const region=games.value.find(game=>game.id===product.gameId)?.regions[0];
+  if(!region)throw new Error('游戏区服配置暂时不可用，请重新打开商品');
+  // #ifdef MP-WEIXIN
+  if(wechatId!==savedWechatContact.value){
+    try{
+      const result=await api.saveWechatContact(wechatId);
+      if(!current())return;
+      if(result.contactWechat!==wechatId)throw new Error('微信号保存未确认，请重试');
+      savedWechatContact.value=wechatId;wechatEdited.value=false;
+    }catch(cause){if(current())void reloadWechatContact();throw cause;}
+  }
+  // #endif
+  const orderRequest=api.createOrder({productId:product.id,...(member?{playerId:member.id}:{}),serviceType:product.serviceType,gameId:product.gameId,region,quantity:product.serviceType==='escort'?1:quantity.value,copies:product.serviceType==='escort'?copies.value:1,contactPhone:contactPhone.value.trim(),contactWechat:wechatId,note:note.value});
+  const order=await orderRequest.catch(cause=>{
+    // #ifdef MP-WEIXIN
+    if(current() && cause instanceof ApiError && cause.code===409)void reloadWechatContact();
+    // #endif
+    throw cause;
+  });
+  if(!current())return;
   selectedProduct.value=null;
   openFlow('pay',order.id,undefined,true);
 });}
@@ -469,9 +535,17 @@ function showPage(){
   resizePage();
   now.value=Date.now();
   if(mounted){void load(true,true);refreshDisplayedProfile();}
+  // #ifdef MP-WEIXIN
+  if(mounted&&sheet.value==='checkout')void reloadWechatContact();
+  // #endif
   startTimers();
 }
-function hidePage(){appVisible=false;stopTimers();}
+function hidePage(){
+  appVisible=false;stopTimers();
+  // #ifdef MP-WEIXIN
+  wechatLookup++;
+  // #endif
+}
 function sharePage(){return {title:(settings.value?.name||CLUB_NAME)+' · 好游戏，一起出发',path:'/pages/index/index'};}
 defineExpose({handleBack,showPage,hidePage,resizePage,sharePage});
 onMounted(async()=>{
@@ -564,12 +638,6 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 :disabled="busy" @select="selectedEscort=$event"/>
               <view class="flow-card">
                 <view class="flow-card-title">游戏安排</view>
-                <view class="checkout-option-row"><text class="checkout-label">游戏区服</text>
-                  <text v-if="(currentGame?.regions.length||0)===1" class="checkout-region">{{region}}</text>
-                  <view v-else class="choice-row checkout-regions">
-                    <button v-for="r in currentGame?.regions" :key="r" hover-class="club-pressed" :class="{selected:region===r}" @tap="region=r">{{r}}</button>
-                  </view>
-                </view>
                 <view v-if="checkoutType==='escort'" class="checkout-task">
                   <text class="checkout-label">约定任务</text><text>{{selectedProduct.task}}</text>
                 </view>
@@ -577,11 +645,8 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                   <view><text class="checkout-label">{{checkoutType==='hourly'?'服务时长':'购买份数'}}</text>
                     <text class="checkout-unit-price">{{orderAmount(checkoutPrice,true)}} / {{checkoutType==='hourly'?'小时':'份'}}</text>
                   </view>
-                  <view class="quantity-control">
-                    <uni-number-box v-if="checkoutType==='hourly'" v-model="quantity" :min="1" :max="8" background="#2b2d39" color="#f5f5f5" aria-label="服务时长"/>
-                    <uni-number-box v-else v-model="copies" :min="1" :max="MAX_ORDER_COPIES" background="#2b2d39" color="#f5f5f5" aria-label="购买份数"/>
-                    <text>{{checkoutType==='hourly'?'小时':'份'}}</text>
-                  </view>
+                  <CheckoutQuantity v-if="checkoutType==='hourly'" v-model="quantity" unit="小时" label="服务时长" :max="8" :disabled="busy"/>
+                  <CheckoutQuantity v-else v-model="copies" unit="份" label="购买份数" :max="MAX_ORDER_COPIES" :disabled="busy"/>
                 </view>
               </view>
               <view class="flow-card">
@@ -589,17 +654,26 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 <view class="checkout-field-row"><text class="checkout-label">联系电话<text class="required-mark"> *</text></text>
                   <input v-model="contactPhone" class="checkout-input" type="text" inputmode="tel" aria-label="联系电话" placeholder-class="field-placeholder" :cursor-spacing="24" :maxlength="24" placeholder="请输入联系电话" @input="contactPhoneTouched=true"/>
                 </view>
+                <!-- #ifdef MP-WEIXIN -->
+                <view class="checkout-field-row"><text class="checkout-label">微信号<text class="required-mark"> *</text></text>
+                  <input v-if="wechatContactState==='bound'" v-model="contactWechat" class="checkout-input" aria-label="本人微信号" placeholder-class="field-placeholder"
+                    :cursor-spacing="24" :maxlength="20" :disabled="busy" placeholder="请输入本人微信号" @input="wechatEdited=true;wechatContactError=''"/>
+                  <button v-else-if="wechatContactState==='unbound'" class="checkout-wechat-link" hover-class="club-pressed" @tap="bindCheckoutWechat">去绑定微信</button>
+                  <button v-else-if="wechatContactState==='failed'" class="checkout-wechat-link" hover-class="club-pressed" @tap="reloadWechatContact">重新查询</button>
+                  <text v-else class="checkout-label" role="status">正在查询微信绑定状态…</text>
+                </view>
+                <view v-if="wechatContactError" class="checkout-contact-note checkout-contact-error" role="alert">{{wechatContactError}}</view>
+                <view v-else-if="wechatContactState==='bound'&&!savedWechatContact" class="checkout-contact-note">微信号可在微信「我」页面查看，提交后下次自动填入。</view>
+                <!-- #endif -->
+                <!-- #ifndef MP-WEIXIN -->
                 <view class="checkout-field-row"><text class="checkout-label">微信号</text>
                   <input v-model="contactWechat" class="checkout-input" aria-label="微信号" placeholder-class="field-placeholder" :cursor-spacing="24" :maxlength="64" placeholder="请输入微信号"/>
                 </view>
+                <!-- #endif -->
                 <view class="checkout-note-row"><text class="checkout-label">备注</text>
                   <textarea v-model="note" class="checkout-note" aria-label="备注" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" placeholder="开始时间、游戏偏好等" :maxlength="200"/>
                 </view>
               </view>
-              <button hover-class="club-pressed" class="agreement checkout-agreement" role="checkbox" :aria-checked="agreed" @tap="agreed=!agreed">
-                <view class="checkmark" :class="{checked:agreed}">{{agreed?'✓':''}}</view>
-                <text>{{checkoutType==='escort'?'按约定任务验收，服务问题可申请售后':'按约定时长履约，服务问题可申请售后'}}</text>
-              </button>
             </view>
             <view v-else-if="sheet==='pay'&&selectedOrder" class="flow-section">
               <view class="flow-card flow-payment-card">
@@ -758,7 +832,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
           <ClubAccountOverview v-else-if="tab==='me'&&identity.session" :name="identity.profile?.nickname||identity.session.name"
             :avatar="workerView&&identity.profile?.escort?identity.profile.escort.avatar:identity.profile?.avatar" :bio="identity.profile?.escort?.bio"
             :role="identity.workspace" :can-work="canOpenWorkerView"
-            :shortcuts="orderShortcuts" :wallet-visible="isWeixinMiniProgram||canOpenWorkerView||settlements.length>0"
+            :shortcuts="orderShortcuts" :wallet-visible="walletVisible"
             :identity-status="userIdentity?.status==='self_declared'?'已提交':'未填写'" :busy="busy"
             @select-role="selectWorkspace" @open-orders="openOrders" @onboarding="openOnboarding" @wallet="openWallet"
             @identity="openRealName" @security="openAccountSecurity" @edit-profile="openAccountProfile" @help="openFlow('help')" @logout="logout"/>

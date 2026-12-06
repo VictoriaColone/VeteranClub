@@ -32,6 +32,7 @@ const canRetry=computed(()=>phoneLoad.value==='failed'||(mode.value==='bind-wech
 const maskedPhone=computed(()=>phone.value?phone.value.slice(0,3)+'****'+phone.value.slice(-4):phoneLoad.value==='ready'?'未绑定手机号':'—');
 let timer:ReturnType<typeof setInterval>|undefined;
 let pageRevision=0;
+let returnToCheckout=false;
 function back(){uni.navigateBack({fail:()=>uni.reLaunch({url:'/pages/index/index'})});}
 function clear(){code.value='';password.value='';repeatPassword.value='';confirmed.value=false;}
 async function send(){
@@ -50,12 +51,15 @@ async function submit(){
   busy.value=true;error.value='';
   try{
     if(mode.value==='bind-wechat'){
-      const owner=identity.session?.userId,smsCode=code.value;
+      const owner=identity.session?.userId,smsCode=code.value,revision=pageRevision;
       if(wechatChannel==='miniProgram'){
         const loginCode=await requestWechatLoginCode();
-        if(identity.session?.userId!==owner)return;
+        if(revision!==pageRevision||identity.session?.userId!==owner)return;
         await api.bindWechatMiniProgram(loginCode,smsCode);
-        if(identity.session?.userId===owner){wechatBound.value=true;clear();}
+        if(revision===pageRevision&&identity.session?.userId===owner){
+          wechatBound.value=true;clear();
+          if(returnToCheckout && getCurrentPages().length>1)uni.navigateBack();
+        }
       }else if(wechatChannel==='h5'){
         const {url}=await api.bindWechatH5(smsCode);
         if(identity.session?.userId===owner)openWechatOAuth(url);
@@ -116,7 +120,12 @@ async function loadAccount(){
     bindingLoad.value='failed';
   }
 }
-onLoad(options=>{if(isWeixinMiniProgram&&options?.mode==='bind-wechat')mode.value='bind-wechat';});
+onLoad(options=>{
+  if(isWeixinMiniProgram&&options?.mode==='bind-wechat'){
+    mode.value='bind-wechat';
+    returnToCheckout=options?.returnTo==='checkout';
+  }
+});
 onShow(()=>{layout.value=getPlatformLayout();void loadAccount();});
 onResize(()=>{layout.value=getPlatformLayout();});
 onHide(()=>{pageRevision++;clear();phone.value='';});onUnmounted(()=>{pageRevision++;clear();phone.value='';if(timer)clearInterval(timer);});

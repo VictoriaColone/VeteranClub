@@ -92,9 +92,10 @@ class ServerIntegrationTest {
     User rawUser(){String phone=phone(),ip="198.51.100."+(SEQUENCE.get()%200+1);auth.sendCode(phone,ip,"register");var login=auth.smsRegister(phone,sms.codes.get(phone),PASSWORD,ip,true);return new User(auth.authenticate(login.token(),"user",true),login.token(),phone);}
     User user(){User value=rawUser();identities.submit(value.actor,identityInput(syntheticIdentity("19900101")));return value;}
     User qualified(String type){User u=user();var application=catalog.apply(u.actor,map("serviceType",type,"gameIds",List.of("delta"),"introduction","这是独立考核测试申请，有丰富的协作经验。"));String id=(String)application.get("id");catalog.review(operator,id,map("status","assessment","note","资料核验通过，安排考核"));catalog.review(operator,id,map("status","approved","score",88,"note","专项考核记录核实通过"));catalog.updateProfile(operator,u.actor.playerId(),map("available",true));return u;}
+    Actor webActor(Actor a){return new Actor(a.id(),a.name(),a.role(),a.playerId(),a.tokenHash(),a.audience(),false);}
     Order create(User u,String type,int amount){
         Product item=new Product();item.id="fixture-"+unique();item.sellerType="club";item.sellerName="诺曼部落";item.gameId="delta";item.serviceType=type;item.title="测试商品";item.description="集成测试专用定价商品";item.price=type.equals("escort")?amount:6800;item.task=type.equals("escort")?"100w纯带出":"";item.active=true;item.createdAt=clock.millis();profiles.insertProduct(item);
-        return orderDb.order((String)orders.create(u.actor,map("productId",item.id,"gameId","delta","serviceType",type,"region","国服","contactPhone","13800000000","quantity",1,"note","集成测试服务需求"),unique()).get("id"));
+        return orderDb.order((String)orders.create(webActor(u.actor),map("productId",item.id,"gameId","delta","serviceType",type,"region","国服","contactPhone","13800000000","quantity",1,"note","集成测试服务需求"),unique()).get("id"));
     }
     Payment paid(User u,Order order){String id=(String)payments.create(u.actor,order.id,map("channel","test"),unique()).get("id");payments.prepare(id);Payment p=ledgerDb.payment(id);payments.acceptVerified(new PaymentGateway.VerifiedPayment("test",p.id,"txn-"+p.id,"test-merchant",p.amount,"CNY","event-"+p.id));return ledgerDb.payment(id);}
     String staffAccount(String role){String username="staff_"+unique().substring(0,12);staff.create(operator,map("username",username,"name","测试员工","role",role,"password",PASSWORD));return username;}
@@ -167,13 +168,13 @@ class ServerIntegrationTest {
         assertTrue(catalog.products().stream().noneMatch(p->p.id.equals(id)));
         assertTrue(data(request("GET",list,null,headers)).toString().contains(id));
         var input=map("productId",id,"serviceType","escort","gameId","delta","region","国服","quantity",1,"contactPhone","13800000000");
-        assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,input,unique())).status);
+        assertEquals(409,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),input,unique())).status);
         assertEquals(400,request("PATCH",route,map("price",99,"active",true),headers).statusCode());
         assertEquals(400,request("PATCH",route,map("task"," "),headers).statusCode());
         assertEquals(400,request("PATCH",route,map("gameId","lol"),headers).statusCode());
         assertFalse(profiles.product(id).active);
         assertEquals(200,request("PATCH",route,map("active",true),headers).statusCode());
-        Order updated=orderDb.order((String)orders.create(buyer.actor,input,unique()).get("id"));
+        Order updated=orderDb.order((String)orders.create(webActor(buyer.actor),input,unique()).get("id"));
         assertEquals(3500,updated.unitPrice);assertEquals("新的护航服务",updated.productTitle);assertEquals("完成新任务",updated.task);
         Order history=orderDb.order(original.id);
         assertEquals(2500,history.amount);assertEquals(original.productTitle,history.productTitle);assertEquals(original.task,history.task);
@@ -559,7 +560,7 @@ class ServerIntegrationTest {
         for(String game:List.of("delta","valorant","lol"))for(String type:List.of("hourly","escort")){
             boolean allowed=game.equals("delta");assertEquals(allowed,catalog.qualified(profiles.profile(member.actor.playerId()),type,game));
             String region=((List<String>)CatalogService.game(game).get("regions")).getFirst();
-            String id=(String)orders.create(buyer.actor,map("productId","club-"+type+"-"+game,"gameId",game,"serviceType",type,"region",region,"contactPhone","13800000000","quantity",1),unique()).get("id");paid(buyer,orderDb.order(id));
+            String id=(String)orders.create(webActor(buyer.actor),map("productId","club-"+type+"-"+game,"gameId",game,"serviceType",type,"region",region,"contactPhone","13800000000","quantity",1),unique()).get("id");paid(buyer,orderDb.order(id));
             assertEquals(allowed,orders.list(member.actor,Map.of("scope","hall")).stream().anyMatch(o->id.equals(o.get("id"))));
             if(allowed)assertEquals("accepted",orders.act(member.actor,id,"accept",Map.of()).get("status"));
             else {
@@ -582,7 +583,7 @@ class ServerIntegrationTest {
         assertEquals("诺曼部落 · 任务护航",profiles.product(official.id).title);
         assertEquals("欢迎加入君茂竞技",profiles.profile(buyer.actor.playerId()).subtitle);
         var input=map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"taskPrice",1,"task","试图修改任务");
-        Order o=orderDb.order((String)orders.create(buyer.actor,input,unique()).get("id"));assertEquals(12800,o.amount);assertEquals("100w纯带出",o.task);assertNull(o.preferredPlayerId);
+        Order o=orderDb.order((String)orders.create(webActor(buyer.actor),input,unique()).get("id"));assertEquals(12800,o.amount);assertEquals("100w纯带出",o.task);assertNull(o.preferredPlayerId);
         assertEquals("君茂竞技 · 任务护航",o.productTitle);
         assertTrue(orderDb.publicPoolByIds(List.of(o.id)).isEmpty());
         assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));paid(buyer,o);
@@ -595,7 +596,7 @@ class ServerIntegrationTest {
         assertTrue(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));
         orders.act(member.actor,o.id,"accept",Map.of());assertFalse(publicPool.orders().stream().anyMatch(v->v.id.equals(o.id)));
         assertTrue(orderDb.publicPoolByIds(List.of(o.id)).isEmpty());
-        var invitation=orders.create(buyer.actor,map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"playerId",member.actor.playerId()),unique());
+        var invitation=orders.create(webActor(buyer.actor),map("productId",official.id,"gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"playerId",member.actor.playerId()),unique());
         Order directed=orderDb.order((String)invitation.get("id"));
         assertEquals(member.actor.playerId(),directed.preferredPlayerId);
         paid(buyer,directed);
@@ -664,12 +665,12 @@ class ServerIntegrationTest {
         assertEquals(200,request("GET","/v1/products?scope=public",null,bearer(member)).statusCode());
         assertEquals(200,request("GET","/v1/products",null,Map.of()).statusCode());
         var body=map("productId","retired-product","gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1);
-        assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+        assertEquals(409,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),body,unique())).status);
         body.remove("productId");body.put("playerId",member.actor.playerId());
-        assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+        assertEquals(400,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),body,unique())).status);
         body.put("productId","club-escort-delta");
         body.put("playerId",buyer.actor.playerId());
-        assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,body,unique())).status);
+        assertEquals(409,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),body,unique())).status);
     }
     void retainLegacyInvitation(Order order,User member){
         jdbc.update("UPDATE club_order SET product_id=?, product_title=?, preferred_player_id=?, preferred_player_name=? WHERE id=?",
@@ -740,14 +741,14 @@ class ServerIntegrationTest {
         }
     }
     @Test void orderCreationIsIdempotentAndRejectsRequestKeyReuse(){
-        qualified("hourly");User u=user();Map<String,Object> body=map("gameId","delta","serviceType","hourly","region","国服","contactPhone","13800000000","quantity",1);String key=unique();var one=orders.create(u.actor,body,key);var two=orders.create(u.actor,body,key);assertEquals(one.get("id"),two.get("id"));Map<String,Object> altered=new HashMap<>(body);altered.put("quantity",2);assertThrows(ApiException.class,()->orders.create(u.actor,altered,key));
+        qualified("hourly");User u=user();Map<String,Object> body=map("gameId","delta","serviceType","hourly","region","国服","contactPhone","13800000000","quantity",1);String key=unique();var one=orders.create(webActor(u.actor),body,key);var two=orders.create(webActor(u.actor),body,key);assertEquals(one.get("id"),two.get("id"));Map<String,Object> altered=new HashMap<>(body);altered.put("quantity",2);assertThrows(ApiException.class,()->orders.create(webActor(u.actor),altered,key));
     }
     @Test void multipleCopiesCreateOneOrderWithTotalIncomeAndFullDuration(){
         for(String type:List.of("hourly","escort")){
             User buyer=user(),member=qualified(type);int hours=type.equals("hourly")?6:1;int copies=type.equals("hourly")?1:3;
             Map<String,Object> body=map("productId","club-"+type+"-delta","gameId","delta","serviceType",type,"region","国服","contactPhone","13800000000","quantity",hours,"copies",copies,"taskPrice",1);
-            String key=unique();var created=orders.create(buyer.actor,body,key);String id=(String)created.get("id");assertEquals(id,orders.create(buyer.actor,body,key).get("id"));
-            Map<String,Object> changed=new HashMap<>(body);changed.put("copies",4);assertEquals(409,assertThrows(ApiException.class,()->orders.create(buyer.actor,changed,key)).status);
+            String key=unique();var created=orders.create(webActor(buyer.actor),body,key);String id=(String)created.get("id");assertEquals(id,orders.create(webActor(buyer.actor),body,key).get("id"));
+            Map<String,Object> changed=new HashMap<>(body);changed.put("copies",4);assertEquals(409,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),changed,key)).status);
             Order order=orderDb.order(id);assertEquals(copies,order.copies);assertEquals(order.unitPrice*hours*copies,order.amount);assertEquals((int)((long)order.amount*8/10),order.earnings);
             paid(buyer,order);assertEquals(1,orders.list(member.actor,Map.of("scope","hall")).stream().filter(o->o.get("id").equals(id)).count());
             orders.act(member.actor,id,"accept",Map.of());orders.act(member.actor,id,"start",Map.of());
@@ -758,18 +759,18 @@ class ServerIntegrationTest {
     }
     @Test void copyCountIsStrictlyValidatedAndOmittedCountRemainsOne(){
         User buyer=user();Map<String,Object> body=map("productId","club-escort-delta","gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1);
-        String old=(String)orders.create(buyer.actor,body,unique()).get("id");assertEquals(1,orderDb.order(old).copies);
-        for(Object invalid:new Object[]{0,-1,100,1.5,"3","1 OR 1=1",true,null}){Map<String,Object> input=new HashMap<>(body);input.put("copies",invalid);assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,input,unique())).status);}
-        body.put("copies",99);String max=(String)orders.create(buyer.actor,body,unique()).get("id");assertEquals(12800*99,orderDb.order(max).amount);
+        String old=(String)orders.create(webActor(buyer.actor),body,unique()).get("id");assertEquals(1,orderDb.order(old).copies);
+        for(Object invalid:new Object[]{0,-1,100,1.5,"3","1 OR 1=1",true,null}){Map<String,Object> input=new HashMap<>(body);input.put("copies",invalid);assertEquals(400,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),input,unique())).status);}
+        body.put("copies",99);String max=(String)orders.create(webActor(buyer.actor),body,unique()).get("id");assertEquals(12800*99,orderDb.order(max).amount);
     }
     @Test void orderContactsAreRequiredEncryptedAndVisibleOnlyToAuthorizedParticipants(){
         User buyer=user(),member=qualified("escort");
         Map<String,Object> body=map("productId","club-escort-delta","gameId","delta","serviceType","escort","region","国服","quantity",1,"contactPhone","13800000000","contactWechat","test_wechat");
         for(Object value:new Object[]{"",123,"abc","123","1".repeat(25)}){
-            var invalid=new HashMap<>(body);invalid.put("contactPhone",value);assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,invalid,unique())).status);
+            var invalid=new HashMap<>(body);invalid.put("contactPhone",value);assertEquals(400,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),invalid,unique())).status);
         }
-        var absent=new HashMap<>(body);absent.remove("contactPhone");assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,absent,unique())).status);
-        var created=orders.create(buyer.actor,body,unique());String id=(String)created.get("id");Order stored=orderDb.order(id);
+        var absent=new HashMap<>(body);absent.remove("contactPhone");assertEquals(400,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),absent,unique())).status);
+        var created=orders.create(webActor(buyer.actor),body,unique());String id=(String)created.get("id");Order stored=orderDb.order(id);
         assertEquals("13800000000",created.get("contactPhone"));assertEquals("test_wechat",created.get("contactWechat"));
         assertTrue(stored.contactPhoneEnc.startsWith("v1:"));assertFalse(stored.contactPhoneEnc.contains("13800000000"));assertFalse(created.containsKey("contactPhoneEnc"));
         paid(buyer,stored);
@@ -778,7 +779,7 @@ class ServerIntegrationTest {
         assertEquals("13800000000",orders.act(member.actor,id,"accept",Map.of()).get("contactPhone"));
         assertEquals("test_wechat",orders.get(operator,id).get("contactWechat"));
         var hourly=new HashMap<>(body);hourly.put("productId","club-hourly-delta");hourly.put("serviceType","hourly");hourly.put("copies",2);
-        assertEquals(400,assertThrows(ApiException.class,()->orders.create(buyer.actor,hourly,unique())).status);
+        assertEquals(400,assertThrows(ApiException.class,()->orders.create(webActor(buyer.actor),hourly,unique())).status);
     }
     @Test void concurrentAcceptAllowsOnlyOneWinner()throws Exception{
         User buyer=user();Order order=create(buyer,"escort",103);paid(buyer,order);List<User> members=List.of(qualified("escort"),qualified("escort"),qualified("escort"));CountDownLatch start=new CountDownLatch(1);AtomicInteger winners=new AtomicInteger();
@@ -788,7 +789,7 @@ class ServerIntegrationTest {
     @Test void cachedPublicPoolConcurrentGrabSkipsOrdersAlreadyClaimed()throws Exception{
         User buyer=user();List<User> members=List.of(qualified("escort"),qualified("escort"),qualified("escort"));
         for(User u:members){Qualification q=new Qualification();q.playerId=u.actor.playerId();q.serviceType="escort";q.gameId="lol";q.grantedAt=clock.millis();profiles.grant(q);}
-        Set<String> expected=new HashSet<>();for(int n=0;n<2;n++){String id=(String)orders.create(buyer.actor,map("productId","club-escort-lol","gameId","lol","serviceType","escort","region","艾欧尼亚","contactPhone","13800000000","quantity",1),unique()).get("id");expected.add(id);paid(buyer,orderDb.order(id));}
+        Set<String> expected=new HashSet<>();for(int n=0;n<2;n++){String id=(String)orders.create(webActor(buyer.actor),map("productId","club-escort-lol","gameId","lol","serviceType","escort","region","艾欧尼亚","contactPhone","13800000000","quantity",1),unique()).get("id");expected.add(id);paid(buyer,orderDb.order(id));}
         publicPool.orders();Set<String> taken=java.util.concurrent.ConcurrentHashMap.newKeySet();CountDownLatch start=new CountDownLatch(1);
         try(ExecutorService workers=Executors.newFixedThreadPool(3)){List<Future<?>> futures=new ArrayList<>();for(User u:members)futures.add(workers.submit(()->{try{start.await();taken.add((String)orders.grab(u.actor,map("serviceType","escort","gameId","lol")).get("id"));}catch(ApiException unavailable){assertEquals(404,unavailable.status);}catch(InterruptedException e){throw new RuntimeException(e);}}));start.countDown();for(Future<?> f:futures)f.get(15,TimeUnit.SECONDS);}
         assertEquals(expected,taken);for(String id:expected)assertEquals(1,orderDb.members(id).size());
@@ -998,7 +999,7 @@ class ServerIntegrationTest {
         String unusedPhone=phone();byte[] chunked=(" ".repeat(66000)+json.writeValueAsString(map("phone",unusedPhone))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var chunkedRequest=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/v1/auth/sms/send")).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofInputStream(()->new java.io.ByteArrayInputStream(chunked))).build();
         int rejected=HttpClient.newHttpClient().send(chunkedRequest,HttpResponse.BodyHandlers.ofString()).statusCode();assertTrue(rejected==400||rejected==413);assertFalse(sms.codes.containsKey(unusedPhone));
-        assertThrows(ApiException.class,()->orders.create(u.actor,map("gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"task",List.of("注入对象"),"taskPrice",100),unique()));
+        assertThrows(ApiException.class,()->orders.create(webActor(u.actor),map("gameId","delta","serviceType","escort","region","国服","contactPhone","13800000000","quantity",1,"task",List.of("注入对象"),"taskPrice",100),unique()));
     }
     @Test void dashboardUsesDatabaseFinancialAggregates(){
         var before=admin.dashboard(operator);User buyer=user();Order o=create(buyer,"escort",123);paid(buyer,o);var after=admin.dashboard(operator);
@@ -1071,7 +1072,7 @@ class ServerIntegrationTest {
         assertEquals(403,assertThrows(ApiException.class,()->wallets.saveVerifiedBank(f.member.actor,map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password","wrong","consent",true))).status);assertNull(walletDb.bank(pid));
         assertThrows(ApiException.class,()->wallets.saveVerifiedBank(f.member.actor,map("holder","其他姓名","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true)));bind(f.member);
         assertNotEquals("4111111111111111",walletDb.bank(pid).numberCipher);assertEquals("4111111111111111",crypto.decrypt(walletDb.bank(pid).numberCipher));String serialized=json.writeValueAsString(wallets.summary(f.member.actor));assertFalse(serialized.contains("4111111111111111"));assertFalse(serialized.contains("测试身份"));
-        assertNull(wallets.summary(f.buyer.actor).get("bank"));assertEquals(401,request("GET","/v1/wallet",null,Map.of()).statusCode());assertEquals(403,request("GET","/v1/admin/withdrawals",null,bearer(f.buyer)).statusCode());
+        assertEquals(403,assertThrows(ApiException.class,()->wallets.summary(f.buyer.actor)).status);assertEquals(401,request("GET","/v1/wallet",null,Map.of()).statusCode());assertEquals(403,request("GET","/v1/admin/withdrawals",null,bearer(f.buyer)).statusCode());
     }
     @Test void nativeBankEndpointsRequireAuthenticationAndFailClosedWhenDisabled() throws Exception {
         var member = user();
@@ -1085,7 +1086,7 @@ class ServerIntegrationTest {
         assertEquals(503,request("POST","/v1/wallet/bank/verified",Map.of(),bearer(member)).statusCode());
     }
     @Test void webBankVerificationRequiresTrustedOriginCsrfAndFreshConsent() throws Exception {
-        var member=user();
+        var member=qualified("escort");
         var login=auth.passwordLogin(member.phone(),PASSWORD,"192.0.2.41",false);
         var headers=new HashMap<>(Map.of("Cookie","norman-user-session="+login.token(),
             "X-Session-Audience","user","X-Client-Type","h5","Origin","http://127.0.0.1:4180"));
@@ -1113,6 +1114,44 @@ class ServerIntegrationTest {
         assertFalse(response.body().contains("4111111111111111"));
         assertEquals(409,request("POST","/v1/wallet/bank",form,headers).statusCode());
         assertEquals("verified",data(request("GET","/v1/wallet",null,bearer(member))).get("bank").get("verification").asText());
+    }
+    @Test void walletRequiresCurrentQualificationButKeepsOutstandingEarnedFundsAccessible() throws Exception {
+        var unqualified=user();
+        assertEquals(403,request("GET","/v1/wallet",null,bearer(unqualified)).statusCode());
+        org.mockito.Mockito.when(bankVerification.enabled()).thenReturn(true);
+        var bank=map("holder","测试身份","bankName","测试银行","bankNumber","4111111111111111","password",PASSWORD,"consent",true);
+        assertEquals(403,request("POST","/v1/wallet/bank/verified",bank,bearer(unqualified)).statusCode());
+        var fixture=completedWallet(true,10000);
+        catalog.updateProfile(operator,fixture.member.actor.playerId(),map("approved",false));
+        assertEquals(8000L,wallets.summary(fixture.member.actor).get("total"));
+    }
+    @Test void adminMemberDetailsAreLazyPrivateAndOldAuditOutputsAreEmpty()throws Exception{
+        User target=qualified("escort");
+        bind(target);
+        String id=target.actor.id(),profile="/v1/admin/users/"+id+"/details",contact="Fixture_Wechat";
+        jdbc.update("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,contact_wechat_cipher,masked_value,created_at) VALUES(?,?,'wechat-mini','wx0000000000000001',?,?,?,'',1)",
+            unique(),id,crypto.digest("fixture-binding:"+id),crypto.encrypt("fixture-openid-not-contact"),crypto.encrypt(contact));
+        var adminLogin=request("POST","/v1/auth/staff/login",map("username",staffAccount("admin"),"password",PASSWORD),Map.of());
+        var financeLogin=request("POST","/v1/auth/staff/login",map("username",staffAccount("finance"),"password",PASSWORD),Map.of());
+        var adminHeaders=cookieHeaders(adminLogin,true);
+        assertEquals(401,request("GET",profile,null,Map.of()).statusCode());
+        assertEquals(403,request("GET",profile,null,bearer(target)).statusCode());
+        assertEquals(403,request("GET",profile,null,cookieHeaders(financeLogin,true)).statusCode());
+        var list=request("GET","/v1/admin/users",null,adminHeaders);
+        assertFalse(list.body().contains(target.phone));assertFalse(list.body().contains(contact));
+        var details=request("GET",profile,null,adminHeaders);
+        assertEquals(200,details.statusCode());
+        assertTrue(details.headers().firstValue("cache-control").orElse("").contains("no-store"));
+        var found=data(details);
+        assertEquals(target.phone,found.path("phone").asText());
+        assertEquals(contact,found.path("contactWechat").asText());
+        assertEquals("测试银行",found.path("bank").path("bankName").asText());
+        assertEquals("1111",found.path("bank").path("lastFour").asText());
+        assertEquals("verified",found.path("bank").path("verification").asText());
+        assertFalse(details.body().contains("4111111111111111"));assertFalse(details.body().contains("fixture-openid-not-contact"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM audit_log WHERE target=? AND action='查看成员详情'",Integer.class,id));
+        assertEquals(0,data(request("GET","/v1/admin/audit",null,adminHeaders)).size());
+        assertEquals(0,data(request("GET","/v1/admin/dashboard",null,adminHeaders)).path("activity").size());
     }
     @Test void withdrawalIsAtomicIdempotentAndCancelRestoresExactlyOnce(){
         var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String key=unique(),id=withdrawal(f.member,5000,key);assertEquals(id,withdrawal(f.member,5000,key));assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));

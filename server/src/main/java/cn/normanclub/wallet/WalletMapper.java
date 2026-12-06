@@ -15,6 +15,13 @@ public interface WalletMapper {
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{id}") void deleteBank(String id);
     @Insert("INSERT INTO member_bank_account(player_id,holder_cipher,number_cipher,bank_name,last_four,updated_at,verification_provider) VALUES(#{playerId},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{updatedAt},#{verificationProvider})") void insertBank(Bank b);
     @Select("""
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM wallet_income
+            WHERE player_id=#{id} AND fund_mode IN ('real','virtual_pending') AND amount>paid)
+        OR EXISTS (SELECT 1 FROM withdrawal_request
+            WHERE player_id=#{id} AND status IN ('pending','approved','processing'))
+        THEN 1 ELSE 0 END
+        """) boolean hasWalletObligations(String id);
+    @Select("""
         SELECT COALESCE(SUM(CASE WHEN fund_mode='real' THEN amount ELSE 0 END),0) total,
                COALESCE(SUM(CASE WHEN fund_mode='real' AND (release_at>#{now} OR blocked=TRUE) THEN amount-frozen-paid ELSE 0 END),0) pending,
                COALESCE(SUM(CASE WHEN fund_mode='real' AND release_at<=#{now} AND blocked=FALSE THEN amount-frozen-paid ELSE 0 END),0) available,

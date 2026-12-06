@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import cn.normanclub.auth.AuthMapper;
 import cn.normanclub.auth.UserIdentityService;
+import cn.normanclub.auth.WechatLoginService;
 import cn.normanclub.business.Rows.*;
 import cn.normanclub.common.*;
 import cn.normanclub.jobs.TaskService;
@@ -16,8 +17,8 @@ import static cn.normanclub.common.ApiException.require;
 public class OrderService {
     private final Crypto crypto;private final PublicOrderPool pool;private final OrderMapper db;private final CatalogMapper catalog;private final CatalogService services;private final AuthMapper users;
     private final LedgerMapper payments;private final LedgerService ledger;private final AuditService audit;private final OrderViews views;private final Clock clock;private final TaskService tasks;
-    private final cn.normanclub.wallet.WalletService wallets;private final UserIdentityService identities;
-    public OrderService(OrderMapper db,CatalogMapper catalog,CatalogService services,AuthMapper users,LedgerMapper payments,LedgerService ledger,AuditService audit,OrderViews views,Clock clock,TaskService tasks,PublicOrderPool pool,Crypto crypto,UserIdentityService identities,cn.normanclub.wallet.WalletService wallets){this.wallets=wallets;this.identities=identities;this.crypto=crypto;this.pool=pool;this.db=db;this.catalog=catalog;this.services=services;this.users=users;this.payments=payments;this.ledger=ledger;this.audit=audit;this.views=views;this.clock=clock;this.tasks=tasks;}
+    private final cn.normanclub.wallet.WalletService wallets;private final UserIdentityService identities;private final WechatLoginService wechat;
+    public OrderService(OrderMapper db,CatalogMapper catalog,CatalogService services,AuthMapper users,LedgerMapper payments,LedgerService ledger,AuditService audit,OrderViews views,Clock clock,TaskService tasks,PublicOrderPool pool,Crypto crypto,UserIdentityService identities,cn.normanclub.wallet.WalletService wallets,WechatLoginService wechat){this.wallets=wallets;this.identities=identities;this.wechat=wechat;this.crypto=crypto;this.pool=pool;this.db=db;this.catalog=catalog;this.services=services;this.users=users;this.payments=payments;this.ledger=ledger;this.audit=audit;this.views=views;this.clock=clock;this.tasks=tasks;}
     public void mayRead(Order o,Actor a){require(a.staff()||o.bossId.equals(a.id())||db.members(o.id).stream().anyMatch(m->m.playerId.equals(a.playerId()))||("waiting".equals(o.status)&&Objects.equals(o.preferredPlayerId,a.playerId())&&a.playerId()!=null),403,"无权查看该订单");}
     public Map<String,Object> get(Actor a,String id){Order o=db.order(Inputs.identifier(id));require(o!=null,404,"订单不存在");mayRead(o,a);return views.view(o,a);}
     public List<Map<String,Object>> list(Actor a,Map<String,String> filter){
@@ -57,6 +58,11 @@ public class OrderService {
         String phone=in.optional("contactPhone",24),wechat=in.optional("contactWechat",64);
         String digits=phone.replaceAll("[^0-9]","");
         require(phone.matches("\\+?[0-9][0-9 -]{5,23}")&&digits.length()>=7&&digits.length()<=15,400,"请填写有效联系电话（手机或座机）");
+        if(a.bearer()){
+            String saved=this.wechat.requiredOrderContact(a);
+            require(wechat.isEmpty()||wechat.equals(saved),409,"订单微信号已变更，请重新确认");
+            wechat=saved;
+        }
         Order o=new Order();o.id=Crypto.id("NC_");o.productId=product.id;o.productTitle=ClubBrand.catalogTitle(product.title);o.bossId=a.id();o.bossName=a.name();o.gameId=gameId;o.gameName=(String)game.get("name");o.region=region;o.serviceType=type;o.task=escort?product.task:"";o.unitPrice=product.price;o.quantity=quantity;o.copies=copies;o.amount=Math.multiplyExact(Math.multiplyExact(o.unitPrice,quantity),copies);o.commissionBps=2000;o.memberCommission=true;o.earnings=CommissionAmounts.net(o.amount,o.commissionBps);o.status="unpaid";o.refundStatus="none";o.note=in.optional("note",200);o.contactPhoneEnc=crypto.encrypt(phone);o.contactWechatEnc=wechat.isEmpty()?null:crypto.encrypt(wechat);o.createdAt=clock.millis();o.expiresAt=o.createdAt+600_000;
         if(in.has("playerId")){
             Profile invitee=services.lockInvitee(in.text("playerId",1,48),a.id(),type,gameId);

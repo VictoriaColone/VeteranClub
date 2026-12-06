@@ -2,6 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, ClubApi, createMockServer, createMockTransport, MemoryStorage, STORAGE_KEY } from '../packages/core/src';
 
+test('成员列表不返回敏感资料，专用详情接口只允许管理员查看',async()=>{
+  const storage=new MemoryStorage();
+  const admin=new ClubApi(createMockTransport(storage,0));
+  const operator=new ClubApi(createMockTransport(storage,0));
+  await admin.login('admin');
+  await operator.login('customer_service');
+  const user=(await admin.users()).find(user=>user.id==='u-boss');
+  assert.ok(user);
+  assert.ok(!('phone' in user)&&!('bank' in user)&&!('contactWechat' in user));
+  assert.deepEqual(await admin.memberDetails(user.id),{id:user.id,phone:null,bank:null,contactWechat:null});
+  await assert.rejects(operator.memberDetails(user.id),(error:unknown)=>error instanceof ApiError&&error.code===403);
+  await assert.rejects(admin.memberDetails('u-boss/details'),(error:unknown)=>error instanceof ApiError&&error.code===400);
+});
+
 test('管理员删除用户后撤销会话并保留历史订单，未完成订单会阻止删除',async()=>{
   const storage=new MemoryStorage();
   const server=createMockServer(storage);

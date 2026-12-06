@@ -3,6 +3,7 @@ package cn.normanclub.auth;
 import cn.normanclub.business.AuditService;
 import cn.normanclub.business.CatalogMapper;
 import cn.normanclub.common.ApiException;
+import cn.normanclub.common.Inputs;
 import cn.normanclub.config.ClubConfig;
 import cn.normanclub.security.AbuseService;
 import cn.normanclub.security.Actor;
@@ -104,14 +105,68 @@ public class WechatLoginService {
     }
 
     public String miniOpenId(Actor actor) {
+        return verifyOpenId(miniBinding(actor));
+    }
+
+    private AuthMapper.Identity verifiedMiniBinding(Actor actor) {
+        var identity=miniBinding(actor);
+        verifyOpenId(identity);
+        return identity;
+    }
+
+    private AuthMapper.Identity miniBinding(Actor actor) {
         actor.user();
         require(actor.bearer(), 403, "请使用微信小程序");
         require(config.mini.enabled(), 503, "小程序微信登录尚未开放");
         var identity = users.wechatByUser(actor.id(), MINI_PROVIDER, miniAppId());
         require(identity != null, 409, "请先绑定微信小程序账号");
-        String openId = crypto.decrypt(identity.subjectCipher);
-        require(Crypto.equal(identity.subjectHash, subject(MINI_PROVIDER, miniAppId(), openId)), 403, "微信账号绑定无效");
+        return identity;
+    }
+
+    private String verifyOpenId(AuthMapper.Identity identity) {
+        String openId=crypto.decrypt(identity.subjectCipher);
+        require(Crypto.equal(identity.subjectHash,subject(MINI_PROVIDER,miniAppId(),openId)),403,"微信账号绑定无效");
         return openId;
+    }
+
+    record Contact(String contactWechat) {}
+
+    Contact contact(Actor actor) {
+        return new Contact(contactValue(verifiedMiniBinding(actor)));
+    }
+
+    Contact saveContact(Actor actor,Map<String,Object> body) {
+        actor.user();
+        require(actor.bearer(),403,"请使用微信小程序");
+        String contact=new Inputs(body,"contactWechat").text("contactWechat",6,20);
+        require(contact.matches("[A-Za-z][A-Za-z0-9_-]{5,19}"),400,"请填写6至20位微信号，以字母开头，可包含数字、下划线和短横线");
+        return tx.execute(status->{
+            var user=users.lockUser(actor.id());
+            require(user!=null&&!user.disabled,403,"当前账号不可用");
+            var binding=verifiedMiniBinding(actor);
+            var session=users.lockSession(actor.tokenHash());
+            require(session!=null&&session.bearer&&"user".equals(session.audience)&&actor.id().equals(session.accountId)
+                &&session.expiresAt>clock.millis(),401,"登录已失效，请重新登录");
+            if(!contact.equals(contactValue(binding))) {
+                require(users.updateMiniContact(binding.id,actor.id(),miniAppId(),crypto.encrypt(contact))==1,
+                    409,"微信绑定已变更，请重新填写");
+            }
+            return new Contact(contact);
+        });
+    }
+
+    public String requiredOrderContact(Actor actor) {
+        String contact=contactValue(verifiedMiniBinding(actor));
+        require(contact!=null,409,"请先填写微信号后再下单");
+        return contact;
+    }
+
+    public String savedMiniContact(String userId) {
+        return contactValue(users.wechatByUser(userId,MINI_PROVIDER,miniAppId()));
+    }
+
+    private String contactValue(AuthMapper.Identity binding) {
+        return binding==null||binding.contactWechatCipher==null?null:crypto.decrypt(binding.contactWechatCipher);
     }
 
     public MiniPaymentIdentity verifyMiniPaymentCode(Actor actor, String code) {

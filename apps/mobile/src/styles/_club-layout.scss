@@ -213,10 +213,15 @@
   padding-bottom: 0;
 }
 
-.club-flow .checkout-agreement {
-  align-self: flex-start;
-  margin: 0;
+.checkout-wechat-link {
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--club-primary);
+  font-size: 14px;
+  text-align: left;
 }
+.checkout-contact-note { padding: 6px 0; color: var(--club-secondary); font-size: 12px; line-height: 1.55; }
+.checkout-contact-error { color: var(--club-danger); }
 
 .club-flow-footer {
   display: flex;

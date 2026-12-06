@@ -2375,7 +2375,7 @@
                   "contactWechat": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "选填微信号，加密保存。"
+                    "description": "H5 选填微信号。小程序使用绑定后保存的联系微信号。订单联系快照加密保存。"
                   },
                   "playerId": {
                     "type": "string",
@@ -2397,7 +2397,7 @@
             }
           }
         },
-        "description": "公开或指定招募均按平台在售商品快照定价。指定招募按消息中携带的护航者资格校验，支付后进入该成员的定向列表。"
+        "description": "公开或指定招募均按平台在售商品快照定价。指定招募按消息中携带的护航者资格校验，支付后进入该成员的定向列表。小程序端下单使用账号绑定后保存的联系微信号，未保存或与该号不一致时返回 409。H5 可继续选填。"
       }
     },
     "/v1/orders/{id}": {
@@ -5246,6 +5246,8 @@
     },
     "/v1/admin/audit": {
       "get": {
+        "deprecated": true,
+        "description": "旧后台兼容路径，仅返回空记录。",
         "summary": "管理员审计",
         "responses": {
           "200": {
@@ -6210,6 +6212,105 @@
           },
           "429": {
             "description": "频率限制"
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/details": {
+      "get": {
+        "summary": "查询在册成员联系与收款资料",
+        "description": "仅限管理员本人 StaffCookie。返回注册手机号、用户保存的联系微信号，以及银行卡名称、尾号和核验状态。",
+        "security": [
+          {
+            "StaffCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "staff"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "phone": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "contactWechat": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "bank": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "bankName": {
+                                  "type": "string"
+                                },
+                                "lastFour": {
+                                  "type": "string"
+                                },
+                                "verification": {
+                                  "enum": [
+                                    "verified",
+                                    "manual_required"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "会话类型或权限不符合要求"
+          },
+          "404": {
+            "description": "在册账号不存在"
           }
         }
       }
@@ -7346,6 +7447,185 @@
           }
         },
         "description": "同意当前处理说明版本后，服务端校验证件格式、校验码和出生日期，满14岁才保存姓名与证件密文。每个账号每天最多尝试10次，成功填报一次；不同账号各自提交、各自读取本人状态。返回 verification=not_verified。"
+      }
+    },
+    "/v1/account/wechat-contact": {
+      "get": {
+        "summary": "查询本人绑定微信的联系微信号",
+        "description": "当前 AppID 的小程序绑定存在时返回；未填写时 contactWechat 为空。",
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "mini-program"
+            }
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "contactWechat"
+                          ],
+                          "properties": {
+                            "contactWechat": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "maxLength": 20
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "会话类型或权限不符合要求"
+          },
+          "409": {
+            "description": "请先绑定本小程序微信账号"
+          },
+          "503": {
+            "description": "小程序登录未启用"
+          }
+        }
+      },
+      "post": {
+        "summary": "设置绑定微信的联系微信号",
+        "description": "本人填写公开微信号供招募联系。微信登录授权服务不返回公开微信号。",
+        "parameters": [
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "user"
+            }
+          },
+          {
+            "name": "X-Client-Type",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "mini-program"
+            }
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "contactWechat"
+                          ],
+                          "properties": {
+                            "contactWechat": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "maxLength": 20
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数格式无效"
+          },
+          "401": {
+            "description": "登录会话无效"
+          },
+          "403": {
+            "description": "会话类型或权限不符合要求"
+          },
+          "409": {
+            "description": "请先绑定本小程序微信账号"
+          },
+          "503": {
+            "description": "小程序登录未启用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "contactWechat"
+                ],
+                "properties": {
+                  "contactWechat": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{5,19}$"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/auth/account/close": {

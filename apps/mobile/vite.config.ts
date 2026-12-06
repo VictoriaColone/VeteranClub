@@ -6,19 +6,13 @@ import uni from '@dcloudio/vite-plugin-uni';
 import { apiRequestUrl } from '../../packages/core/src/api';
 const plugin = (uni as any).default || uni;
 // uni's MP compiler expects component sources below src or its adjacent node_modules.
-// npm workspaces hoist uni-ui three levels above src. Stage only the two used,
-// pinned components inside src; never modify installed packages or duplicate Vue.
+// npm workspaces hoist uni-ui three levels above src. Stage the pinned icon
+// component inside src; never modify installed packages or duplicate Vue.
 const require = createRequire(import.meta.url);
 const uiSource = fileURLToPath(new URL('./lib/', new URL(require.resolve('@dcloudio/uni-ui/package.json'), 'file://')));
 const uiTarget = fileURLToPath(new URL('./src/components/vendor-ui/', import.meta.url));
 mkdirSync(uiTarget, { recursive: true });
-for (const component of ['uni-icons', 'uni-number-box']) cpSync(`${uiSource}${component}`, `${uiTarget}${component}`, { recursive: true });
-// The pinned number box renders its two controls as views and has no hover prop.
-const numberBoxPath = `${uiTarget}uni-number-box/uni-number-box.vue`;
-const numberBox = readFileSync(numberBoxPath, 'utf8')
-  .replace('@click="_calcValue(\'minus\')"', `@click="_calcValue('minus')" :hover-class="disabled || inputValue <= min ? 'none' : 'club-pressed'" :hover-stay-time="70"`)
-  .replace('@click="_calcValue(\'plus\')"', `@click="_calcValue('plus')" :hover-class="disabled || inputValue >= max ? 'none' : 'club-pressed'" :hover-stay-time="70"`);
-writeFileSync(numberBoxPath, numberBox + '\n<style scoped lang="scss">\n@use "../../../styles/press-feedback";\n</style>\n');
+cpSync(uiSource+'uni-icons', uiTarget+'uni-icons', { recursive: true });
 function isHttpsApiBase(value: string) {
   try {
     const url = new URL(apiRequestUrl(value, '/v1/auth/session'));

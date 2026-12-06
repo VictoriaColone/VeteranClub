@@ -35,6 +35,13 @@ async function load() {
     if (!identity.session) await identity.restore();
     if (current !== revision) return;
     if (!identity.session) throw new Error('请先返回首页登录。');
+    const profile = await identity.refreshProfile();
+    if (current !== revision) return;
+    if (!profile?.escort) {
+      wallet.value = null;
+      error.value = '仅已取得服务资格的成员可查看钱包记录。';
+      return;
+    }
     const result = await api.memberWallet();
     if (current !== revision) return;
     wallet.value = result;

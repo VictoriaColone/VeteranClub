@@ -22,6 +22,12 @@ export interface AccountProfile { userId: string; nickname: string; avatar: stri
 export interface AccountProfileInput { expectedUserId: string; nickname?: string; avatar?: string; escort?: { avatar?: string; bio?: string } }
 export type EscortProfile = Pick<Player,'id'|'name'|'gameIds'|'qualifications'|'qualificationGames'|'available'|'bio'> & { busy: boolean; avatarUrl: string };
 export interface ClubUser { id:string; name:string; playerId?:string }
+export interface AdminMemberDetails {
+  id:string;
+  phone:string|null;
+  bank:Pick<WalletBank,'bankName'|'lastFour'|'verification'>|null;
+  contactWechat:string|null;
+}
 export interface TimelineEvent { at: number; label: string; actor: string; note?: string }
 export interface Order { productId?:string; productTitle?:string; serviceType:ServiceType; task:string; team:TeamMember[]; startedAt?:number; demoElapsedMs?:number; taskCompleted?:boolean; id: string; bossId: string; bossName: string; gameId: string; gameName: string; region: string; playerId?: string; playerName?: string; preferredPlayerId?: string; preferredPlayerName?: string; unitPrice: number; quantity: number; copies?:number; amount: number; commissionBps: number; memberCommission?:boolean; estimatedCommissionBps?:number; earnings: number; status: OrderStatus; refundStatus: RefundStatus; refundReason?: string; refundAmount?: number; refundReviewNote?: string; note: string; contactPhone?:string; contactWechat?:string; createdAt: number; paidAt?: number; finishedAt?: number; paymentId?: string; settlementId?: string; settlementStatus?:'credited'|'paid'; timeline: TimelineEvent[] }
 export interface Settlement { id: string; playerId: string; playerName: string; orderIds: string[]; amount: number; status: 'pending' | 'credited' | 'paid'; createdAt: number; paidAt?: number }

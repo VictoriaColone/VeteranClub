@@ -205,6 +205,13 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       for(const o of db.orders)if(!users.has(o.bossId))users.set(o.bossId,{id:o.bossId,name:o.bossName,playerId:''});
       data=Array.from(users.values()).filter(user=>!closedAccounts.includes(user.id));
     }
+    else if(/^\/v1\/admin\/users\/[A-Za-z0-9_-]+\/details$/.test(route)&&method==='GET'){
+      can(s,'admin');
+      const userId=route.split('/')[4];
+      check(!closedAccounts.includes(userId)&&(db.players.some(p=>p.userId===userId)
+        ||db.orders.some(o=>o.bossId===userId)),'用户不存在',404);
+      data={id:userId,phone:null,bank:null,contactWechat:null};
+    }
     else if(/^\/v1\/admin\/users\/[A-Za-z0-9_-]+$/.test(route)&&method==='DELETE'){
       can(s,'admin');
       check(body?.confirm===true,'请确认删除用户');

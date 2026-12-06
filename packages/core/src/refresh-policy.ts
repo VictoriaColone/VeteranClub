@@ -12,13 +12,12 @@ export function mobileRefreshResources(tab: string, sheet: string | null, canRec
   return [...resources];
 }
 
-export type AdminResource = 'orders' | 'players' | 'dashboard' | 'users' | 'applications' | 'audit';
-export function adminRefreshResources(page: string, admin: boolean, full = false): AdminResource[] {
+export type AdminResource = 'orders' | 'players' | 'dashboard' | 'users' | 'applications';
+export function adminRefreshResources(page: string, full = false): AdminResource[] {
   const resources = new Set<AdminResource>(['dashboard']);
   if (full || ['dashboard', 'orders', 'players', 'customers', 'refunds'].includes(page)) resources.add('orders');
   if (full || ['dashboard', 'orders', 'players', 'customers'].includes(page)) resources.add('players');
   if (full || ['players', 'customers'].includes(page)) { resources.add('users'); resources.add('applications'); }
-  if (admin && (full || page === 'audit')) resources.add('audit');
   return [...resources];
 }
 

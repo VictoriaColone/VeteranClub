@@ -5,22 +5,39 @@ import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import cn.normanclub.auth.AuthMapper;
+import cn.normanclub.auth.WechatLoginService;
 import cn.normanclub.business.*;
 import cn.normanclub.business.Rows.*;
 import cn.normanclub.common.Inputs;
 import cn.normanclub.jobs.TaskMapper;
 import cn.normanclub.security.*;
+import cn.normanclub.wallet.WalletService;
 import static cn.normanclub.common.ApiException.require;
 import static cn.normanclub.business.Rows.map;
 
 @Service
 public class AdminService {
     private final AdminMapper db;private final AuthMapper auth;private final OrderMapper orders;private final CatalogMapper catalog;private final LedgerMapper ledger;private final OrderViews views;private final AuditService audit;private final Clock clock;private final SecurityMapper security;private final AbuseService abuse;private final TaskMapper tasks;
-    public AdminService(AdminMapper db,AuthMapper auth,OrderMapper orders,CatalogMapper catalog,LedgerMapper ledger,OrderViews views,AuditService audit,Clock clock,SecurityMapper security,AbuseService abuse,TaskMapper tasks){this.db=db;this.auth=auth;this.orders=orders;this.catalog=catalog;this.ledger=ledger;this.views=views;this.audit=audit;this.clock=clock;this.security=security;this.abuse=abuse;this.tasks=tasks;}
+    private final Crypto crypto;private final WechatLoginService wechat;
+    public AdminService(AdminMapper db,AuthMapper auth,OrderMapper orders,CatalogMapper catalog,LedgerMapper ledger,OrderViews views,AuditService audit,Clock clock,SecurityMapper security,AbuseService abuse,TaskMapper tasks,Crypto crypto,WechatLoginService wechat){this.db=db;this.auth=auth;this.orders=orders;this.catalog=catalog;this.ledger=ledger;this.views=views;this.audit=audit;this.clock=clock;this.security=security;this.abuse=abuse;this.tasks=tasks;this.crypto=crypto;this.wechat=wechat;}
     public List<AdminMapper.UserView> users(Actor a){a.roles("admin","finance","customer_service");return db.users();}
+    public record BankDetails(String bankName,String lastFour,String verification){}
+    public record UserDetails(String id,String phone,BankDetails bank,String contactWechat){}
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public UserDetails userDetails(Actor operator,String id){
+        operator.roles("admin");
+        var user=auth.lockUser(Inputs.identifier(id));
+        require(user!=null&&user.closedAt==null,404,"用户不存在");
+        var phone=auth.phoneByUser(id);var bank=db.bankDetail(id);
+        var details=new UserDetails(id,phone==null?null:crypto.decrypt(phone.subjectCipher),
+            bank==null?null:new BankDetails(bank.bankName,bank.lastFour,WalletService.bankVerificationStatus(bank.verificationProvider)),
+            wechat.savedMiniContact(id));
+        audit.record(operator.name(),"查看成员详情",id,"查看注册联系及脱敏银行卡信息");
+        return details;
+    }
     @Transactional public void disableUser(Actor a,String id,boolean disabled){a.roles("admin");require(db.disable(Inputs.identifier(id),disabled)==1,404,"用户不存在");auth.revoke(id,"user");audit.record(a.name(),disabled?"停用用户":"启用用户",id,"用户会话已撤销");}
     public List<Map<String,Object>> settlements(Actor a){a.roles("admin","finance");return ledger.incomes(null).stream().map(OrderViews::income).toList();}
-    public List<Audit> audit(Actor a){a.roles("admin");return audit.list();}
+    public List<Audit> audit(Actor a){a.roles("admin");return List.of();}
     private LocalDate date(long value){return Instant.ofEpochMilli(value).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();}
     private int net(Order o){return o.paidAt==null?0:o.amount-(o.refundStatus.equals("refunded")&&o.refundAmount!=null?o.refundAmount:0);}
     public Map<String,Object> dashboard(Actor a){
@@ -30,7 +47,7 @@ public class AdminService {
         for(int i=6;i>=0;i--){LocalDate d=today.minusDays(i);long from=d.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();DayTotals day=orders.dayTotals(from,from+86_400_000);trend.add(map("label",d.toString().substring(5).replace('-','/'),"revenue",day.revenue,"orders",day.orders));}
         List<Map<String,Object>> distribution=CatalogService.GAMES.stream().map(g->map("name",g.get("name"),"color",g.get("color"),"orders",orders.paidGameCount((String)g.get("id")))).toList();
         WalletTotals amounts=ledger.totals(null);
-        return map("todayRevenue",totals.todayRevenue,"todayOrders",totals.todayOrders,"liveOrders",totals.liveOrders,"refundPending",totals.refundPending,"onlinePlayers",members.stream().filter(p->p.available).count(),"totalPlayers",members.size(),"availablePlayers",members.stream().filter(p->p.available&&!busy.contains(p.id)).count(),"unassigned",totals.unassigned,"pendingPayout",ledger.realPending(),"revenueTrend",trend,"gameDistribution",distribution,"recentOrders",orders.recent().stream().map(views::view).toList(),"activity",audit.list().stream().limit(6).toList());
+        return map("todayRevenue",totals.todayRevenue,"todayOrders",totals.todayOrders,"liveOrders",totals.liveOrders,"refundPending",totals.refundPending,"onlinePlayers",members.stream().filter(p->p.available).count(),"totalPlayers",members.size(),"availablePlayers",members.stream().filter(p->p.available&&!busy.contains(p.id)).count(),"unassigned",totals.unassigned,"pendingPayout",ledger.realPending(),"revenueTrend",trend,"gameDistribution",distribution,"recentOrders",orders.recent().stream().map(views::view).toList(),"activity",List.of());
     }
 
     public List<SecurityMapper.Ban> bans(Actor a){a.roles("admin");return security.bans();}

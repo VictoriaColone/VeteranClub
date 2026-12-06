@@ -33,7 +33,13 @@ public class WalletService {
         this.db=db;this.profiles=profiles;this.users=users;this.identities=identities;this.ledger=ledger;this.crypto=crypto;this.clock=clock;this.audit=audit;this.abuse=abuse;this.passwords=passwords;
         long hours=env.getProperty("club.wallet-hold-hours",Long.class,24L);require(hours>=0&&hours<=720,500,"钱包结算等待时间配置无效");delay=hours*3_600_000L;
     }
-    private Profile member(Actor a){a.user();require(a.playerId()!=null,403,"当前账号没有成员档案");Profile p=profiles.lockProfile(a.playerId());require(p!=null&&p.userId.equals(a.id()),403,"无权查看该钱包");var user=users.user(a.id());require(user!=null&&!user.disabled,403,"账号不可用");return p;}
+    private Profile member(Actor a){
+        a.user();require(a.playerId()!=null,403,"当前账号没有成员档案");
+        Profile p=profiles.lockProfile(a.playerId());require(p!=null&&p.userId.equals(a.id()),403,"无权查看该钱包");
+        var user=users.user(a.id());require(user!=null&&!user.disabled,403,"账号不可用");
+        require((p.approved&&!profiles.qualifications(p.id).isEmpty())||db.hasWalletObligations(p.id),403,"仅通过考核的服务成员可使用余额钱包");
+        return p;
+    }
     private void password(Actor a,String password){
         abuse.limit("wallet-password",a.audience()+":"+a.id(),10,300_000);
         String hash;if(a.staff()){var s=users.lockStaff(a.id());require(s!=null&&!s.disabled&&s.role.equals(a.role()),403,"管理账号不可用");hash=s.passwordHash;}
@@ -45,7 +51,8 @@ public class WalletService {
         for(int i=value.length()-1;i>=0;i--){int n=value.charAt(i)-'0';if(twice){n*=2;if(n>9)n-=9;}total+=n;twice=!twice;}return total%10==0;
     }
     private String plain(Inputs in,String name,int min,int max){String s=in.text(name,min,max);require(s.chars().noneMatch(Character::isISOControl),400,"字段包含无效字符");return s;}
-    private Map<String,Object> bankView(WalletMapper.Bank b){return b==null?null:map("bankName",b.bankName,"lastFour",b.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(b.holderCipher)),"updatedAt",b.updatedAt,"verification",BankVerificationProvider.SOURCE.equals(b.verificationProvider)?"verified":"manual_required");}
+    public static String bankVerificationStatus(String provider){return BankVerificationProvider.SOURCE.equals(provider)?"verified":"manual_required";}
+    private Map<String,Object> bankView(WalletMapper.Bank b){return b==null?null:map("bankName",b.bankName,"lastFour",b.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(b.holderCipher)),"updatedAt",b.updatedAt,"verification",bankVerificationStatus(b.verificationProvider));}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> summary(Actor a){
         member(a);var b=db.balance(a.playerId(),clock.millis());
         return map("total",b.total,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"virtualPending",b.virtualPending,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));

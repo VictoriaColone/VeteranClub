@@ -291,6 +291,55 @@ class WechatLoginIntegrationTest {
             Integer.class, revoked.login.session().get("userId")));
     }
 
+    @Test void nativeOrderDerivesEncryptedContactFromOwnersBoundWechat() throws Exception {
+        String contactPath="/v1/account/wechat-contact";
+        var owner=register(true);var other=register(true);var mobileWeb=register(false);
+        assertEquals(401,request("GET",contactPath,null,Map.of()).statusCode());
+        assertEquals(403,request("GET",contactPath,null,headers(mobileWeb)).statusCode());
+        assertEquals(409,request("GET",contactPath,null,headers(owner)).statusCode());
+        var identity=Map.of("name","虚构测试","idNumber","999999199001010016","consent",true,
+            "consentVersion",UserIdentityService.CONSENT_VERSION);
+        assertEquals(200,request("POST","/v1/account/identity",identity,headers(owner)).statusCode());
+        assertEquals(200,request("POST","/v1/account/identity",identity,headers(mobileWeb)).statusCode());
+        var order=Map.of("productId","club-escort-delta","serviceType","escort","gameId","delta","region","国服",
+            "contactPhone","13800000000","quantity",1);
+        var nativeOrderHeaders=new HashMap<>(headers(owner));
+        nativeOrderHeaders.remove("X-Client-Type");
+        nativeOrderHeaders.put("Idempotency-Key","wechat-contact-order-same-key");
+        assertEquals(409,request("POST","/v1/orders",order,nativeOrderHeaders).statusCode());
+
+        String openId="fixture_contact_owner_openid";
+        when(provider.miniProgram("contact-bind")).thenReturn(new WechatLoginProvider.MiniSession(openId,SESSION_KEY));
+        assertEquals(200,request("POST",WECHAT+"/mini-program/bind",
+            Map.of("code","contact-bind","smsCode",bindCode(owner)),headers(owner)).statusCode());
+        assertTrue(data(request("GET",contactPath,null,headers(owner))).path("contactWechat").isNull());
+        assertEquals(409,request("POST","/v1/orders",order,nativeOrderHeaders).statusCode());
+        assertEquals(400,request("POST",contactPath,Map.of("contactWechat","123456"),headers(owner)).statusCode());
+        assertEquals(409,request("POST",contactPath,Map.of("contactWechat","Fixture_Contact"),headers(other)).statusCode());
+        assertEquals(403,request("POST",contactPath,Map.of("contactWechat","Fixture_Contact"),headers(mobileWeb)).statusCode());
+        String contact="Fixture_Contact";
+        var saved=request("POST",contactPath,Map.of("contactWechat",contact),headers(owner));
+        assertEquals(200,saved.statusCode());
+        assertEquals(contact,data(saved).path("contactWechat").asText());
+        assertFalse(saved.body().contains(openId));
+        assertEquals(contact,data(request("GET",contactPath,null,headers(owner))).path("contactWechat").asText());
+        String cipher=db.queryForObject("SELECT contact_wechat_cipher FROM login_identity WHERE user_id=? AND provider='wechat-mini'",
+            String.class,owner.login.session().get("userId"));
+        assertNotEquals(contact,cipher);
+        var wrong=new HashMap<String,Object>(order);
+        wrong.put("contactWechat","Fixture_Spoof");
+        assertEquals(409,request("POST","/v1/orders",wrong,nativeOrderHeaders).statusCode());
+        var placed=request("POST","/v1/orders",order,nativeOrderHeaders);
+        assertEquals(200,placed.statusCode());
+        assertEquals(contact,data(placed).path("contactWechat").asText());
+        assertEquals(200,request("POST",contactPath,Map.of("contactWechat","Changed_Contact"),headers(owner)).statusCode());
+        assertEquals(contact,data(request("POST","/v1/orders",order,nativeOrderHeaders)).path("contactWechat").asText());
+
+        var webOrderHeaders=new HashMap<>(headers(mobileWeb));
+        webOrderHeaders.put("Idempotency-Key","wechat-contact-order-web-key");
+        assertEquals(200,request("POST","/v1/orders",order,webOrderHeaders).statusCode());
+    }
+
     private User register(boolean bearer) {
         String phone = nextPhone();
         auth.sendCode(phone, "192.0.2.1", "register");

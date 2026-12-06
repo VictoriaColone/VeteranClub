@@ -53,6 +53,8 @@ class BankVerificationTest {
         web = auth.authenticate(login.token(), "user", false);
         db.update("UPDATE club_user SET real_name_cipher=?,id_number_cipher=?,identity_submitted_at=1 WHERE id=?",
             crypto.encrypt(HOLDER),crypto.encrypt(ID),mini.id());
+        db.update("UPDATE service_profile SET approved=TRUE WHERE id=?",mini.playerId());
+        db.update("INSERT INTO service_qualification(player_id,service_type,game_id,granted_at) VALUES(?,'escort','delta',1)",mini.playerId());
     }
 
     private Map<String,Object> form(String name, boolean consent, String password) {

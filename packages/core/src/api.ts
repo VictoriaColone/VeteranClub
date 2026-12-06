@@ -3,7 +3,7 @@ import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './b
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
 import type {MemberWallet,ProductUpdate,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
-import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
+import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, AdminMemberDetails, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
   private pendingRequests=new Map<string,string>();
@@ -32,6 +32,8 @@ export class ClubApi {
   async passwordLogin(phone:string,password:string){const session=await this.request<Session>('POST','/v1/auth/password/login',{phone,password});this.session=session;return session;}
   wechatLoginChannels(){return this.request<WechatLoginStatus>('GET','/v1/auth/wechat/channels');}
   wechatBindings(){return this.request<WechatLoginStatus>('GET','/v1/auth/wechat/bindings');}
+  wechatContact(){return this.request<{contactWechat:string|null}>('GET','/v1/account/wechat-contact');}
+  saveWechatContact(contactWechat:string){return this.request<{contactWechat:string|null}>('POST','/v1/account/wechat-contact',{contactWechat});}
   async wechatMiniProgramLogin(code:string){
     const session=await this.request<Session>('POST','/v1/auth/wechat/mini-program',{code});
     this.session=session;
@@ -85,6 +87,10 @@ export class ClubApi {
     });
   }
   users(){return this.request<ClubUser[]>('GET','/v1/admin/users');}
+  memberDetails(id:string){
+    if(!/^[A-Za-z0-9_-]{1,48}$/.test(id))return Promise.reject(new ApiError(400,'用户编号无效'));
+    return this.request<AdminMemberDetails>('GET',`/v1/admin/users/${id}/details`);
+  }
   deleteUser(id:string){return this.request<null>('DELETE',`/v1/admin/users/${id}`,{confirm:true});}
   orders(filters:OrderFilters={}){const qs=Object.entries(filters).filter(([,v])=>v).map(([k,v])=>`${encodeURIComponent(k)}=${encodeURIComponent(v!)}`).join('&');return this.request<Order[]>('GET',`/v1/orders?${qs}`);}
   order(id:string){return this.request<Order>('GET',`/v1/orders/${id}`);}
