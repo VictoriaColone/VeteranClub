@@ -17,7 +17,8 @@ const sheetStyle=computed(()=>layout.value?{height:layout.value.sheetHeight+'px'
 const demoMode=!accountServiceAvailable;
 const holder=ref(''),bankName=ref(''),bankNumber=ref(''),password=ref(''),amount=ref(''),bankConsent=ref(false);
 const memberUnavailable=ref(false);
-const cashBalance=computed(()=>wallet.value ? wallet.value.balance??wallet.value.pending+wallet.value.available : 0);
+const pendingUnlock=computed(()=>(wallet.value?.pending??0)+(wallet.value?.virtualPending??0));
+const cashBalance=computed(()=>(wallet.value?.available??0)+pendingUnlock.value);
 const bankHint=computed(()=>{
   const bank=wallet.value?.bank;
   if(!bank)return '绑定本人的收款银行卡';
@@ -95,7 +96,7 @@ function openWithdraw(){
   if(busy.value || !canAccessWallet())return;
   if(demoMode){uni.showToast({title:'演示钱包无法提现',icon:'none'});return;}
   if(wallet.value?.bank?.verification!=='verified'){openBank();return;}
-  if(wallet.value.available<100){uni.showToast({title:'余额不足，满1元可提现',icon:'none'});return;}
+  if(wallet.value.available<100){uni.showToast({title:'可提现金额不足 1 元',icon:'none'});return;}
   clear();
   error.value='';
   sheet.value='withdraw';
@@ -221,17 +222,14 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
         </view>
         <view v-if="wallet" class="account-subpage-group wallet-breakdown">
           <view v-if="!demoMode" class="wallet-breakdown-row"><text>可提现</text><text>{{cashAmount(wallet.available)}}</text></view>
-          <view v-if="!demoMode" class="wallet-breakdown-row"><text>待结算</text><text>{{cashAmount(wallet.pending)}}</text></view>
-          <view v-if="wallet.virtualPending" class="wallet-breakdown-row">
-            <text>待对账</text><text>{{cashAmount(wallet.virtualPending)}}</text>
+          <view v-if="!demoMode" class="wallet-breakdown-row"><text>待解冻</text><text>{{cashAmount(pendingUnlock)}}</text></view>
+          <view v-if="!demoMode" class="account-subpage-note">
+            订单完成满 {{wallet.holdHours}} 小时后可解冻，售后处理中暂停。<text v-if="wallet.virtualPending">待渠道核验的收入需完成对账。</text>
           </view>
           <view v-if="wallet.simulation" class="wallet-breakdown-row">
             <text>模拟收入</text><text>{{cashAmount(wallet.simulation)}}</text>
           </view>
-          <view v-if="!demoMode || wallet.simulation" class="account-subpage-note">
-            {{wallet.virtualPending?'待渠道对账后才能提现。':''}}{{wallet.simulation?'模拟收入仅供验收。':''}}
-            {{!demoMode&&!wallet.virtualPending&&!wallet.simulation?'待结算收入释放后可提现，售后处理中暂停结算。':''}}
-          </view>
+          <view v-if="wallet.simulation" class="account-subpage-note">模拟收入仅供验收。</view>
         </view>
         <view v-if="wallet||isWeixinMiniProgram" class="account-subpage-group wallet-actions">
           <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openBank">
@@ -257,9 +255,6 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           <button class="wallet-link" hover-class="club-pressed" @tap="openHistory('withdrawals')">提现记录<UniIcons type="arrow-right" :size="16" color="#9299aa"/></button>
           <button class="wallet-link" hover-class="club-pressed" @tap="openHistory('entries')">收支明细<UniIcons type="arrow-right" :size="16" color="#9299aa"/></button>
         </view>
-        <template v-if="wallet">
-          <view v-if="!demoMode&&wallet.pending" class="account-subpage-note wallet-rule">人民币收入按 {{wallet.holdHours}} 小时结算等待期释放，售后处理中暂停。</view>
-        </template>
         <!-- #endif -->
         <!-- #ifdef H5 -->
         <view v-if="loading&&!wallet" class="account-subpage-feedback" role="status">正在查询钱包资格…</view>
@@ -349,7 +344,6 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 .history-links { padding: 0 16px; }
 .wallet-link { display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;text-align:left;color:var(--club-text);font-size:14px; }
 .wallet-link+.wallet-link { border-top:1px solid var(--club-border); }
-.wallet-rule { margin: 10px 2px 18px; }
 .wallet-bank { display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 16px; text-align: left; }
 .wallet-bank-icon { display: flex; flex: 0 0 36px; align-items: center; justify-content: center; height: 36px; border-radius: 9px; background: var(--club-purple-bg); }
 .wallet-bank-icon.wallet-income-icon { background: #313c27; }
