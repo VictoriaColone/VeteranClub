@@ -11,6 +11,9 @@ public interface WalletMapper {
     class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
     class Allocation {public String incomeId;public long amount;}
     class Entry {public String id,playerId,fundMode,kind,referenceId;public long amount,createdAt;}
+    class PlatformFunds {public long orderNet,memberCost;}
+    class MemberFundTotals {public long balance,withdrawing,withdrawn,totalCount;}
+    class MemberFunds {public String playerId,name;public long balance,withdrawing,withdrawn;}
     class SettlementReceipt {
         public String id,reference,sourceId,appId,offerId,payerScope,recordedBy;
         public long amount,allocated,paidAt,settledAt,recordedAt;
@@ -66,6 +69,41 @@ public interface WalletMapper {
     @Insert("INSERT INTO wallet_entry(id,player_id,fund_mode,kind,reference_id,amount,created_at) VALUES(#{id},#{playerId},#{fundMode},#{kind},#{referenceId},#{amount},#{createdAt})") void entry(Entry e);
     @Select("SELECT * FROM wallet_entry WHERE player_id=#{id} ORDER BY created_at DESC,id DESC LIMIT 100") List<Entry> entries(String id);
     @Update("UPDATE income_entry SET amount=#{amount},status=#{status},paid_at=#{paidAt} WHERE id=#{id}") void syncIncome(String id,int amount,String status,Long paidAt);
+
+    @Select("""
+        <script>
+        SELECT COALESCE(SUM(GREATEST(p.amount-CASE WHEN o.refund_status='refunded'
+                 THEN COALESCE(o.refund_amount,0) ELSE 0 END,0)),0) order_net,
+               COALESCE(SUM(o.earnings),0) member_cost
+        FROM club_order o
+        JOIN payment_attempt p ON p.id=o.payment_id AND p.order_id=o.id
+          AND p.user_id=o.boss_id AND p.amount=o.amount
+        WHERE o.status='completed' AND o.paid_at IS NOT NULL AND o.finished_at IS NOT NULL
+          AND p.status='paid' AND p.currency='CNY' AND p.transaction_id IS NOT NULL AND p.merchant_id IS NOT NULL
+          AND (p.channel=#{virtualChannel} OR p.channel IN
+            <foreach collection="cashChannels" item="channel" open="(" separator="," close=")">#{channel}</foreach>)
+        </script>
+        """) PlatformFunds platformFunds(@Param("cashChannels") List<String> cashChannels,
+            @Param("virtualChannel") String virtualChannel);
+
+    String MEMBER_FUND_AMOUNTS = """
+        COALESCE(SUM(CASE WHEN w.fund_mode='virtual_pending' THEN w.amount
+                         ELSE w.amount-w.frozen-w.paid END),0) balance,
+        COALESCE(SUM(CASE WHEN w.fund_mode='real' THEN w.frozen ELSE 0 END),0) withdrawing,
+        COALESCE(SUM(CASE WHEN w.fund_mode='real' THEN w.paid ELSE 0 END),0) withdrawn
+        """;
+    String MEMBER_FUND_FILTER = "WHERE w.fund_mode IN ('real','virtual_pending') AND w.amount>0";
+
+    @Select("SELECT " + MEMBER_FUND_AMOUNTS + ",COUNT(DISTINCT w.player_id) total_count FROM wallet_income w "
+        + MEMBER_FUND_FILTER)
+    MemberFundTotals memberFundTotals();
+
+    @Select("SELECT w.player_id,COALESCE(NULLIF(p.name,''),w.player_id) name," + MEMBER_FUND_AMOUNTS + """
+        FROM wallet_income w LEFT JOIN service_profile p ON p.id=w.player_id
+        """ + MEMBER_FUND_FILTER + """
+         GROUP BY w.player_id,p.name ORDER BY balance DESC,w.player_id LIMIT #{limit} OFFSET #{offset}
+        """)
+    List<MemberFunds> memberFunds(@Param("limit") int limit,@Param("offset") long offset);
 
     @Select("""
         SELECT * FROM wechat_virtual_settlement_receipt

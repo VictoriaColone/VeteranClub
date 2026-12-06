@@ -4,8 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { ArrowRight, Bell, Search, Refresh, Download, TrendCharts, Fold, Expand, Grid, Goods, Tickets, User, UserFilled, Service, TopRight, Check, Close, CircleCheck, Clock, CreditCard } from '@element-plus/icons-vue';
 import { api, useStaff, httpMode, acceptanceMode } from './store';
 import StaffLogin from './components/StaffLogin.vue';
-import WithdrawalDesk from './components/WithdrawalDesk.vue';
-import VirtualSettlementDesk from './components/VirtualSettlementDesk.vue';
+import WalletOverview from './components/WalletOverview.vue';
 import ProductDesk from './components/ProductDesk.vue';
 import MemberDetailsDialog from './components/MemberDetailsDialog.vue';
 import { CLUB_NAME, CLUB_NAME_EN, ApiError, CATALOG_TTL_MS, adminRefreshResources, refreshDelay, canServe, serviceLabels, orderSummary, orderMembers, participantEarnings, money, compactMoney, statusLabels, roleLabels, time, type Application, type Order, type Player, type Game, type Dashboard, type ClubSettings, type ClubUser, type Product } from '@stellar/core';
@@ -44,8 +43,6 @@ let refreshTimer:ReturnType<typeof setTimeout>;
 const isAdmin=computed(()=>staff.session?.role==='admin');
 const icpBeian=computed(()=>settings.value?.icpBeian||(import.meta.env.VITE_ICP_BEIAN||'').trim());
 const canFinance=computed(()=>['admin','finance'].includes(staff.session?.role||''));
-const walletPane=ref<'withdrawals'|'settlement'>('withdrawals');
-watch(()=>staff.session?.userId,()=>{walletPane.value='withdrawals';});
 const canDispatch=computed(()=>['admin','customer_service'].includes(staff.session?.role||''));
 const availableNav=computed(()=>nav.filter(n=>(n.id!=='products'||isAdmin.value)&&(n.id!=='withdrawals'||canFinance.value)));
 const pageLabel=computed(()=>nav.find(n=>n.id===page.value)?.label||'概览看板');
@@ -241,7 +238,7 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
     <div class="main-shell"><header class="top-header"><div class="breadcrumb"><button class="sidebar-toggle" :aria-label="sidebarToggleLabel" :title="sidebarToggleLabel" :aria-expanded="sidebarExpanded" aria-controls="admin-sidebar" @click="toggleSidebar"><el-icon><Expand v-if="isCompactViewport||sidebarCollapsed"/><Fold v-else/></el-icon></button><span>运营管理</span><el-icon><ArrowRight/></el-icon><strong>{{pageLabel}}</strong></div><div class="header-actions"><div class="global-search"><el-icon><Search/></el-icon><input v-model="globalSearch" placeholder="搜索订单号、客户或成员" @keyup.enter="doSearch"/><kbd>↵</kbd></div><span class="environment"><i/> {{acceptanceMode?'内部验收':httpMode?'服务工作台':'模拟环境'}}</span><el-popover placement="bottom-end" :width="320" trigger="click"><template #reference><button class="notification-button" aria-label="查看待办提醒"><el-icon><Bell/></el-icon><i v-if="pendingRefunds.length"/></button></template><div class="notification-panel"><strong>待办提醒</strong><p>{{pendingRefunds.length}} 笔退款申请等待审核，{{dashboard?.unassigned||0}} 笔订单等待接单。</p><el-button size="small" @click="navigate('refunds')">查看退款售后</el-button><el-button size="small" @click="navigate('orders');statusFilter='waiting'">查看待派订单</el-button></div></el-popover><button class="header-avatar" aria-label="管理账号信息" title="管理账号信息" @click="roleDialog=true">{{staff.session?.name.slice(0,1)||'管'}}</button></div></header>
     <div v-if="!httpMode" class="demo-bar"><div><span class="demo-badge">DEMO</span> {{acceptanceMode?'内部验收：数据保存在服务器独立测试库，两端共享；收付款均为模拟。':'演示模式：所有收付款均为模拟，数据仅保存在当前浏览器。'}}</div><button @click="openMobile">打开 H5 联动体验 <el-icon><TopRight/></el-icon></button></div>
     <main class="main-content" v-loading="loading"><el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false"><el-button link @click="load()">重新加载</el-button></el-alert>
-      <div class="page-top"><div><div class="page-eyebrow">{{page==='dashboard'?'YOUR CLUB, AT A GLANCE':CLUB_NAME_EN+' / OPERATIONS'}}</div><h1>{{page==='dashboard'?'工作概览':pageLabel}}<span v-if="page==='dashboard'" class="greeting-sun">✳</span></h1><p>{{page==='dashboard'?`欢迎回来，${staff.session?.name||'管理员'}。这里是俱乐部今天的运营情况。`:({orders:'从下单到完成，让每一次服务都有迹可循。',products:'调整官方商品资料、售价和上架状态。',players:'管理注册用户、入驻审核、接单权限与平台抽佣。',refunds:'审核退款申请，核实服务记录并更新订单。'} as Record<string,string>)[page]}}</p></div><div class="page-top-actions"><span v-if="page==='dashboard'" class="today-date"><el-icon><Clock/></el-icon>{{formatDate}}</span><el-button v-if="page==='orders'" :icon="Download" @click="exportCsv()">导出订单</el-button><el-button :icon="Refresh" :loading="refreshing" @click="load(true)">{{page==='dashboard'?'刷新数据':'刷新'}}</el-button></div></div>
+      <div class="page-top"><div><div class="page-eyebrow">{{page==='dashboard'?'YOUR CLUB, AT A GLANCE':CLUB_NAME_EN+' / OPERATIONS'}}</div><h1>{{page==='dashboard'?'工作概览':pageLabel}}<span v-if="page==='dashboard'" class="greeting-sun">✳</span></h1><p>{{page==='dashboard'?`欢迎回来，${staff.session?.name||'管理员'}。这里是俱乐部今天的运营情况。`:({orders:'从下单到完成，让每一次服务都有迹可循。',products:'调整官方商品资料、售价和上架状态。',players:'管理注册用户、入驻审核、接单权限与平台抽佣。',refunds:'审核退款申请，核实服务记录并更新订单。'} as Record<string,string>)[page]}}</p></div><div class="page-top-actions"><span v-if="page==='dashboard'" class="today-date"><el-icon><Clock/></el-icon>{{formatDate}}</span><el-button v-if="page==='orders'" :icon="Download" @click="exportCsv()">导出订单</el-button><el-button v-if="page!=='withdrawals'" :icon="Refresh" :loading="refreshing" @click="load(true)">{{page==='dashboard'?'刷新数据':'刷新'}}</el-button></div></div>
 
       <template v-if="page==='dashboard' && dashboard">
         <div class="stats-grid"><div class="stat-card revenue-card"><div class="stat-head">今日实收（元）<div class="stat-icon green"><el-icon><CreditCard/></el-icon></div></div><div class="stat-value"><span>¥</span>{{compactMoney(dashboard.todayRevenue)}}</div><div class="stat-foot"><span class="stat-note">已扣除已完成退款</span><span class="tiny-chart">▁▂▁▃▂▅▄▆▅█</span></div></div><div class="stat-card"><div class="stat-head">今日新增订单<div class="stat-icon purple"><el-icon><Tickets/></el-icon></div></div><div class="stat-value">{{dashboard.todayOrders}}<small>笔</small></div><div class="stat-foot"><span class="stat-chip purple-chip">{{dashboard.liveOrders}} 笔服务流转中</span><button @click="navigate('orders')">查看订单 <el-icon><ArrowRight/></el-icon></button></div></div><div class="stat-card"><div class="stat-head">在线成员<div class="stat-icon blue"><el-icon><UserFilled/></el-icon></div></div><div class="stat-value">{{dashboard.onlinePlayers}}<small>/ {{dashboard.totalPlayers}} 人</small></div><div class="stat-foot"><span class="stat-chip green-chip"><i/> {{dashboard.availablePlayers}} 位可立即接单</span><button @click="navigate('players')"><el-icon><ArrowRight/></el-icon></button></div></div><div class="stat-card"><div class="stat-head">待处理售后<div class="stat-icon orange"><el-icon><Service/></el-icon></div></div><div class="stat-value">{{dashboard.refundPending}}<small>笔</small></div><div class="stat-foot"><span class="stat-note">及时回应，安心服务</span><button class="orange-link" @click="navigate('refunds')">去处理 <el-icon><ArrowRight/></el-icon></button></div></div></div>
@@ -257,14 +254,7 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
       </template>
 
       <ProductDesk v-else-if="page==='products'&&isAdmin" :products="adminProducts" :games="games" @saved="productSaved"/>
-      <template v-else-if="page==='withdrawals'&&canFinance">
-        <div class="panel wallet-navigation table-tabs" aria-label="钱包管理">
-          <button type="button" :class="{active:walletPane==='withdrawals'}" :aria-pressed="walletPane==='withdrawals'" @click="walletPane='withdrawals'">提现管理</button>
-          <button type="button" :class="{active:walletPane==='settlement'}" :aria-pressed="walletPane==='settlement'" @click="walletPane='settlement'">虚拟支付对账</button>
-        </div>
-        <WithdrawalDesk v-if="walletPane==='withdrawals'"/>
-        <VirtualSettlementDesk v-else/>
-      </template>
+      <WalletOverview v-else-if="page==='withdrawals'&&canFinance" @expired="clearWorkspace" />
       <template v-else-if="page==='players'">
         <div class="summary-strip">
           <div><span>注册用户</span><strong>{{allMembers.length}}</strong></div>
@@ -400,6 +390,4 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
 .member-toolbar { flex-wrap: wrap; }
 .member-actions { display: flex; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; }
 .member-actions .el-button { min-height: 28px; margin: 0; }
-.wallet-navigation{margin-bottom:16px}
-.wallet-navigation>button{min-height:44px}
 </style>

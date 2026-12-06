@@ -3,6 +3,7 @@ import {computed,ref,onMounted,onUnmounted,watch} from 'vue';
 import {ElMessage,ElMessageBox} from 'element-plus';
 import {api,useStaff} from '../store';
 import {money,time,withdrawalLabels,type Withdrawal} from '@stellar/core';
+const emit=defineEmits<{updated:[]}>();
 const staff=useStaff(),rows=ref<Withdrawal[]>([]),loading=ref(false),busy=ref(false),error=ref(''),query=ref(''),status=ref('all'),dialog=ref(false),selected=ref<Withdrawal|null>(null),action=ref('approve'),note=ref(''),password=ref(''),reference=ref(''),confirmed=ref(false);
 const bank=ref<{holder:string;bankName:string;bankNumber:string;amount:number}|null>(null);
 const filtered=computed(()=>rows.value.filter(w=>(status.value==='all'||w.status===status.value)&&[w.id,w.playerName,w.playerId,w.lastFour,w.paymentReference||''].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())));
@@ -15,7 +16,7 @@ function clear(){password.value='';note.value='';reference.value='';confirmed.va
 function open(w:Withdrawal,next:string){clear();selected.value=w;action.value=next;dialog.value=true;}
 async function submit(){if(busy.value||!selected.value)return;busy.value=true;const round=version,owner=staff.session;
  try{if(action.value==='bank'){const value=await api.withdrawalBank(selected.value.id,password.value);if(round===version&&staff.session===owner)bank.value=value;}
- else{await api.withdrawalAction(selected.value.id,action.value,{note:note.value,password:password.value,...(action.value==='paid'?{reference:reference.value,confirm:confirmed.value}:action.value==='not-paid'?{confirm:confirmed.value}:{})});if(round===version&&staff.session===owner){dialog.value=false;clear();ElMessage.success('提现状态已更新');await load();}}
+ else{await api.withdrawalAction(selected.value.id,action.value,{note:note.value,password:password.value,...(action.value==='paid'?{reference:reference.value,confirm:confirmed.value}:action.value==='not-paid'?{confirm:confirmed.value}:{})});if(round===version&&staff.session===owner){dialog.value=false;clear();ElMessage.success('提现状态已更新');emit('updated');await load();}}
  }catch(e){ElMessage.error(e instanceof Error?e.message:'操作失败');}finally{password.value='';busy.value=false;}
 }
 watch(dialog,visible=>{if(!visible)clear();});watch(()=>staff.session,()=>{rows.value=[];dialog.value=false;clear();});

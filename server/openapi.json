@@ -8981,6 +8981,29 @@
         ]
       }
     },
+    "/v1/admin/wallet/overview": {
+      "get": {
+        "summary": "管理员和财务查看平台与打手收益",
+        "description": "只读。平台收益按已完成订单的真实收款扣除已退款金额及成员报酬计算。打手收益状态覆盖余额、提现中及已提现。金额单位为分。",
+        "security": [{ "StaffCookie": [] }],
+        "parameters": [
+          { "name": "X-Session-Audience", "in": "header", "required": true, "schema": { "const": "staff" } },
+          { "name": "page", "in": "query", "description": "成员明细页码，每页 20 条", "schema": { "type": "integer", "minimum": 1, "default": 1 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "平台、全体打手汇总及分页明细",
+            "content": { "application/json": { "schema": { "allOf": [
+              { "$ref": "#/components/schemas/Envelope" },
+              { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/WalletFinanceOverview" } } }
+            ] } } }
+          },
+          "400": { "description": "页码无效" },
+          "401": { "description": "请先登录" },
+          "403": { "description": "需要管理员或财务权限" }
+        }
+      }
+    },
     "/v1/admin/wallet/virtual-settlement": {
       "get": {
         "summary": "管理员和财务查看小程序金币自动对账进度",
@@ -10776,6 +10799,43 @@
           "requestId": {
             "type": "string"
           }
+        }
+      },
+      "WalletFinanceOverview": {
+        "type": "object",
+        "required": ["platform", "members"],
+        "properties": {
+          "platform": {
+            "type": "object", "required": ["orderNet", "memberCost", "profit"],
+            "properties": {
+              "orderNet": { "type": "integer", "format": "int64", "minimum": 0 },
+              "memberCost": { "type": "integer", "format": "int64", "minimum": 0 },
+              "profit": { "type": "integer", "format": "int64" }
+            }
+          },
+          "members": { "allOf": [
+            { "$ref": "#/components/schemas/WalletFinanceStates" },
+            { "type": "object", "required": ["items", "totalCount", "page", "pageSize"], "properties": {
+              "items": { "type": "array", "items": { "allOf": [
+                { "$ref": "#/components/schemas/WalletFinanceStates" },
+                { "type": "object", "required": ["playerId", "name"], "properties": {
+                  "playerId": { "type": "string" }, "name": { "type": "string" }
+                } }
+              ] } },
+              "totalCount": { "type": "integer", "format": "int64", "minimum": 0 },
+              "page": { "type": "integer", "minimum": 1 },
+              "pageSize": { "type": "integer", "const": 20 }
+            } }
+          ] }
+        }
+      },
+      "WalletFinanceStates": {
+        "type": "object",
+        "required": ["balance", "withdrawing", "withdrawn"],
+        "properties": {
+          "balance": { "type": "integer", "format": "int64", "minimum": 0 },
+          "withdrawing": { "type": "integer", "format": "int64", "minimum": 0 },
+          "withdrawn": { "type": "integer", "format": "int64", "minimum": 0 }
         }
       },
       "VirtualSettlementOverview": {

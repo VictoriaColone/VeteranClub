@@ -1379,6 +1379,96 @@ class ServerIntegrationTest {
         assertEquals(409,assertThrows(ApiException.class,()->withdrawal(f.member,6000,key)).status);assertEquals(409,assertThrows(ApiException.class,()->bind(f.member)).status);assertEquals(403,assertThrows(ApiException.class,()->wallets.cancel(f.buyer.actor,id)).status);
         wallets.cancel(f.member.actor,id);assertEquals(8000,available(f.member));assertThrows(ApiException.class,()->wallets.cancel(f.member.actor,id));assertEquals(8000,available(f.member));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE reference_id=?",Integer.class,id));
     }
+    @Test void financeOverviewUsesCompletedVerifiedOrdersAndSeparatesMemberFunds()throws Exception{
+        String path="/v1/admin/wallet/overview";
+        String financeUsername=staffAccount("finance");
+        var financeLogin=request("POST","/v1/auth/staff/login",map("username",financeUsername,"password",PASSWORD),Map.of());
+        var serviceLogin=request("POST","/v1/auth/staff/login",map("username",staffAccount("customer_service"),"password",PASSWORD),Map.of());
+        var financeHeaders=cookieHeaders(financeLogin,true);
+        assertEquals(401,request("GET",path,null,Map.of()).statusCode());
+        assertEquals(403,request("GET",path,null,bearer(user())).statusCode());
+        assertEquals(403,request("GET",path,null,cookieHeaders(serviceLogin,true)).statusCode());
+        assertEquals(400,request("GET",path+"?page=0",null,financeHeaders).statusCode());
+        assertEquals(400,request("GET",path+"?page=invalid",null,financeHeaders).statusCode());
+        var beforeResponse=request("GET",path,null,financeHeaders);
+        assertEquals(200,beforeResponse.statusCode());
+        var before=data(beforeResponse);
+
+        var cash=completedWallet(true,10000);
+        bind(cash.member);
+        clock.advance(86400001);
+        var fin=finance();
+        String paidWithdrawal=withdrawal(cash.member,1200,unique());
+        wallets.action(fin,paidWithdrawal,"approve",review("审核通过"));
+        wallets.action(fin,paidWithdrawal,"start",review("开始付款"));
+        wallets.action(fin,paidWithdrawal,"paid",map("note","核对银行流水","password",PASSWORD,"reference",unique(),"confirm",true));
+        withdrawal(cash.member,2000,unique());
+        catalog.updateProfile(operator,cash.member.actor.playerId(),map("approved",false));
+        jdbc.update("""
+            INSERT INTO payment_attempt(id,order_id,user_id,channel,request_key,amount,currency,status,transaction_id,merchant_id,created_at,updated_at)
+            SELECT ?,order_id,user_id,'wechat_native',?,amount,currency,'duplicate_paid',?,merchant_id,created_at,updated_at
+            FROM payment_attempt WHERE id=?
+            """,unique(),unique(),unique(),cash.payment.id);
+
+        var partial=completedWallet(true,3500);
+        orders.act(partial.buyer.actor,partial.order.id,"refund",map("amount",500,"reason","报酬核算部分退款"));
+        orders.act(operator,partial.order.id,"review-refund",map("approve",true,"note","部分退款审核通过"));
+        // Use the local payment fixture for the confirmed refund, then restore the canonical channel.
+        jdbc.update("UPDATE payment_attempt SET channel='test' WHERE id=?",partial.payment.id);
+        assertTrue(payments.processRefund(orderDb.order(partial.order.id).refundId));
+        jdbc.update("UPDATE payment_attempt SET channel='wechat' WHERE id=?",partial.payment.id);
+
+        enableVirtualReconciliationFixture();
+        var virtual=qualified("escort");
+        completedVirtualSettlementOrder(user(),List.of(virtual),500);
+        completedWallet(false,9000);
+
+        var freshLogin=request("POST","/v1/auth/staff/login",map("username",financeUsername,"password",PASSWORD),Map.of());
+        var freshHeaders=cookieHeaders(freshLogin,true);
+        var result=request("GET",path+"?page=1",null,freshHeaders);
+        assertEquals(200,result.statusCode());
+        assertTrue(result.headers().firstValue("cache-control").orElse("").contains("no-store"));
+        var overview=data(result);
+        var platform=overview.path("platform");
+        assertEquals(13500,platform.path("orderNet").asLong()-before.path("platform").path("orderNet").asLong());
+        assertEquals(10800,platform.path("memberCost").asLong()-before.path("platform").path("memberCost").asLong());
+        assertEquals(2700,platform.path("profit").asLong()-before.path("platform").path("profit").asLong());
+        var memberFunds=overview.path("members");
+        var previousFunds=before.path("members");
+        assertEquals(7600,memberFunds.path("balance").asLong()-previousFunds.path("balance").asLong());
+        assertEquals(2000,memberFunds.path("withdrawing").asLong()-previousFunds.path("withdrawing").asLong());
+        assertEquals(1200,memberFunds.path("withdrawn").asLong()-previousFunds.path("withdrawn").asLong());
+        assertEquals(3,memberFunds.path("totalCount").asLong()-previousFunds.path("totalCount").asLong());
+        assertEquals(1,memberFunds.path("page").asInt());
+        assertEquals(20,memberFunds.path("pageSize").asInt());
+        Map<String,JsonNode> rows=new HashMap<>();
+        int pages=(memberFunds.path("totalCount").asInt()+19)/20;
+        for(int page=1;page<=pages;page++){
+            var pageFunds=page==1?memberFunds:data(request("GET",path+"?page="+page,null,freshHeaders)).path("members");
+            assertEquals(memberFunds.path("balance"),pageFunds.path("balance"));
+            for(var row:pageFunds.path("items"))assertNull(rows.put(row.path("playerId").asText(),row));
+        }
+        var cashRow=rows.get(cash.member.actor.playerId());
+        assertEquals(4800,cashRow.path("balance").asLong());
+        assertEquals(2000,cashRow.path("withdrawing").asLong());
+        assertEquals(1200,cashRow.path("withdrawn").asLong());
+        assertEquals(400,rows.get(virtual.actor.playerId()).path("balance").asLong());
+        assertFalse(result.body().contains("4111111111111111"));
+        assertTrue(data(request("GET",path+"?page="+(pages+1),null,freshHeaders)).path("members").path("items").isEmpty());
+        var historicalIds=new ArrayList<String>();
+        for(int index=0;index<20;index++){
+            String id="past-"+unique();
+            jdbc.update("INSERT INTO wallet_income(income_id,order_id,player_id,fund_mode,amount,release_at) VALUES(?,?,?,'real',1,0)",
+                unique(),cash.order.id,id);
+            historicalIds.add(id);
+        }
+        var secondPage=data(request("GET",path+"?page=2",null,freshHeaders)).path("members");
+        assertEquals(2,secondPage.path("page").asInt());
+        assertEquals(memberFunds.path("balance").asLong()+20,secondPage.path("balance").asLong());
+        assertEquals(memberFunds.path("totalCount").asLong()+20,secondPage.path("totalCount").asLong());
+        assertFalse(secondPage.path("items").isEmpty());
+        for(String id:historicalIds)jdbc.update("DELETE FROM wallet_income WHERE player_id=?",id);
+    }
     @Test void concurrentWithdrawalsCannotOverspendOneIncome()throws Exception{
         var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);var gate=new CountDownLatch(1);try(var executor=Executors.newFixedThreadPool(2)){var work=new ArrayList<Future<Integer>>();for(int n=0;n<2;n++)work.add(executor.submit(()->{gate.await();try{withdrawal(f.member,5000,unique());return 200;}catch(ApiException e){return e.status;}}));gate.countDown();var result=new ArrayList<Integer>();for(var future:work)result.add(future.get(20,TimeUnit.SECONDS));Collections.sort(result);assertEquals(List.of(200,409),result);}assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
     }

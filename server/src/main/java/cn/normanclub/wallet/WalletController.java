@@ -22,6 +22,10 @@ public class WalletController {
     @PostMapping("/wallet/bank/verified") ApiResponse<?> verifiedBank(@AuthenticationPrincipal Actor a,@RequestBody Map<String,Object> body,HttpServletRequest r){return ApiResponse.ok(wallets.saveVerifiedBank(a,body),r);}
     @PostMapping("/wallet/withdrawals") ApiResponse<?> withdraw(@AuthenticationPrincipal Actor a,@RequestBody Map<String,Object> body,@RequestHeader(value="Idempotency-Key",required=false)String key,HttpServletRequest r){return ApiResponse.ok(wallets.withdraw(a,body,key),r);}
     @PostMapping("/wallet/withdrawals/{id}/cancel") ApiResponse<?> cancel(@AuthenticationPrincipal Actor a,@PathVariable String id,HttpServletRequest r){return ApiResponse.ok(wallets.cancel(a,id),r);}
+    @GetMapping("/admin/wallet/overview")
+    ApiResponse<?> financeOverview(@AuthenticationPrincipal Actor a,@RequestParam(name="page",defaultValue="1") String page,HttpServletRequest r){
+        return ApiResponse.ok(wallets.financeOverview(a,Integer.parseInt(page)),r);
+    }
     @GetMapping("/admin/wallet/virtual-settlement") ApiResponse<?> virtualSettlement(@AuthenticationPrincipal Actor a,HttpServletRequest r){
         return ApiResponse.ok(wallets.virtualSettlement(a),r);
     }

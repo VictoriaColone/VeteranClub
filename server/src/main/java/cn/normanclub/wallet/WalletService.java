@@ -15,6 +15,7 @@ import cn.normanclub.auth.*;
 import cn.normanclub.business.*;
 import cn.normanclub.business.Rows.*;
 import cn.normanclub.common.*;
+import cn.normanclub.payment.WechatGateway;
 import cn.normanclub.payment.WechatVirtualPaymentGateway;
 import cn.normanclub.payment.WechatVirtualPaymentMapper;
 import cn.normanclub.payment.WechatVirtualSettlementHistory;
@@ -26,6 +27,7 @@ import static cn.normanclub.business.Rows.map;
 /** Order-related money mutations lock the order before member profiles. */
 @Service
 public class WalletService {
+    private static final int MEMBER_FUNDS_PAGE_SIZE=20;
     private final WalletMapper db;private final CatalogMapper profiles;private final AuthMapper users;private final UserIdentityMapper identities;
     private final LedgerMapper ledger;private final Crypto crypto;private final Clock clock;private final AuditService audit;private final AbuseService abuse;private final PasswordEncoder passwords;
     private final long delay;
@@ -184,7 +186,21 @@ public class WalletService {
     public static String incomeFundMode(Payment payment){
         if(payment==null||!"paid".equals(payment.status))return "simulation";
         if(WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel))return "virtual_pending";
-        return cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel)?"real":"simulation";
+        return WechatGateway.CHANNELS.contains(payment.channel)?"real":"simulation";
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> financeOverview(Actor a,int page){
+        a.roles("admin","finance");
+        require(page>=1,400,"页码须大于等于 1");
+        var platform=db.platformFunds(WechatGateway.CHANNELS,WechatVirtualPaymentGateway.CHANNEL);
+        var members=db.memberFundTotals();
+        long offset=(page-1L)*MEMBER_FUNDS_PAGE_SIZE;
+        List<WalletMapper.MemberFunds> items=offset>=members.totalCount?List.of():db.memberFunds(MEMBER_FUNDS_PAGE_SIZE,offset);
+        return map("platform",map("orderNet",platform.orderNet,"memberCost",platform.memberCost,
+                "profit",platform.orderNet-platform.memberCost),
+            "members",map("balance",members.balance,"withdrawing",members.withdrawing,"withdrawn",members.withdrawn,
+                "items",items,"totalCount",members.totalCount,"page",page,"pageSize",MEMBER_FUNDS_PAGE_SIZE));
     }
 
     @Transactional(readOnly=true) public Map<String,Object> virtualSettlement(Actor a){
