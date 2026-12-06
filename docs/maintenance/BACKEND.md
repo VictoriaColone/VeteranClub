@@ -794,3 +794,4 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 买家确认或系统到期确认完成时，金币订单以服务端记录的 `finishedAt` 起算 3 天（72 小时）。服务端从订单完成即开始自动对账。实际微信结算核验足额、期限届满且没有售后暂停时，对应报酬才可提现。普通 H5 微信支付订单沿用 `club.wallet-hold-hours` 配置，默认 24 小时。[微信虚拟支付结算说明](https://developers.weixin.qq.com/miniprogram/dev/platform-capabilities/business-capabilities/virtual-payment.html)
 - `GET /v1/wallet` 通过 `virtualHoldDays` 返回金币订单的等待规则，`holdHours` 继续表示普通微信支付时长。`virtualHolding` 是 `pending` 中已核验渠道资金但仍待解冻的金币报酬。对账管理接口的 `withdrawableAt` 是最早可提现时间，并受后续结算结果约束。Flyway V18 针对原始收款可追溯的历史金币收入调整最早可提现时间。
 - 模拟提现由隔离集成测试通过现有接口自动完成审核、进入付款处理和登记模拟到账，复核重复登记的幂等性。生产提现登记需要实际银行流水和到账确认。
+- Java 21 回归 212 项通过、2 项跳过。测试覆盖微信凭证先到、时限先到、恰好满 72 小时、提现冻结和重复登记。21:13（上海时间）公网切换至 `20261206-wallet-t3-cc24452`，服务健康、支付渠道和后台接口鉴权验证通过。
