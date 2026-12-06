@@ -3,7 +3,6 @@ package cn.normanclub.wallet;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
-import org.springframework.core.env.Environment;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -33,20 +32,18 @@ public class WalletService {
     private static final Duration VIRTUAL_HOLD=Duration.ofDays(VIRTUAL_HOLD_DAYS);
     private final WalletMapper db;private final CatalogMapper profiles;private final AuthMapper users;private final UserIdentityMapper identities;
     private final LedgerMapper ledger;private final Crypto crypto;private final Clock clock;private final AuditService audit;private final AbuseService abuse;private final PasswordEncoder passwords;
-    private final long delay;
     private final BankVerificationProvider bankVerifier;
     private final TransactionTemplate walletTransaction;
     private final OrderMapper orders;
     private final WechatVirtualPaymentMapper virtualPayments;
     private final WechatVirtualSettlementVerifier settlementVerifier;
     private final WechatVirtualSettlementHistory settlementHistory;
-    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,Environment env,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions,OrderMapper orders,WechatVirtualPaymentMapper virtualPayments,WechatVirtualSettlementVerifier settlementVerifier,WechatVirtualSettlementHistory settlementHistory){
+    public WalletService(WalletMapper db,CatalogMapper profiles,AuthMapper users,UserIdentityMapper identities,LedgerMapper ledger,Crypto crypto,Clock clock,AuditService audit,AbuseService abuse,PasswordEncoder passwords,BankVerificationProvider bankVerifier,PlatformTransactionManager transactions,OrderMapper orders,WechatVirtualPaymentMapper virtualPayments,WechatVirtualSettlementVerifier settlementVerifier,WechatVirtualSettlementHistory settlementHistory){
         this.bankVerifier=bankVerifier;
         walletTransaction=new TransactionTemplate(transactions);
         walletTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.orders=orders;this.virtualPayments=virtualPayments;this.settlementVerifier=settlementVerifier;this.settlementHistory=settlementHistory;
         this.db=db;this.profiles=profiles;this.users=users;this.identities=identities;this.ledger=ledger;this.crypto=crypto;this.clock=clock;this.audit=audit;this.abuse=abuse;this.passwords=passwords;
-        long hours=env.getProperty("club.wallet-hold-hours",Long.class,24L);require(hours>=0&&hours<=720,500,"钱包结算等待时间配置无效");delay=hours*3_600_000L;
     }
     private Profile member(Actor a){
         a.user();require(a.playerId()!=null,403,"当前账号没有成员档案");
@@ -73,7 +70,7 @@ public class WalletService {
         // Automatic credit is visible while the withdrawal hold is still in effect.
         long balance=b.pending+b.available;
         return map("total",b.total,"balance",balance,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,
-            "virtualPending",b.virtualPending,"virtualHolding",b.virtualHolding,"holdHours",delay/3_600_000L,"virtualHoldDays",VIRTUAL_HOLD_DAYS,
+            "virtualPending",b.virtualPending,"virtualHolding",b.virtualHolding,"holdHours",0L,"virtualHoldDays",VIRTUAL_HOLD_DAYS,
             "bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
     }
     Map<String,Object> verificationStatus(Actor actor) {
@@ -408,10 +405,10 @@ public class WalletService {
         if(members.isEmpty())return;
         members.stream().map(m->m.playerId).sorted().forEach(profiles::lockProfile);
         String mode=incomeFundMode(ledger.payment(order.paymentId));
-        long releaseAt=clock.millis()+delay;
-        if("virtual_pending".equals(mode)){
+        long releaseAt=clock.millis();
+        if(!"simulation".equals(mode)){
             require(order.finishedAt!=null,409,"订单缺少确认完成时间");
-            releaseAt=order.finishedAt+VIRTUAL_HOLD.toMillis();
+            releaseAt="virtual_pending".equals(mode)?order.finishedAt+VIRTUAL_HOLD.toMillis():order.finishedAt;
         }
         for(var m:members){var income=ledger.income(order.id,m.playerId);if(income==null||db.income(income.id)!=null)continue;
             var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=releaseAt;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);

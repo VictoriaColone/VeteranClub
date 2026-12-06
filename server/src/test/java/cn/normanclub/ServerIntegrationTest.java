@@ -10,6 +10,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -1256,6 +1258,58 @@ class ServerIntegrationTest {
     String withdrawal(User member,int amount,String key){return (String)wallets.withdraw(member.actor,map("amount",amount,"password",PASSWORD),key).get("id");}
     Map<String,Object> review(String note){return map("note",note,"password",PASSWORD);}
     Map<?,?> memberSettlement(Actor actor){return (Map<?,?>)((List<?>)ledger.wallet(actor).get("settlements")).getFirst();}
+    @ParameterizedTest
+    @CsvSource({"wechat_h5,false", "wechat_native,true"})
+    void verifiedWebWechatIncomeIsWithdrawableAsSoonAsTheOrderIsConfirmed(String channel,boolean automatic) throws Exception {
+        User buyer=user(),member=qualified("escort");
+        Order order=create(buyer,"escort",10000);
+        var webLogin=auth.passwordLogin(member.phone(),PASSWORD,"192.0.2.42",false);
+        var headers=Map.of("Cookie","norman-user-session="+webLogin.token(),"X-Session-Audience","user");
+
+        String merchant="verified-wechat-fixture";
+        org.mockito.Mockito.doReturn(true).when(webGateway).configured();
+        org.mockito.Mockito.doReturn(merchant).when(webGateway).merchantId();
+        org.mockito.Mockito.doReturn(null).when(webGateway).checkoutUnavailableReason(channel);
+        org.mockito.Mockito.doReturn(Map.of("fixture",true)).when(webGateway).create(org.mockito.ArgumentMatchers.any());
+        String paymentId=(String)payments.create(webActor(buyer.actor),order.id,map("channel",channel),unique(),"192.0.2.7").get("id");
+        payments.prepare(paymentId);
+        var receipt=new PaymentGateway.VerifiedPayment(channel,paymentId,"wx-"+paymentId,merchant,order.amount,"CNY","event-"+paymentId);
+        org.mockito.Mockito.doReturn(receipt).when(webGateway).verify(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+        payments.notify("wechat",Map.of(),new byte[]{1});
+        assertEquals(paymentId,orderDb.order(order.id).paymentId);
+
+        orders.act(member.actor,order.id,"accept",Map.of());
+        orders.act(member.actor,order.id,"start",Map.of());
+        orders.act(member.actor,order.id,"finish",map("taskCompleted",true));
+        assertEquals("confirming",orderDb.order(order.id).status);
+        assertTrue(walletDb.orderIncome(order.id).isEmpty());
+        assertEquals(0,available(member));
+
+        if(automatic){
+            clock.advance(OrderService.AUTO_CONFIRM_DELAY_MS-1);
+            assertFalse(orders.autoConfirm(order.id));
+            assertEquals(0,available(member));
+            clock.advance(1);
+            assertTrue(orders.autoConfirm(order.id));
+        }else{
+            clock.advance(1000);
+            orders.act(buyer.actor,order.id,"confirm",Map.of());
+        }
+
+        var income=walletDb.orderIncome(order.id).getFirst();
+        assertEquals("real",income.fundMode);
+        assertEquals(orderDb.order(order.id).finishedAt,income.releaseAt);
+        var response=request("GET","/v1/wallet",null,headers);
+        assertEquals(200,response.statusCode(),response::body);
+        var wallet=data(response);
+        assertEquals(8000,wallet.path("available").asLong());
+        assertEquals(0,wallet.path("pending").asLong());
+        assertEquals(0,wallet.path("virtualPending").asLong());
+        assertEquals(0,wallet.path("holdHours").asLong(-1));
+        assertEquals(409,assertThrows(ApiException.class,()->withdrawal(member,100,unique())).status);
+        bind(member);
+        assertEquals("pending",walletDb.withdrawal(withdrawal(member,100,unique())).status);
+    }
     @Test void walletCreditsRealAndSimulationSeparatelyAndNeverBackfillsLegacy() throws Exception {
         var demo=completedWallet(false,10000);var summary=wallets.summary(demo.member.actor);
         assertEquals(8000L,summary.get("simulation"));assertEquals(0L,summary.get("total"));assertEquals(0L,summary.get("balance"));
@@ -1266,12 +1320,11 @@ class ServerIntegrationTest {
         var result=request("GET","/v1/wallet",null,Map.of("Cookie","norman-user-session="+real.member.token,"X-Session-Audience","user"));
         assertEquals(200,result.statusCode());
         var credited=data(result);
-        assertEquals(8000L,credited.path("balance").asLong());assertEquals(8000L,credited.path("pending").asLong());assertEquals(0,credited.path("available").asLong());
+        assertEquals(8000L,credited.path("balance").asLong());assertEquals(0,credited.path("pending").asLong());assertEquals(8000L,credited.path("available").asLong());
         assertEquals("real",memberSettlement(real.member.actor).get("fundMode"));
         var withoutProfile=new Actor(real.member.actor.id(),real.member.actor.name(),"user",null,"","user",false);
         var empty=ledger.wallet(withoutProfile);
         assertEquals(0L,empty.get("total"));assertEquals(List.of(),empty.get("settlements"));
-        clock.advance(86400001);assertEquals(8000,available(real.member));
         assertEquals(8000L,wallets.summary(real.member.actor).get("balance"));
         String income=ledgerDb.income(real.order.id,real.member.actor.playerId()).id;jdbc.update("DELETE FROM wallet_entry WHERE reference_id=?",income);jdbc.update("DELETE FROM wallet_income WHERE income_id=?",income);
         new TransactionTemplate(transactions).executeWithoutResult(t->ledger.credit(orderDb.lock(real.order.id)));assertEquals(0,available(real.member));assertNull(walletDb.income(income));
@@ -1374,7 +1427,7 @@ class ServerIntegrationTest {
         assertEquals(0,data(request("GET","/v1/admin/dashboard",null,adminHeaders)).path("activity").size());
     }
     @Test void withdrawalIsAtomicIdempotentAndCancelRestoresExactlyOnce(){
-        var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String key=unique(),id=withdrawal(f.member,5000,key);assertEquals(id,withdrawal(f.member,5000,key));assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
+        var f=completedWallet(true,10000);bind(f.member);String key=unique(),id=withdrawal(f.member,5000,key);assertEquals(id,withdrawal(f.member,5000,key));assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
         assertEquals(3000L,wallets.summary(f.member.actor).get("balance"));
         assertEquals(409,assertThrows(ApiException.class,()->withdrawal(f.member,6000,key)).status);assertEquals(409,assertThrows(ApiException.class,()->bind(f.member)).status);assertEquals(403,assertThrows(ApiException.class,()->wallets.cancel(f.buyer.actor,id)).status);
         wallets.cancel(f.member.actor,id);assertEquals(8000,available(f.member));assertThrows(ApiException.class,()->wallets.cancel(f.member.actor,id));assertEquals(8000,available(f.member));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE reference_id=?",Integer.class,id));
@@ -1396,7 +1449,6 @@ class ServerIntegrationTest {
 
         var cash=completedWallet(true,10000);
         bind(cash.member);
-        clock.advance(86400001);
         var fin=finance();
         String paidWithdrawal=withdrawal(cash.member,1200,unique());
         wallets.action(fin,paidWithdrawal,"approve",review("审核通过"));
@@ -1470,10 +1522,10 @@ class ServerIntegrationTest {
         for(String id:historicalIds)jdbc.update("DELETE FROM wallet_income WHERE player_id=?",id);
     }
     @Test void concurrentWithdrawalsCannotOverspendOneIncome()throws Exception{
-        var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);var gate=new CountDownLatch(1);try(var executor=Executors.newFixedThreadPool(2)){var work=new ArrayList<Future<Integer>>();for(int n=0;n<2;n++)work.add(executor.submit(()->{gate.await();try{withdrawal(f.member,5000,unique());return 200;}catch(ApiException e){return e.status;}}));gate.countDown();var result=new ArrayList<Integer>();for(var future:work)result.add(future.get(20,TimeUnit.SECONDS));Collections.sort(result);assertEquals(List.of(200,409),result);}assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
+        var f=completedWallet(true,10000);bind(f.member);var gate=new CountDownLatch(1);try(var executor=Executors.newFixedThreadPool(2)){var work=new ArrayList<Future<Integer>>();for(int n=0;n<2;n++)work.add(executor.submit(()->{gate.await();try{withdrawal(f.member,5000,unique());return 200;}catch(ApiException e){return e.status;}}));gate.countDown();var result=new ArrayList<Integer>();for(var future:work)result.add(future.get(20,TimeUnit.SECONDS));Collections.sort(result);assertEquals(List.of(200,409),result);}assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
     }
     @Test void manualPaymentRequiresApprovalReauthAndUniqueActualReference(){
-        var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String id=withdrawal(f.member,4000,unique());Actor fin=finance();
+        var f=completedWallet(true,10000);bind(f.member);String id=withdrawal(f.member,4000,unique());Actor fin=finance();
         assertThrows(ApiException.class,()->wallets.details(fin,id,map("password",PASSWORD)));assertThrows(ApiException.class,()->wallets.action(fin,id,"paid",map("note","已核对流水","password",PASSWORD,"reference",unique(),"confirm",true)));
         assertThrows(ApiException.class,()->wallets.action(fin,id,"approve",map("note","审核测试","password","wrong")));assertEquals("pending",walletDb.withdrawal(id).status);
         wallets.action(fin,id,"approve",review("资料人工审核通过"));assertEquals("4111111111111111",wallets.details(fin,id,map("password",PASSWORD)).get("bankNumber"));wallets.action(fin,id,"start",review("开始人工转账处理"));
@@ -1484,7 +1536,7 @@ class ServerIntegrationTest {
         wallets.action(fin,second,"not-paid",map("note","银行确认没有发生付款","password",PASSWORD,"confirm",true));assertEquals(4000,available(f.member));assertThrows(ApiException.class,()->wallets.action(fin,id,"not-paid",map("note","已付款不得解冻","password",PASSWORD,"confirm",true)));
     }
     @Test void completedRefundFreezesIncomeAndCannotRaceAnAllocatedWithdrawal(){
-        var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String id=withdrawal(f.member,1000,unique());
+        var f=completedWallet(true,10000);bind(f.member);String id=withdrawal(f.member,1000,unique());
         assertEquals(409,assertThrows(ApiException.class,()->orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"))).status);wallets.cancel(f.member.actor,id);
         orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"));assertEquals(0,available(f.member));assertThrows(ApiException.class,()->withdrawal(f.member,100,unique()));
         assertEquals(8000L,wallets.summary(f.member.actor).get("pending"));assertEquals(8000L,wallets.summary(f.member.actor).get("balance"));

@@ -7831,7 +7831,7 @@
     "/v1/wallet": {
       "get": {
         "summary": "本人钱包：真实余额与模拟收入分离",
-        "description": "balance 为 pending 与 available 之和。virtualPending 为已记账的小程序金币订单待渠道核验收入。virtualHolding 是 pending 中已通过渠道核验、仍在时限或售后冻结中的金币收入。simulation 为模拟收入。holdHours 是普通微信支付订单的等待小时数，virtualHoldDays 是金币订单自确认完成起的最少等待天数（3 天）。金币订单须同时达到该时限、微信结算资金核验足额且无售后暂停，方计入 available。银行卡脱敏，verification 区分 verified 与 manual_required，附最近 200 笔提现和 100 条流水。金额为整数分。",
+        "description": "balance 为 pending 与 available 之和。virtualPending 为已记账的小程序金币订单待渠道核验收入。virtualHolding 是 pending 中已通过渠道核验、仍在时限或售后冻结中的金币收入。simulation 为模拟收入。普通微信实付订单确认完成且无售后暂停时，成员报酬立即计入 available。holdHours 保留为兼容字段，值为 0。virtualHoldDays 是金币订单自确认完成起的最少等待天数（3 天）。金币订单须同时达到该时限、微信结算资金核验足额且无售后暂停，方计入 available。银行卡脱敏，verification 区分 verified 与 manual_required，附最近 200 笔提现和 100 条流水。金额为整数分。",
         "responses": {
           "200": {
             "description": "成功",

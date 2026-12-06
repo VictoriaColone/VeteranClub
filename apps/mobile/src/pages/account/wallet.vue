@@ -6,7 +6,9 @@ import BankSelector from '../../components/BankSelector.vue';
 import {accountServiceAvailable,api,useIdentity} from '../../store';
 import {accountHeaderStyle,accountPageStyle,getPlatformLayout,isWeixinMiniProgram} from '../../services/platform';
 import {cashAmount} from '../../services/mobile-amounts';
+// #ifdef H5
 import {virtualIncomeHoldNotice} from '../../services/order-income';
+// #endif
 // #ifdef MP-WEIXIN
 import {httpMode} from '../../store';
 import {requestWechatLoginCode} from '../../services/wechat-login';
@@ -20,10 +22,13 @@ const holder=ref(''),bankName=ref(''),bankNumber=ref(''),password=ref(''),amount
 const memberUnavailable=ref(false);
 const pendingUnlock=computed(()=>(wallet.value?.pending??0)+(wallet.value?.virtualPending??0));
 const cashBalance=computed(()=>(wallet.value?.available??0)+pendingUnlock.value);
-const showVirtualHold=computed(()=>isWeixinMiniProgram||(wallet.value?.virtualPending??0)+(wallet.value?.virtualHolding??0)>0);
+// #ifdef H5
+const showVirtualHold=computed(()=>(wallet.value?.virtualPending??0)+(wallet.value?.virtualHolding??0)>0);
+// #endif
 const showDirectHold=computed(()=>{
   const summary=wallet.value;
-  return !isWeixinMiniProgram||(summary?.virtualHolding!==undefined&&summary.pending>summary.virtualHolding);
+  return !!summary&&summary.holdHours>0&&(!isWeixinMiniProgram||
+    (summary.virtualHolding!==undefined&&summary.pending>summary.virtualHolding));
 });
 const bankHint=computed(()=>{
   const bank=wallet.value?.bank;
@@ -226,18 +231,30 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           </view>
           <!-- #endif -->
         </view>
-        <view v-if="wallet" class="account-subpage-group wallet-breakdown">
+        <view v-if="wallet&&(!isWeixinMiniProgram||!demoMode||wallet.simulation)" class="account-subpage-group wallet-breakdown">
+          <!-- #ifdef MP-WEIXIN -->
+          <view class="account-subpage-heading wallet-breakdown-title">余额明细</view>
+          <!-- #endif -->
           <view v-if="!demoMode" class="wallet-breakdown-row"><text>可提现</text><text>{{cashAmount(wallet.available)}}</text></view>
           <view v-if="!demoMode" class="wallet-breakdown-row"><text>待解冻</text><text>{{cashAmount(pendingUnlock)}}</text></view>
+          <!-- #ifdef H5 -->
           <view v-if="!demoMode" class="account-subpage-note">
             <text v-if="showVirtualHold">{{virtualIncomeHoldNotice(wallet.virtualHoldDays)}}</text>
             <text v-if="showDirectHold">微信直付订单完成满 {{wallet.holdHours}} 小时后可解冻。</text>
-            <text>售后处理中暂停解冻。</text>
+            <text v-else>普通微信支付订单确认完成后可提现。</text>
+            <text>售后处理中暂停提现。</text>
           </view>
+          <!-- #endif -->
           <view v-if="wallet.simulation" class="wallet-breakdown-row">
             <text>模拟收入</text><text>{{cashAmount(wallet.simulation)}}</text>
           </view>
           <view v-if="wallet.simulation" class="account-subpage-note">模拟收入仅供验收。</view>
+          <!-- #ifdef MP-WEIXIN -->
+          <view v-if="!demoMode" class="account-subpage-note wallet-breakdown-note">
+            <view v-if="showDirectHold">微信直付订单完成满 {{wallet.holdHours}} 小时后可解冻。</view>
+            <view>订单完成3天后，微信平台进行结算核验并解冻。</view>
+          </view>
+          <!-- #endif -->
         </view>
         <view v-if="wallet||isWeixinMiniProgram" class="account-subpage-group wallet-actions">
           <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openBank">
@@ -342,6 +359,9 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 .wallet-breakdown > .account-subpage-note { margin-top: 4px; }
 /* #ifdef MP-WEIXIN */
 .wallet-balances-member { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wallet-breakdown { margin-top: 12px; padding: 12px 16px; }
+.wallet-breakdown-title { margin-bottom: 4px; }
+.wallet-breakdown > .wallet-breakdown-note { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--club-border); }
 .wallet-coins { border-color: #6c5636; background: linear-gradient(135deg, #392f22, var(--club-surface)); }
 .wallet-coins .wallet-number { color: #f4d493; }
 .wallet-coins .wallet-balance-note { color: #c8bda9; }
