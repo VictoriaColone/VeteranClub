@@ -6,6 +6,7 @@ import BankSelector from '../../components/BankSelector.vue';
 import {accountServiceAvailable,api,useIdentity} from '../../store';
 import {accountHeaderStyle,accountPageStyle,getPlatformLayout,isWeixinMiniProgram} from '../../services/platform';
 import {cashAmount} from '../../services/mobile-amounts';
+import {virtualIncomeHoldNotice} from '../../services/order-income';
 // #ifdef MP-WEIXIN
 import {httpMode} from '../../store';
 import {requestWechatLoginCode} from '../../services/wechat-login';
@@ -19,6 +20,11 @@ const holder=ref(''),bankName=ref(''),bankNumber=ref(''),password=ref(''),amount
 const memberUnavailable=ref(false);
 const pendingUnlock=computed(()=>(wallet.value?.pending??0)+(wallet.value?.virtualPending??0));
 const cashBalance=computed(()=>(wallet.value?.available??0)+pendingUnlock.value);
+const showVirtualHold=computed(()=>isWeixinMiniProgram||(wallet.value?.virtualPending??0)+(wallet.value?.virtualHolding??0)>0);
+const showDirectHold=computed(()=>{
+  const summary=wallet.value;
+  return !isWeixinMiniProgram||(summary?.virtualHolding!==undefined&&summary.pending>summary.virtualHolding);
+});
 const bankHint=computed(()=>{
   const bank=wallet.value?.bank;
   if(!bank)return '绑定本人的收款银行卡';
@@ -224,7 +230,9 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           <view v-if="!demoMode" class="wallet-breakdown-row"><text>可提现</text><text>{{cashAmount(wallet.available)}}</text></view>
           <view v-if="!demoMode" class="wallet-breakdown-row"><text>待解冻</text><text>{{cashAmount(pendingUnlock)}}</text></view>
           <view v-if="!demoMode" class="account-subpage-note">
-            订单完成满 {{wallet.holdHours}} 小时后可解冻，售后处理中暂停。<text v-if="wallet.virtualPending">待渠道核验的收入需完成对账。</text>
+            <text v-if="showVirtualHold">{{virtualIncomeHoldNotice(wallet.virtualHoldDays)}}</text>
+            <text v-if="showDirectHold">微信直付订单完成满 {{wallet.holdHours}} 小时后可解冻。</text>
+            <text>售后处理中暂停解冻。</text>
           </view>
           <view v-if="wallet.simulation" class="wallet-breakdown-row">
             <text>模拟收入</text><text>{{cashAmount(wallet.simulation)}}</text>

@@ -44,7 +44,7 @@ test('真实服务已记账与实际到账分开显示，渠道退款处理中�
   assert.equal(income.status,'credited');assert.equal(income.label,'已记账 · 待渠道转账');assert.equal(income.settlement?.paidAt,undefined);
   assert.equal(orderIncome({...order,refundStatus:'processing'},'lead',[entry])?.label,'售后处理中 · 暂缓结算');
   assert.equal(orderIncome(order,'lead',[{...entry,fundMode:'real'}])?.label,'已入账 · 收益余额');
-  assert.equal(orderIncome(order,'lead',[{...entry,fundMode:'virtual_pending'}])?.label,'已入账 · 待对账');
+  assert.equal(orderIncome(order,'lead',[{...entry,fundMode:'virtual_pending'}])?.label,'已入账 · 待解冻');
 });
 
 test('验收倒计时到期等待服务端，售后中的订单不会显示自动确认完成',()=>{

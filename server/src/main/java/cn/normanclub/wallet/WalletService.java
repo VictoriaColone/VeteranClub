@@ -1,6 +1,7 @@
 package cn.normanclub.wallet;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.*;
 import org.springframework.core.env.Environment;
 import org.springframework.dao.DuplicateKeyException;
@@ -28,6 +29,8 @@ import static cn.normanclub.business.Rows.map;
 @Service
 public class WalletService {
     private static final int MEMBER_FUNDS_PAGE_SIZE=20;
+    private static final int VIRTUAL_HOLD_DAYS=3;
+    private static final Duration VIRTUAL_HOLD=Duration.ofDays(VIRTUAL_HOLD_DAYS);
     private final WalletMapper db;private final CatalogMapper profiles;private final AuthMapper users;private final UserIdentityMapper identities;
     private final LedgerMapper ledger;private final Crypto crypto;private final Clock clock;private final AuditService audit;private final AbuseService abuse;private final PasswordEncoder passwords;
     private final long delay;
@@ -69,7 +72,9 @@ public class WalletService {
         member(a);var b=db.balance(a.playerId(),clock.millis());
         // Automatic credit is visible while the withdrawal hold is still in effect.
         long balance=b.pending+b.available;
-        return map("total",b.total,"balance",balance,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"virtualPending",b.virtualPending,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
+        return map("total",b.total,"balance",balance,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,
+            "virtualPending",b.virtualPending,"virtualHolding",b.virtualHolding,"holdHours",delay/3_600_000L,"virtualHoldDays",VIRTUAL_HOLD_DAYS,
+            "bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
     }
     Map<String,Object> verificationStatus(Actor actor) {
         actor.user();
@@ -205,7 +210,7 @@ public class WalletService {
 
     @Transactional(readOnly=true) public Map<String,Object> virtualSettlement(Actor a){
         a.roles("admin","finance");
-        return map("holdHours",delay/3_600_000L,
+        return map("holdHours",VIRTUAL_HOLD.toHours(),"virtualHoldDays",VIRTUAL_HOLD_DAYS,
             "receipts",db.virtualReceipts().stream().map(WalletService::settlementReceiptView).toList(),
             "pendingOrders",db.pendingVirtualSettlementOrders());
     }
@@ -400,10 +405,16 @@ public class WalletService {
 
     /** No legacy backfill: only newly credited orders enter the new wallet. */
     public void credit(Order order,List<Member> members){
+        if(members.isEmpty())return;
         members.stream().map(m->m.playerId).sorted().forEach(profiles::lockProfile);
         String mode=incomeFundMode(ledger.payment(order.paymentId));
+        long releaseAt=clock.millis()+delay;
+        if("virtual_pending".equals(mode)){
+            require(order.finishedAt!=null,409,"订单缺少确认完成时间");
+            releaseAt=order.finishedAt+VIRTUAL_HOLD.toMillis();
+        }
         for(var m:members){var income=ledger.income(order.id,m.playerId);if(income==null||db.income(income.id)!=null)continue;
-            var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=clock.millis()+delay;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);
+            var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=releaseAt;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);
         }
     }
     public boolean refundable(Order o){var incomes=db.orderIncome(o.id);incomes.stream().map(i->i.playerId).distinct().sorted().forEach(profiles::lockProfile);return !incomes.isEmpty()&&db.orderIncome(o.id).stream().allMatch(i->i.paid==0&&i.frozen==0);}

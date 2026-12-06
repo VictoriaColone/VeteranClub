@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 public interface WalletMapper {
     class Bank {public String playerId,holderCipher,numberCipher,bankName,lastFour,verificationProvider;public long updatedAt;}
-    class Balance {public long total,pending,available,frozen,paid,simulation,virtualPending;}
+    class Balance {public long total,pending,available,frozen,paid,simulation,virtualPending,virtualHolding;}
     class Income {public String incomeId,orderId,playerId,fundMode;public long amount,frozen,paid,releaseAt;public boolean blocked;}
     class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
     class Allocation {public String incomeId;public long amount;}
@@ -48,8 +48,11 @@ public interface WalletMapper {
                COALESCE(SUM(CASE WHEN fund_mode='real' THEN frozen ELSE 0 END),0) frozen,
                COALESCE(SUM(CASE WHEN fund_mode='real' THEN paid ELSE 0 END),0) paid,
                COALESCE(SUM(CASE WHEN fund_mode='simulation' THEN amount ELSE 0 END),0) simulation,
-               COALESCE(SUM(CASE WHEN fund_mode='virtual_pending' THEN amount ELSE 0 END),0) virtual_pending
-        FROM wallet_income WHERE player_id=#{id}
+               COALESCE(SUM(CASE WHEN fund_mode='virtual_pending' THEN amount ELSE 0 END),0) virtual_pending,
+               COALESCE(SUM(CASE WHEN fund_mode='real' AND (release_at>#{now} OR blocked=TRUE)
+                    AND EXISTS (SELECT 1 FROM wechat_virtual_settlement_allocation a WHERE a.order_id=w.order_id)
+                    THEN amount-frozen-paid ELSE 0 END),0) virtual_holding
+        FROM wallet_income w WHERE player_id=#{id}
         """) Balance balance(String id,long now);
     @Select("SELECT * FROM wallet_income WHERE player_id=#{id} AND fund_mode='real' AND release_at<=#{now} AND blocked=FALSE AND amount>frozen+paid ORDER BY release_at,income_id FOR UPDATE") List<Income> available(String id,long now);
     @Select("SELECT * FROM wallet_income WHERE order_id=#{id} ORDER BY player_id") List<Income> orderIncome(String id);

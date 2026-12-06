@@ -14,7 +14,7 @@ import ClubOrderList from './ClubOrderList.vue';
 // #ifdef MP-WEIXIN
 import WechatVirtualPaymentSandbox from './WechatVirtualPaymentSandbox.vue';
 // #endif
-import {orderIncome} from '../services/order-income';
+import {orderIncome,virtualIncomeHoldNotice} from '../services/order-income';
 import {orderConfirmation} from '../services/order-confirmation';
 import {canRecruitMember,escortProducts} from '../services/escort-catalog';
 import type {EscortProfile} from '@stellar/core';
@@ -743,6 +743,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 </view>
                 <view class="personal-income-amount">{{cashAmount(selectedIncome.amount)}}</view>
                 <view class="input-help">{{selectedOrder.memberCommission?'服务金额均分后，按各自锁定比例抽佣。这里显示你的净收入。':'这里显示扣除服务费后的个人净报酬。'}}</view>
+                <view v-if="selectedIncome.settlement?.fundMode==='virtual_pending'" class="input-help">{{virtualIncomeHoldNotice()}}</view>
                 <template v-if="selectedIncome.settlement">
                   <view class="detail-row"><text>结算记录</text><text>{{selectedIncome.settlement.id}}</text></view>
                   <view class="detail-row"><text>生成时间</text><text>{{time(selectedIncome.settlement.createdAt)}}</text></view>

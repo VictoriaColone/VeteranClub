@@ -1496,6 +1496,10 @@ class ServerIntegrationTest {
     }
 
     private Order completedVirtualSettlementOrder(User buyer,List<User> members,int amount){
+        return completedVirtualSettlementOrder(buyer,members,amount,Duration.ZERO);
+    }
+
+    private Order completedVirtualSettlementOrder(User buyer,List<User> members,int amount,Duration confirmationDelay){
         Order order=create(buyer,"escort",amount);
         Payment payment=insertVirtualAttempt(order,"unknown");
         jdbc.update("INSERT INTO wechat_virtual_payment_context(payment_id,app_id,offer_id,openid_cipher) VALUES(?,?,?,?)",
@@ -1506,6 +1510,7 @@ class ServerIntegrationTest {
         for(User assistant:members.subList(1,members.size()))orders.act(lead,order.id,"add-assistant",map("playerId",assistant.actor.playerId()));
         orders.act(lead,order.id,"start",Map.of());
         orders.act(lead,order.id,"finish",map("taskCompleted",true));
+        clock.advance(confirmationDelay.toMillis());
         orders.act(buyer.actor,order.id,"confirm",Map.of());
         return orderDb.order(order.id);
     }
@@ -1559,7 +1564,7 @@ class ServerIntegrationTest {
         assertFalse(wallets.reconcileVirtualIncome(order.id));
         org.mockito.Mockito.verify(settlementVerifier,org.mockito.Mockito.never()).verify(org.mockito.ArgumentMatchers.any());
         var listed=data(request("GET",base,null,headers));
-        assertEquals(24,listed.path("holdHours").asInt());
+        assertEquals(72,listed.path("holdHours").asInt());
         assertTrue(listed.path("pendingOrders").toString().contains(order.id));
 
         String firstProof="first_"+unique(),secondProof="second_"+unique(),foreignProof="foreign_"+unique();
@@ -1589,8 +1594,93 @@ class ServerIntegrationTest {
             assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE kind='credit' AND reference_id=?",Integer.class,entry.id));
             assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE kind='virtual_release' AND reference_id=?",Integer.class,entry.id));
         }
-        clock.advance(86_400_001);
+        clock.advance(Duration.ofDays(1).toMillis());
+        assertEquals(0,available(lead));assertEquals(0,available(assistant));
+        clock.advance(Duration.ofDays(2).toMillis()-1);
+        assertEquals(0,available(lead));assertEquals(0,available(assistant));
+        bind(lead);
+        assertEquals(409,assertThrows(ApiException.class,()->withdrawal(lead,4000,unique())).status);
+        clock.advance(1);
         assertEquals(4000,available(lead));assertEquals(4000,available(assistant));
+    }
+
+    @Test void virtualPayoutSimulationCompletesAutomaticallyAfterConfirmedSettlementAndTPlusThree() throws Exception {
+        enableVirtualReconciliationFixture();
+        User member=qualified("escort");
+        Order order=completedVirtualSettlementOrder(user(),List.of(member),500,Duration.ofMinutes(15));
+        bind(member);
+        long withdrawableAt=order.finishedAt+Duration.ofDays(3).toMillis();
+        assertTrue(order.finishedAt>order.paidAt);
+        assertEquals(withdrawableAt,walletDb.orderIncome(order.id).getFirst().releaseAt);
+
+        var memberHeaders=new HashMap<>(bearer(member));
+        memberHeaders.put("Idempotency-Key",unique());
+        var amount=map("amount",400,"password",PASSWORD);
+        String walletPath="/v1/wallet",withdrawalPath=walletPath+"/withdrawals";
+        String proof="fixture-recharge-"+unique();
+        String recharge=standaloneCash(order,5,"virtual-reconciliation-test-openid",proof);
+        assertFalse(wallets.reconcileVirtualIncome(order.id));
+        clock.advance(withdrawableAt-clock.millis()-1);
+        var beforeDeadline=request("POST",withdrawalPath,amount,memberHeaders);
+        assertEquals(409,beforeDeadline.statusCode(),beforeDeadline::body);
+
+        clock.advance(1);
+        assertEquals(withdrawableAt,clock.millis());
+        assertFalse(wallets.reconcileVirtualIncome(order.id));
+        var waitingForWechat=request("GET",walletPath,null,memberHeaders);
+        assertEquals(200,waitingForWechat.statusCode(),waitingForWechat::body);
+        assertEquals(3,data(waitingForWechat).path("virtualHoldDays").asInt());
+        assertEquals(400,data(waitingForWechat).path("virtualPending").asLong());
+        assertEquals(0,data(waitingForWechat).path("available").asLong());
+        var withoutProof=request("POST",withdrawalPath,amount,memberHeaders);
+        assertEquals(409,withoutProof.statusCode(),withoutProof::body);
+        assertTrue(walletDb.withdrawals(member.actor.playerId()).isEmpty());
+
+        verifySettledCash(recharge,proof,450,order.paidAt-1000);
+        assertTrue(wallets.reconcileVirtualIncome(order.id));
+        assertEquals(400,walletDb.virtualReceiptBySource(recharge).allocated);
+        assertEquals(400,available(member));
+        var submitted=request("POST",withdrawalPath,amount,memberHeaders);
+        assertEquals(200,submitted.statusCode(),submitted::body);
+        var withdrawal=data(submitted);
+        assertEquals("pending",withdrawal.path("status").asText());
+        assertEquals(400,withdrawal.path("amount").asLong());
+        String id=withdrawal.path("id").asText();
+        assertFalse(id.isBlank());
+        assertEquals(400L,wallets.summary(member.actor).get("frozen"));
+
+        var financeLogin=request("POST","/v1/auth/staff/login",map("username",staffAccount("finance"),"password",PASSWORD),Map.of());
+        assertEquals(200,financeLogin.statusCode(),financeLogin::body);
+        var financeHeaders=cookieHeaders(financeLogin,true);
+        String payoutPath="/v1/admin/withdrawals/"+id;
+        var reviewed=request("POST",payoutPath+"/approve",review("模拟提现审核通过"),financeHeaders);
+        assertEquals(200,reviewed.statusCode(),reviewed::body);
+        assertEquals("approved",data(reviewed).path("status").asText());
+        var started=request("POST",payoutPath+"/start",review("开始模拟付款"),financeHeaders);
+        assertEquals(200,started.statusCode(),started::body);
+        assertEquals("processing",data(started).path("status").asText());
+        String simulatedReference="SIMULATED-"+unique();
+        var receipt=map("note","集成测试模拟到账","password",PASSWORD,"reference",simulatedReference,"confirm",true);
+        for(int attempt=0;attempt<2;attempt++){
+            var recorded=request("POST",payoutPath+"/paid",receipt,financeHeaders);
+            assertEquals(200,recorded.statusCode(),recorded::body);
+            assertEquals("paid",data(recorded).path("status").asText());
+            assertEquals(simulatedReference,data(recorded).path("paymentReference").asText());
+        }
+
+        var replay=request("POST",withdrawalPath,amount,memberHeaders);
+        assertEquals(200,replay.statusCode(),replay::body);
+        assertEquals(id,data(replay).path("id").asText());
+        assertEquals("paid",data(replay).path("status").asText());
+        var finalWallet=request("GET",walletPath,null,memberHeaders);
+        assertEquals(200,finalWallet.statusCode(),finalWallet::body);
+        var summary=data(finalWallet);
+        assertEquals(0,summary.path("available").asLong());
+        assertEquals(0,summary.path("frozen").asLong());
+        assertEquals(400,summary.path("settled").asLong());
+        assertEquals(1,walletDb.withdrawals(member.actor.playerId()).size());
+        assertEquals(List.of("freeze","paid"),jdbc.queryForList(
+            "SELECT kind FROM wallet_entry WHERE reference_id=? ORDER BY kind",String.class,id));
     }
 
     @Test void concurrentVirtualReconciliationCannotAllocateTheSameReceiptMoneyTwice() throws Exception{

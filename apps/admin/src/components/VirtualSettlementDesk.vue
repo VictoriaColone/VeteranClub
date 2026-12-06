@@ -10,7 +10,7 @@ const amount=(fen:number)=>`¥${money(fen)}`;
 const settlementTime=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
 });
-const holdHours=computed(()=>overview.value?.holdHours??24);
+const virtualHoldDays=computed(()=>overview.value?.virtualHoldDays??3);
 const totalPending=computed(()=>overview.value?.pendingOrders.reduce((total,item)=>total+item.memberAmount,0)??0);
 const remaining=computed(()=>overview.value?.receipts.reduce((total,item)=>total+item.remaining,0)??0);
 let version=0,timer:ReturnType<typeof setInterval>|undefined;
@@ -60,7 +60,7 @@ onUnmounted(()=>{
     <p>微信结算状态只在已连接正式支付渠道的后台展示。</p>
   </section>
   <div v-else class="virtual-settlement">
-    <p class="settlement-intro">系统自动核对微信现金充值。微信确认结算且金额足够后，成员收入会转入人民币钱包。订单完成满 {{holdHours}} 小时方可申请提现。</p>
+    <p class="settlement-intro">微信虚拟支付有 T+3 结算期，系统自动核验已结算金额。订单确认完成满 {{virtualHoldDays}} 天且微信结算核验通过后，成员收入可解冻。</p>
     <div v-if="loadError" class="settlement-error settlement-feedback" role="alert">
       <span>{{loadError}}</span>
       <el-button :loading="loading" @click="load">重新加载</el-button>
@@ -96,7 +96,7 @@ onUnmounted(()=>{
           <dl class="settlement-values">
             <div><dt>订单金额</dt><dd>{{amount(item.orderAmount)}}</dd></div>
             <div><dt>待对账成员收入</dt><dd>{{amount(item.memberAmount)}}</dd></div>
-            <div><dt>提现等待期截止</dt><dd>{{settlementTime.format(item.withdrawableAt)}}</dd></div>
+            <div><dt>最早可解冻时间</dt><dd>{{settlementTime.format(item.withdrawableAt)}}</dd></div>
           </dl>
         </li>
       </ul>
