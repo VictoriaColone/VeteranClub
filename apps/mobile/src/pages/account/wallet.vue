@@ -257,16 +257,10 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           <!-- #endif -->
         </view>
         <view v-if="wallet||isWeixinMiniProgram" class="account-subpage-group wallet-actions">
-          <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openBank">
-            <view class="wallet-bank-icon"><UniIcons type="wallet" :size="21" color="#bdb5f5"/></view>
-            <view class="wallet-bank-copy"><text>银行卡</text><text class="account-subpage-note">{{bankHint}}</text></view>
-            <UniIcons type="arrow-right" :size="16" color="#9299aa"/>
-          </button>
-          <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openWithdraw">
+          <view v-if="wallet" class="wallet-bank" role="status">
             <view class="wallet-bank-icon wallet-income-icon"><UniIcons type="paperplane" :size="20" color="#d0e6a4"/></view>
-            <view class="wallet-bank-copy"><text>余额提现</text><text class="account-subpage-note">提现至已核验的本人银行卡</text></view>
-            <UniIcons type="arrow-right" :size="16" color="#9299aa"/>
-          </button>
+            <view class="wallet-bank-copy"><text>微信零钱提现暂未开放</text></view>
+          </view>
           <!-- #ifdef MP-WEIXIN -->
           <button hover-class="club-pressed" class="wallet-bank" @tap="openRecharge">
             <view class="wallet-bank-icon wallet-coin-icon"><UniIcons type="plusempty" :size="20" color="#f1cb83"/></view>
