@@ -28,4 +28,15 @@ public class TaskService {
         db.flagReview(t);
     }
     public void resolveReview(String type,String aggregate){db.resolveReview(type,aggregate);}
+    public boolean virtualRefundOnHold(String id){return db.virtualRefundOnHold(id)>0;}
+    public void holdVirtualRefund(String id) {
+        Task t=new Task();t.id=Crypto.id("task_");t.aggregateId=id;t.runAt=clock.millis();
+        t.lastError="金币退还结果待核对，请使用原退款单号";
+        db.holdVirtualRefund(t);
+    }
+    public void wakeRefund(String id) {
+        long now=clock.millis();
+        enqueue("REFUND",id,now);
+        db.wakeRefund(id,now);
+    }
 }

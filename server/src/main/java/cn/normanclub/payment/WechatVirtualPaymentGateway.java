@@ -8,10 +8,12 @@ import cn.normanclub.security.AbuseService;
 import cn.normanclub.security.Actor;
 import cn.normanclub.security.Crypto;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Scheduled;
 import static cn.normanclub.common.ApiException.require;
 
 @Component
@@ -19,10 +21,13 @@ public class WechatVirtualPaymentGateway implements PaymentGateway {
     public static final String CHANNEL = "wechat_virtual";
     private static final int FEN_PER_COIN = 100;
     private static final long REQUEST_LEASE_MS = 30_000;
+    private static final long REFUND_KEY_RETENTION_MS = Duration.ofDays(1).toMillis();
+    private static final int MAX_REFUND_KEYS = 1024;
     private final WechatVirtualPaymentProvider provider;
     private final WechatVirtualPaymentMapper store;
     private final Crypto crypto;
     private final Clock clock;
+    private final Map<String,RefundCredential> refundKeys = new LinkedHashMap<>(16,0.75f,true);
 
     WechatVirtualPaymentGateway(WechatVirtualPaymentProvider provider, WechatVirtualPaymentMapper store, Crypto crypto, Clock clock) {
         this.provider = provider;
@@ -151,6 +156,60 @@ public class WechatVirtualPaymentGateway implements PaymentGateway {
         return new Claim(lease, ip);
     }
 
+    record RefundCredential(String cipher,String clientIp,long discardAt) { }
+
+    void rememberRefundKey(Payment payment,MiniPaymentIdentity identity,String clientIp) {
+        requireOpenId(payment,identity.openId());
+        require(identity.sessionKey()!=null&&!identity.sessionKey().isBlank(),409,"微信登录凭证不可用");
+        var credential=new RefundCredential(crypto.encrypt(identity.sessionKey()),
+            AbuseService.literal(clientIp),clock.millis()+REFUND_KEY_RETENTION_MS);
+        synchronized(this){
+            refundKeys.put(payment.id,credential);
+            if(refundKeys.size()>MAX_REFUND_KEYS)refundKeys.remove(refundKeys.keySet().iterator().next());
+        }
+    }
+
+    synchronized RefundCredential refundKey(String paymentId) {
+        var cached=refundKeys.get(paymentId);
+        if(cached!=null&&cached.discardAt()<=clock.millis()){
+            refundKeys.remove(paymentId);
+            return null;
+        }
+        return cached;
+    }
+
+    synchronized void forgetRefundKey(Payment payment,RefundCredential credential) {
+        if(credential==null)refundKeys.remove(payment.id);
+        else refundKeys.remove(payment.id,credential);
+    }
+
+    @Scheduled(fixedDelay=60_000) synchronized void discardRefundKeys() {
+        long now=clock.millis();
+        refundKeys.values().removeIf(key->key.discardAt()<=now);
+    }
+
+    MiniPaymentIdentity refundIdentity(Payment payment,RefundCredential credential) {
+        String openId=crypto.decrypt(context(payment).openidCipher);
+        if(!provider.matchesBinding(payment.userId,openId))return null;
+        return new MiniPaymentIdentity(openId,crypto.decrypt(credential.cipher()));
+    }
+
+    MiniPaymentIdentity refreshRefundIdentity(Actor actor,String code) { return provider.verifyCode(actor,code); }
+
+    boolean matchesOriginalIdentity(Payment payment,MiniPaymentIdentity identity) {
+        var original=store.context(payment.id);
+        return original!=null&&Crypto.equal(original.appId,provider.appId())&&Crypto.equal(original.offerId,provider.offerId())
+            &&Crypto.equal(crypto.decrypt(original.openidCipher),identity.openId());
+    }
+
+    void releaseRefund(Payment payment,Claim claim) {
+        require(store.finishRefund(payment.id,claim.lease())==1,409,"退款处理位置已变化");
+    }
+
+    boolean refundOutcomeMayBeUnknown(Payment payment) {
+        return context(payment).refundLeaseUntil!=null;
+    }
+
     WechatVirtualPaymentProvider.CoinResult debit(Payment payment, Claim claim, MiniPaymentIdentity identity) {
         return provider.debit(payment.id, payment.amount, claim.ip(), identity);
     }
@@ -225,6 +284,6 @@ public class WechatVirtualPaymentGateway implements PaymentGateway {
     @Override public Status query(Payment payment) { return new Status("pending", null); }
     @Override public Status close(Payment payment) { return new Status("pending", null); }
     @Override public RefundStatus refund(Refund refund, Payment payment) {
-        throw new ApiException(409, "等待用户在小程序授权退还金币");
+        throw new ApiException(409, "金币退还需要原小程序付款身份");
     }
 }

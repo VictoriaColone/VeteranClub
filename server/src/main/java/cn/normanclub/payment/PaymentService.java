@@ -209,8 +209,8 @@ public class PaymentService {
     private void acceptInTransaction(Payment expected,PaymentGateway.VerifiedPayment payment){verifySource(payment,expected.channel,expected.id);tx.executeWithoutResult(s->acceptVerified(payment));}
     private void markClosed(Payment p){tx.executeWithoutResult(s->{orders.lock(p.orderId);Payment current=db.lockPayment(p.id);if(!Set.of("paid","late_paid","duplicate_paid").contains(current.status)){current.status="closed";current.clientParams=null;current.updatedAt=clock.millis();db.updatePayment(current);}});}
     public boolean processRefund(String id){
-        Refund refund=db.lockRefund(id);if(refund==null||!refund.status.equals("processing"))return true;Payment p=db.payment(refund.paymentId);PaymentGateway gateway=gateway(p.channel);require(gateway.configured(),503,"退款渠道未配置");
-        if (WechatVirtualPaymentGateway.CHANNEL.equals(p.channel)) return true;
+        Refund refund=db.refundRequest(id);if(refund==null||!refund.status.equals("processing"))return true;Payment p=db.payment(refund.paymentId);PaymentGateway gateway=gateway(p.channel);require(gateway.configured(),503,"退款渠道未配置");
+        if (WechatVirtualPaymentGateway.CHANNEL.equals(p.channel)) return processVirtualRefund(p,refund);
         PaymentGateway.RefundStatus state=gateway.refund(refund,p);if(!"refunded".equals(state.state()))return false;
         settleVerifiedRefund(refund,state);
         return true;
@@ -253,6 +253,7 @@ public class PaymentService {
             var result = virtual.debit(request.payment(), request.claim(), identity);
             if ("paid".equals(result.status())) {
                 acceptInTransaction(request.payment(), virtual.verifiedDebit(request.payment(), result.reference()));
+                virtual.rememberRefundKey(request.payment(),identity,request.claim().ip());
                 tasks.resolveReview("VIRTUAL_DEBIT_REVIEW", snapshot.id);
             } else if ("insufficient".equals(result.status()) && !request.retry()) {
                 tx.executeWithoutResult(status -> {
@@ -294,36 +295,102 @@ public class PaymentService {
             return virtualView(snapshot, actor);
         }
         var virtual = virtualGateway();
-        var identity = virtual.authorize(snapshot, actor, new Inputs(body,"code").text("code",1,256), false);
-        var request = tx.execute(status -> {
-            Order current = orders.lock(snapshot.orderId);
-            require(snapshot.id.equals(current.paymentId), 409, "退款与原小程序付款不匹配");
-            if ("refunded".equals(current.refundStatus)) return null;
-            require("processing".equals(current.refundStatus) && current.refundId != null, 409, "退款须先由平台审核");
-            Refund refund = db.lockRefund(current.refundId);
-            require(refund != null && snapshot.id.equals(refund.paymentId) && "processing".equals(refund.status),
-                409, "退款申请状态待核对");
-            WechatVirtualPaymentGateway.coins(refund.amount);
-            require(refund.amount == snapshot.amount, 409, "小程序金币订单只支持全额退还原金币");
-            return new VirtualRefundRequest(refund, virtual.claimRefund(snapshot, refund, clientIp));
+        require(order!=null&&snapshot.id.equals(order.paymentId)&&"processing".equals(order.refundStatus)
+            &&order.refundId!=null,409,"退款须先由平台审核");
+        var refund=db.refundRequest(order.refundId);
+        require(refund!=null&&snapshot.id.equals(refund.paymentId)&&"processing".equals(refund.status),409,"退款申请状态待核对");
+        if(!tasks.virtualRefundOnHold(refund.id)){
+            var identity=virtual.authorize(snapshot,actor,new Inputs(body,"code").text("code",1,256),false);
+            virtual.rememberRefundKey(snapshot,identity,clientIp);
+            tasks.wakeRefund(refund.id);
+        }
+        return virtualView(snapshot,actor);
+    }
+
+    public Map<String,Boolean> virtualRefundSession(Actor actor) {
+        actor.user();
+        require(actor.bearer(),403,"请使用微信小程序");
+        var virtual=virtualGateway();
+        boolean refresh=virtual.configured()&&db.resumableVirtualRefunds(actor.id()).stream()
+            .anyMatch(refund->virtual.refundKey(refund.paymentId)==null);
+        return Map.of("refreshRequired",refresh);
+    }
+
+    public Map<String,Boolean> refreshVirtualRefundSession(Actor actor,Map<String,Object> body,String clientIp) {
+        actor.user();
+        require(actor.bearer(),403,"请使用微信小程序");
+        String code=new Inputs(body,"code").text("code",1,256);
+        var virtual=virtualGateway();
+        var refunds=db.resumableVirtualRefunds(actor.id());
+        if(!virtual.configured()||refunds.isEmpty())return Map.of("refreshRequired",false);
+        var identity=virtual.refreshRefundIdentity(actor,code);
+        for(var refund:refunds){
+            var payment=db.payment(refund.paymentId);
+            if(payment!=null&&virtual.matchesOriginalIdentity(payment,identity)){
+                virtual.rememberRefundKey(payment,identity,clientIp);
+                tasks.wakeRefund(refund.id);
+            }
+        }
+        return Map.of("refreshRequired",false);
+    }
+
+    private boolean processVirtualRefund(Payment payment,Refund refund) {
+        var virtual=virtualGateway();
+        if(tasks.virtualRefundOnHold(refund.id))return true;
+        var credential=virtual.refundKey(payment.id);
+        if(credential==null)return false;
+        var request=tx.execute(status->{
+            Order order=orders.lock(payment.orderId);
+            Refund current=db.lockRefund(refund.id);
+            if(order==null||current==null||!"processing".equals(current.status)||tasks.virtualRefundOnHold(refund.id))return null;
+            require(payment.userId.equals(order.bossId)&&payment.id.equals(order.paymentId)&&"paid".equals(payment.status)
+                &&payment.id.equals(current.paymentId)&&current.id.equals(order.refundId)
+                &&"processing".equals(order.refundStatus)&&payment.amount==current.amount,409,"退款与原小程序付款不匹配");
+            if(catalog.activeAccount(payment.userId)==0)return null;
+            WechatVirtualPaymentGateway.coins(current.amount);
+            if(virtual.refundOutcomeMayBeUnknown(payment)){
+                // Legacy clients could leave a committed lease without a review after a crash.
+                tasks.holdVirtualRefund(current.id);
+                virtual.forgetRefundKey(payment,credential);
+                return null;
+            }
+            var identity=virtual.refundIdentity(payment,credential);
+            if(identity==null){
+                virtual.forgetRefundKey(payment,credential);
+                return null;
+            }
+            var claim=virtual.claimRefund(payment,current,credential.clientIp());
+            // Persist the uncertain state before crossing the provider boundary. A lost response must never cause an automatic replay.
+            tasks.holdVirtualRefund(current.id);
+            return new VirtualRefundRequest(current,claim,identity);
         });
-        if (request == null) return virtualView(snapshot, actor);
+        if(request==null)return true;
         try {
-            var result = virtual.refund(snapshot, request.refund(), request.claim(), identity);
+            var result=virtual.refund(payment,request.refund(),request.claim(),request.identity());
             if ("refunded".equals(result.status())) {
                 settleVerifiedRefund(request.refund(), virtual.verifiedRefund(request.refund(), result.reference()));
                 tasks.resolveReview("VIRTUAL_REFUND_REVIEW", request.refund().id);
-            } else {
-                tasks.flagReview("VIRTUAL_REFUND_REVIEW", request.refund().id, "金币退还结果待核对，请使用原退款单号");
+                virtual.forgetRefundKey(payment,null);
+                return true;
+            }
+            if(Set.of("processing","session_expired").contains(result.status())){
+                if("session_expired".equals(result.status()))virtual.forgetRefundKey(payment,credential);
+                tx.executeWithoutResult(status->{
+                    orders.lock(payment.orderId);
+                    virtual.releaseRefund(payment,request.claim());
+                    tasks.resolveReview("VIRTUAL_REFUND_REVIEW",refund.id);
+                });
+                return false;
             }
         } catch (ApiException failure) {
-            tasks.flagReview("VIRTUAL_REFUND_REVIEW", request.refund().id, "金币退还结果待核对，请使用原退款单号");
-            throw failure;
+            // The persisted review remains open until the exact provider result is independently verified.
         }
-        return virtualView(snapshot, actor);
+        virtual.forgetRefundKey(payment,credential);
+        return true;
     }
 
-    private record VirtualRefundRequest(Refund refund, WechatVirtualPaymentGateway.Claim claim) { }
+    private record VirtualRefundRequest(Refund refund, WechatVirtualPaymentGateway.Claim claim,
+        cn.normanclub.auth.WechatLoginService.MiniPaymentIdentity identity) { }
 
     private Payment virtualOwner(Actor actor, String paymentId) {
         actor.user();

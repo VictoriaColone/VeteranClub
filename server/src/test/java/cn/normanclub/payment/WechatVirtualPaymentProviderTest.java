@@ -163,9 +163,11 @@ class WechatVirtualPaymentProviderTest {
         var provider = provider();
         var identity = new MiniPaymentIdentity(OPEN_ID, SESSION_KEY);
         when(client.cancelCoinDebit(APP_ID, APP_SECRET, APP_KEY, OPEN_ID, SESSION_KEY, USER_IP, PAYMENT_ID, REFUND_ID, 14))
-            .thenReturn(coinResult(268490014, null), coinResult(268490004, REFUND_ID), coinResult(268490005, REFUND_ID),
-                coinResult(0, "wrong"), coinResult(0, REFUND_ID));
+            .thenReturn(coinResult(268490014, null), coinResult(268490009,null),coinResult(268490011,null),
+                coinResult(268490004, REFUND_ID), coinResult(268490005, REFUND_ID),coinResult(0, "wrong"), coinResult(0, REFUND_ID));
         assertEquals("processing", provider.cancelDebit(PAYMENT_ID, REFUND_ID, 1400, USER_IP, identity).status());
+        assertEquals("session_expired",provider.cancelDebit(PAYMENT_ID,REFUND_ID,1400,USER_IP,identity).status());
+        assertThrows(ApiException.class, () -> provider.cancelDebit(PAYMENT_ID, REFUND_ID, 1400, USER_IP, identity));
         assertThrows(ApiException.class, () -> provider.cancelDebit(PAYMENT_ID, REFUND_ID, 1400, USER_IP, identity));
         assertThrows(ApiException.class, () -> provider.cancelDebit(PAYMENT_ID, REFUND_ID, 1400, USER_IP, identity));
         assertThrows(ApiException.class, () -> provider.cancelDebit(PAYMENT_ID, REFUND_ID, 1400, USER_IP, identity));

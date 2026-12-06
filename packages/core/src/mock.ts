@@ -3,7 +3,7 @@ import {parseMockPath,shanghaiDay} from './runtime';
 import { CLUB_NAME, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import {createClubProducts,clubProductId} from './club-products';
 import {isClubProduct} from './types';
-import { canServe, qualifiedGames, orderMembers, participantEarnings, totalMemberEarnings, orderRevenue, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, isStaff, type ApiResponse, type Audit, type Database, type Dashboard, type Order, type OrderInput, type Role, type Session, type StorageAdapter, type Transport, type Wallet } from './types';
+import { canServe, qualifiedGames, orderMembers, participantEarnings, totalMemberEarnings, orderRevenue, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, isStaff, type ApiResponse, type Audit, type Database, type Dashboard, type Order, type OrderInput, type Product, type Role, type Session, type StorageAdapter, type Transport, type Wallet } from './types';
 export class ApiError extends Error { constructor(public code: number,message: string){super(message);this.name='ApiError';} }
 export class MemoryStorage implements StorageAdapter { private data=new Map<string,string>(); getItem(k:string){return this.data.get(k)??null;} setItem(k:string,v:string){this.data.set(k,v);} }
 const clone=<T>(data:T):T=>JSON.parse(JSON.stringify(data));
@@ -15,6 +15,12 @@ const hasQualification=(player:Database['players'][number])=>
 function mockAvatar(value:unknown){
   check(typeof value==='string'&&(value===''||value.length<=27331&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(value)),
     '请选择不超过 20 KiB 的 JPEG 头像');
+  return value;
+}
+function mockText(input:unknown,max:number){
+  check(typeof input==='string','文字字段必须为字符串');
+  const value=input.trim();
+  check(!value.includes('\u0000')&&value.length<=max,'文字长度不正确');
   return value;
 }
 function busyPlayer(db:Database,id:string){
@@ -304,7 +310,17 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
           playerOwner(o,s);check(o.serviceType==='escort'&&o.status==='accepted'&&o.refundStatus!=='pending','当前不能变更协作成员');check(body.playerId!==o.playerId&&o.team.some(m=>m.playerId===body.playerId),'只能移除副手');o.team=o.team.filter(m=>m.playerId!==body.playerId);event(o,s,'已移除副手');data=o;
         }else if(action==='start'){playerOwner(o,s);check(o.status==='accepted'&&o.refundStatus!=='pending','订单当前无法开始服务');o.status='serving';o.startedAt=clock();o.demoElapsedMs=0;event(o,s,'服务已开始');audit(db,s,'开始服务',o.id,'队友确认开始服务');data=o;
         }else if(action==='demo-elapse'){playerOwner(o,s);check(o.serviceType==='hourly'&&o.status==='serving'&&o.refundStatus!=='pending','仅时长服务可模拟计时');o.demoElapsedMs=totalOrderHours(o)*3600000;event(o,s,'演示计时已走满','仅模拟环境使用');data=o;
-        }else if(action==='finish'){playerOwner(o,s);check(o.status==='serving'&&o.refundStatus!=='pending','订单当前无法结束服务');if(o.serviceType==='escort')check(body.taskCompleted===true,'请确认指定任务已达成，并填写完成记录');else check(clock()-(o.startedAt??clock())+(o.demoElapsedMs||0)>=totalOrderHours(o)*3600000,'约定服务时长尚未完成');o.taskCompleted=o.serviceType==='escort';check(String(body.note||'').trim().length>=2,'请填写至少 2 字服务记录');o.status='confirming';event(o,s,'服务已结束，等待用户确认',String(body.note).slice(0,200));audit(db,s,'提交完成',o.id,String(body.note).slice(0,200));data=o;
+        }else if(action==='finish'){
+          playerOwner(o,s);
+          check(o.status==='serving'&&!['pending','processing'].includes(o.refundStatus),'订单当前无法结束服务',409);
+          if(o.serviceType==='escort')check(body.taskCompleted===true,'请确认指定任务已达成');
+          else check(clock()-(o.startedAt??clock())+(o.demoElapsedMs||0)>=totalOrderHours(o)*3600000,'约定服务时长尚未完成',409);
+          const legacyNote=body.note==null?'':mockText(body.note,200);
+          o.taskCompleted=o.serviceType==='escort';
+          o.status='confirming';
+          event(o,s,'服务已结束，等待用户确认',legacyNote||undefined);
+          audit(db,s,'提交完成',o.id,legacyNote);
+          data=o;
         }else if(action==='confirm'){owner(o,s);check(o.status==='confirming'&&o.refundStatus!=='pending','订单尚未到确认阶段或正在售后');o.status='completed';o.finishedAt=clock();event(o,s,'用户确认完成');audit(db,s,'确认完成',o.id,'系统自动结算成员净报酬（模拟）');data=o;
         }else if(action==='cancel'){if(!['admin','customer_service'].includes(s.role))owner(o,s);check(o.status==='unpaid','已付款订单请走售后退款');o.status='cancelled';event(o,s,'订单已取消');audit(db,s,'取消订单',o.id,'未支付订单已取消');data=o;
         }else if(action==='refund'){
@@ -322,7 +338,30 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       const application={id:id('AP-'),userId:s.userId,playerId:profile.id,name:s.name,serviceType:body.serviceType,gameIds:[...new Set<string>(body.gameIds)],introduction:String(body.introduction).trim(),status:'pending' as const,createdAt:clock()};db.applications.unshift(application);audit(db,s,'提交入驻申请',application.id,body.serviceType==='escort'?'护航资格':'组队资格');save(db);data=application;
     }
     else if(/^\/v1\/admin\/applications\/[^/]+\/review$/.test(route)&&method==='POST'){
-      can(s,'admin');const a=db.applications.find(a=>a.id===route.split('/')[4]);check(a,'申请不存在',404);check(['pending','assessment'].includes(a.status),'该申请已处理');check(a.gameIds.length===1,'考核申请需按游戏分别处理');check(['assessment','approved','rejected'].includes(body.status),'审核操作无效');check(String(body.note||'').trim().length>=2,'请填写审核或考核说明');if(body.status==='assessment')check(a.status==='pending','已进入考核');if(body.status==='approved'){check(a.status==='assessment','需先通过资料审核并进入考核');check(Number.isInteger(body.score)&&body.score>=60&&body.score<=100,'考核通过需要 60～100 分的成绩');const p=db.players.find(p=>p.id===a.playerId)!;const previous=qualifiedGames(p,a.serviceType);p.qualifications=[...new Set([...p.qualifications,a.serviceType])];p.qualificationGames??={};p.qualificationGames[a.serviceType]=[...new Set([...previous,...a.gameIds])];p.gameIds=[...new Set([...p.gameIds,...a.gameIds])];p.approved=true;}a.status=body.status;a.score=body.score;a.reviewNote=String(body.note).trim().slice(0,500);a.reviewedAt=clock();audit(db,s,'审核入驻申请',a.id,a.reviewNote);save(db);data=a;
+      can(s,'admin');const a=db.applications.find(a=>a.id===route.split('/')[4]);check(a,'申请不存在',404);check(['pending','assessment'].includes(a.status),'该申请已处理');check(a.gameIds.length===1,'考核申请需按游戏分别处理');
+      check(['assessment','approved','rejected'].includes(body.status),'审核操作无效');
+      const approved=body.status==='approved';
+      const note=body.note??'';
+      check(typeof note==='string','审核说明必须为文本');
+      const reviewNote=note.trim();
+      check(body.status!=='rejected'||reviewNote.length>=2,'请填写未通过原因');
+      check(reviewNote.length<=500&&!reviewNote.includes('\u0000'),'审核说明格式不正确');
+      if(body.status==='assessment')check(a.status==='pending','已进入考核');
+      if(approved){
+        check(a.status==='assessment','需先通过资料审核并进入考核');
+        check(Number.isInteger(body.score)&&body.score>=60&&body.score<=100,'考核通过需要 60～100 分的成绩');
+        const p=db.players.find(p=>p.id===a.playerId)!;
+        const previous=qualifiedGames(p,a.serviceType);
+        p.qualifications=[...new Set([...p.qualifications,a.serviceType])];
+        p.qualificationGames??={};
+        p.qualificationGames[a.serviceType]=[...new Set([...previous,...a.gameIds])];
+        p.gameIds=[...new Set([...p.gameIds,...a.gameIds])];
+        p.approved=true;
+      }
+      a.status=body.status;a.score=body.score;a.reviewNote=reviewNote;a.reviewedAt=clock();
+      const auditDetail=approved?`专项考核通过，成绩 ${a.score} 分`:'资料审核通过，安排专项考核';
+      audit(db,s,'审核入驻申请',a.id,reviewNote||auditDetail);
+      save(db);data=a;
     }
     else if(route==='/v1/player/availability'&&method==='POST'){throw new ApiError(403,'接单状态由平台管理，用户不能修改');}
     else if(/^\/v1\/admin\/players\/[^/]+$/.test(route)&&method==='PATCH'){
@@ -355,6 +394,36 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       can(s,'admin');
       data=db.products!.filter(isClubProduct).sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id));
     }
+    else if(route==='/v1/admin/products'&&method==='POST'){
+      can(s,'admin');
+      check(body&&typeof body==='object'&&!Array.isArray(body),'商品资料格式不正确');
+      check(Object.keys(body).every(k=>['gameId','serviceType','title','description','task','price','requestId'].includes(k)),'含有不支持的参数');
+      const {gameId,serviceType,price}=body;
+      check(db.games.some(game=>game.id===gameId),'请选择有效游戏');
+      check(serviceType==='hourly'||serviceType==='escort','请选择组队或护航类型');
+      check(Number.isInteger(price)&&price>=100&&price<=100000&&price%100===0,'新商品须使用整元单价，以支持小程序金币支付');
+      const title=mockText(body.title,40);
+      const description=mockText(body.description??'',200);
+      const task=mockText(body.task??'',200);
+      const requestId=mockText(body.requestId??'',80);
+      check(title,'请填写商品名称');
+      check(serviceType==='escort'?!!task:!task,'护航商品须填写约定任务，组队商品无需任务');
+      check(!requestId||/^[A-Za-z0-9_-]{8,80}$/.test(requestId),'商品保存请求号无效');
+      const productId=requestId?`product_${s.userId}_${requestId}`:id('product_');
+      const existing=db.products!.find(item=>item.id===productId);
+      if(existing){
+        check(existing.gameId===gameId&&existing.serviceType===serviceType&&existing.title===title
+          &&existing.description===description&&existing.price===price&&existing.task===task,'该保存请求已处理，请刷新商品列表',409);
+        data=existing;
+      }else{
+        const product:Product={id:productId,userId:null,playerId:null,sellerType:'club',sellerName:CLUB_NAME,
+          gameId,serviceType,title,description,price,task,active:false,createdAt:clock()};
+        db.products!.push(product);
+        audit(db,s,'新增官方商品',product.id,product.title);
+        save(db);
+        data=product;
+      }
+    }
     else if(/^\/v1\/admin\/products\/[A-Za-z0-9_-]+$/.test(route)&&method==='PATCH'){
       can(s,'admin');
       const product=db.products!.find(p=>p.id===route.split('/').pop()&&isClubProduct(p));
@@ -365,9 +434,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       const next={...product},changes:string[]=[];
       for(const key of ['title','description','task'] as const){
         if(!(key in body))continue;
-        check(typeof body[key]==='string','文字字段必须为字符串');
-        const value=body[key].trim();
-        check(!value.includes('\u0000')&&value.length<=(key==='title'?40:200),'文字长度不正确');
+        const value=mockText(body[key],key==='title'?40:200);
         if(key==='title')check(value.length>0,'请填写商品名称');
         if(key==='task')check(product.serviceType==='escort'?value.length>0:value.length===0,'约定任务与服务类型不符');
         if(next[key]!==value)changes.push({title:'商品名称',description:'商品说明',task:'约定任务'}[key]);

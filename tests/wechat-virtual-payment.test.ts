@@ -118,12 +118,25 @@ test('正式付款重试使用原请求号及新的微信登录凭证',async()=>
   const api=new ClubApi(transport,{userId:'u-buyer',name:'测试用户',role:'user',token:'test-token'});
   for(const code of ['fresh-code-1','fresh-code-2'])await api.createWechatVirtualPayment('NC_TEST',code,'stable-key');
   await api.debitWechatCoins('coin-attempt','debit-code');
-  await api.refundWechatCoins('coin-attempt','refund-code');
   assert.deepEqual(calls,[
     ['POST','/v1/orders/NC_TEST/payment-attempts',{channel:'wechat_virtual',code:'fresh-code-1'},'test-token','stable-key'],
     ['POST','/v1/orders/NC_TEST/payment-attempts',{channel:'wechat_virtual',code:'fresh-code-2'},'test-token','stable-key'],
     ['POST','/v1/payments/coin-attempt/wechat-virtual/debit',{code:'debit-code'},'test-token',undefined],
-    ['POST','/v1/payments/coin-attempt/wechat-virtual/refund',{code:'refund-code'},'test-token',undefined],
+  ]);
+});
+
+test('金币退款会话仅查询和更新微信凭证',async()=>{
+  const calls:unknown[][]=[];
+  const transport:Transport=async <T>(...args:Parameters<Transport>)=>{
+    calls.push(args);
+    return {refreshRequired:args[0]==='GET'} as T;
+  };
+  const api=new ClubApi(transport,{userId:'u-buyer',name:'测试用户',role:'user',token:'test-token'});
+  assert.deepEqual(await api.wechatRefundSession(),{refreshRequired:true});
+  assert.deepEqual(await api.refreshWechatRefundSession('fresh-code'),{refreshRequired:false});
+  assert.deepEqual(calls,[
+    ['GET','/v1/payments/wechat-virtual/refund-session',undefined,'test-token',undefined],
+    ['POST','/v1/payments/wechat-virtual/refund-session',{code:'fresh-code'},'test-token',undefined],
   ]);
 });
 

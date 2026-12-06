@@ -38,6 +38,10 @@ public class ClubController {
     @GetMapping("/admin/products") ApiResponse<?> adminProducts(@AuthenticationPrincipal Actor actor,HttpServletRequest request) {
         return ApiResponse.ok(catalog.adminProducts(actor),request);
     }
+    @PostMapping("/admin/products") ApiResponse<?> createProduct(@AuthenticationPrincipal Actor actor,
+            @RequestBody Map<String,Object> body,HttpServletRequest request) {
+        return ApiResponse.ok(catalog.createProduct(actor,body),request);
+    }
     @PatchMapping("/admin/products/{id}") ApiResponse<?> updateProduct(@AuthenticationPrincipal Actor actor,@PathVariable String id,
             @RequestBody Map<String,Object> body,HttpServletRequest request) {
         return ApiResponse.ok(catalog.updateProduct(actor,id,body),request);

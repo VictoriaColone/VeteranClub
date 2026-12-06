@@ -44,6 +44,9 @@ public interface WechatVirtualPaymentMapper {
             """)
     int claimRefund(String paymentId, String refundId, String ipCipher, long now, long lease);
 
+    @Update("UPDATE wechat_virtual_payment_context SET refund_lease_until=NULL WHERE payment_id=#{paymentId} AND refund_lease_until=#{lease}")
+    int finishRefund(String paymentId,long lease);
+
     @Insert("INSERT INTO wechat_virtual_recharge(id,payment_id,amount,target_coins,status,created_at) VALUES(#{id},#{paymentId},#{amount},#{targetCoins},'pending',#{createdAt})")
     void insertRecharge(Recharge recharge);
 

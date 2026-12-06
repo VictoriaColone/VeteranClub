@@ -197,6 +197,12 @@ public class WechatLoginService {
         return new MiniPaymentIdentity(verified.openId(), verified.sessionKey());
     }
 
+    public boolean matchesMiniPaymentBinding(String userId,String openId) {
+        if(!config.mini.enabled())return false;
+        var binding=users.wechatByUser(userId,MINI_PROVIDER,miniAppId());
+        return binding!=null&&Crypto.equal(binding.subjectHash,subject(MINI_PROVIDER,miniAppId(),openId));
+    }
+
     Authorization h5Authorize(Actor bindingActor, String smsCode, String ip, String origin) {
         require(config.h5.enabled(), 503, "微信网页登录尚未开放");
         require(config.h5Origin.equals(origin), 403, "请在用户平台发起微信授权");

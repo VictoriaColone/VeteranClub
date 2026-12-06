@@ -18,4 +18,15 @@ public interface TaskMapper {
     @Update("UPDATE background_task SET state='done',last_error=NULL WHERE type=#{type} AND aggregate_id=#{aggregate}")
     void resolveReview(String type,String aggregate);
     @Select("SELECT * FROM background_task WHERE state IN ('blocked','failed') ORDER BY run_at LIMIT 100") List<Task> problems();
+    @Select("SELECT COUNT(*) FROM background_task WHERE type='VIRTUAL_REFUND_REVIEW' AND aggregate_id=#{id} AND state IN ('blocked','failed')")
+    int virtualRefundOnHold(String id);
+    @Insert("""
+        INSERT INTO background_task(id,type,aggregate_id,state,run_at,attempts,last_error)
+        VALUES(#{id},'VIRTUAL_REFUND_REVIEW',#{aggregateId},'blocked',#{runAt},0,#{lastError})
+        ON DUPLICATE KEY UPDATE state='blocked',run_at=#{runAt},last_error=#{lastError}
+        """) void holdVirtualRefund(Task task);
+    @Update("""
+        UPDATE background_task SET state='pending',run_at=#{now},lease_until=NULL,last_error=NULL
+        WHERE type='REFUND' AND aggregate_id=#{id} AND state IN ('pending','done')
+        """) void wakeRefund(String id,long now);
 }

@@ -29,6 +29,15 @@ public interface LedgerMapper {
     @Insert("INSERT INTO payment_notification(event_key,payment_id,received_at) VALUES(#{key},#{payment},#{now})") void notification(String key,String payment,long now);
     @Select("SELECT * FROM refund_request WHERE id=#{id} FOR UPDATE") Refund lockRefund(String id);
     @Select("SELECT * FROM refund_request WHERE id=#{id}") Refund refundRequest(String id);
+    @Select("""
+        SELECT r.* FROM payment_attempt p JOIN club_order o ON o.id=p.order_id AND o.payment_id=p.id
+        JOIN refund_request r ON r.id=o.refund_id AND r.payment_id=p.id AND r.order_id=o.id
+        WHERE p.user_id=#{userId} AND p.channel='wechat_virtual' AND p.status='paid'
+          AND o.refund_status='processing' AND r.status='processing' AND r.amount=p.amount
+          AND NOT EXISTS (SELECT 1 FROM background_task t WHERE t.type='VIRTUAL_REFUND_REVIEW'
+            AND t.aggregate_id=r.id AND t.state IN ('blocked','failed'))
+        ORDER BY r.created_at,r.id LIMIT 20
+        """) List<Refund> resumableVirtualRefunds(String userId);
     @Insert("INSERT INTO refund_request(id,order_id,payment_id,amount,status,reason,created_at) VALUES(#{id},#{orderId},#{paymentId},#{amount},#{status},#{reason},#{createdAt})") void insertRefund(Refund r);
     @Update("UPDATE refund_request SET status=#{status},review_note=#{reviewNote},reviewed_at=#{reviewedAt},channel_refund_id=#{channelRefundId} WHERE id=#{id}") void updateRefund(Refund r);
 }

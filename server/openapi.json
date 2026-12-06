@@ -3245,6 +3245,7 @@
     "/v1/orders/{id}/finish": {
       "post": {
         "summary": "提交完成",
+        "description": "时长组队由服务端校验约定时长，可提交空对象；任务护航提交 taskCompleted=true。新版界面无需填写服务说明。",
         "responses": {
           "200": {
             "description": "成功",
@@ -3356,15 +3357,16 @@
                 "additionalProperties": false,
                 "properties": {
                   "note": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 200,
+                    "deprecated": true,
+                    "description": "旧版可选服务说明"
                   },
                   "taskCompleted": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "任务护航必填并为 true"
                   }
-                },
-                "required": [
-                  "note"
-                ]
+                }
               }
             }
           }
@@ -3721,6 +3723,7 @@
     "/v1/orders/{id}/review-refund": {
       "post": {
         "summary": "财务／管理员审批退款",
+        "description": "通过后由服务端处理原渠道退款。审核结果为处理中，渠道确认后才更新为已退款。",
         "responses": {
           "200": {
             "description": "成功",
@@ -4693,8 +4696,9 @@
     },
     "/v1/payments/{id}/wechat-virtual/refund": {
       "post": {
-        "summary": "授权执行已经审核通过的金币退款",
-        "description": "需要下单人的小程序 Bearer 会话和新的 wx.login 凭据。应退金币退回该微信身份的金币余额。",
+        "summary": "旧版小程序补充已审核金币退款的微信会话",
+        "deprecated": true,
+        "description": "兼容旧版小程序。仅下单人的小程序 Bearer 会话和同一付款微信身份可补充新的 wx.login 凭据。新版会在正常使用小程序时自动补充。渠道确认后原金币退回付款微信账户。",
         "parameters": [
           { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
           { "name": "X-Client-Type", "in": "header", "required": true, "schema": { "const": "mini-program" } }
@@ -4712,6 +4716,40 @@
           "404": { "description": "付款尝试不存在" },
           "409": { "description": "退款未获审核通过或渠道状态冲突" },
           "503": { "description": "小程序退币不可用" }
+        }
+      }
+    },
+    "/v1/payments/wechat-virtual/refund-session": {
+      "get": {
+        "summary": "查询本人金币退款是否需要补充微信会话",
+        "description": "小程序在登录后或重新进入前台时查询，无需展示授权按钮。",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "X-Client-Type", "in": "header", "required": true, "schema": { "const": "mini-program" } }
+        ],
+        "responses": {
+          "200": { "description": "返回是否需要静默获取新的 wx.login 凭据",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MiniRefundSessionEnvelope" } } } },
+          "401": { "description": "未登录" },
+          "403": { "description": "需使用本人小程序会话" }
+        }
+      },
+      "post": {
+        "summary": "静默补充本人已审核金币退款的微信会话",
+        "description": "使用最新 wx.login 凭据，服务端核对原付款微信身份并恢复处理。响应只报告是否仍需补充凭据。",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          { "name": "X-Client-Type", "in": "header", "required": true, "schema": { "const": "mini-program" } }
+        ],
+        "requestBody": { "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MiniCoinAction" } } } },
+        "responses": {
+          "200": { "description": "返回是否仍需补充微信会话",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MiniRefundSessionEnvelope" } } } },
+          "400": { "description": "请求参数无效" },
+          "401": { "description": "未登录" },
+          "403": { "description": "账号或微信身份不匹配" },
+          "503": { "description": "小程序金币支付暂不可用" }
         }
       }
     },
@@ -6587,19 +6625,37 @@
                 "additionalProperties": false,
                 "properties": {
                   "status": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": ["assessment", "approved", "rejected"]
                   },
                   "score": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
                   },
                   "note": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "拒绝申请时须填写原因。安排考核和考核通过时可省略。"
                   }
                 },
-                "required": [
-                  "status",
-                  "note"
-                ]
+                "required": ["status"],
+                "if": {
+                  "properties": { "status": { "const": "approved" } }
+                },
+                "then": {
+                  "required": ["score"],
+                  "properties": { "score": { "minimum": 60 } }
+                },
+                "else": {
+                  "if": {
+                    "properties": { "status": { "const": "rejected" } }
+                  },
+                  "then": {
+                    "required": ["note"],
+                    "properties": { "note": { "minLength": 2 } }
+                  }
+                }
               }
             }
           }
@@ -10554,6 +10610,28 @@
             }
           }
         ]
+      },
+      "post": {
+        "summary": "管理员新增平台商品",
+        "description": "新增商品默认下架，可通过商品编辑接口上架。提交相同请求号和内容时返回同一商品。",
+        "security": [{ "StaffCookie": [] }],
+        "parameters": [
+          { "name": "X-Session-Audience", "in": "header", "required": true, "schema": { "const": "staff" } },
+          { "name": "X-CSRF-Token", "in": "header", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminProductCreate" } } } },
+        "responses": {
+          "200": { "description": "已保存商品",
+            "content": { "application/json": { "schema": { "allOf": [
+              { "$ref": "#/components/schemas/Envelope" },
+              { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/AdminProduct" } } }
+            ] } } } },
+          "400": { "description": "商品字段无效" },
+          "401": { "description": "未登录" },
+          "403": { "description": "需要管理员权限" },
+          "409": { "description": "已保存请求号对应的商品内容发生变化" }
+        }
       }
     },
     "/v1/admin/products/{id}": {
@@ -10789,6 +10867,14 @@
           { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/PaymentAttempt" } } }
         ]
       },
+      "MiniRefundSessionEnvelope": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Envelope" },
+          { "type": "object", "properties": { "data": {
+            "type": "object", "required": ["refreshRequired"], "properties": { "refreshRequired": { "type": "boolean" } }
+          } } }
+        ]
+      },
       "PaymentAttempt": {
         "type": "object",
         "properties": {
@@ -10830,7 +10916,7 @@
           "virtualRefundCoins": {
             "type": "integer",
             "minimum": 1,
-            "description": "已审核通过，等待下单用户授权退回的金币数量。"
+            "description": "已审核通过、尚待渠道确认退回的金币数量，仅从本人小程序会话读取。"
           },
           "clientParams": {
             "type": [
@@ -11049,6 +11135,23 @@
             "type": "integer"
           }
         }
+      },
+      "AdminProductCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["gameId", "serviceType", "title", "price"],
+        "properties": {
+          "gameId": { "type": "string", "minLength": 1, "maxLength": 24, "description": "从游戏目录选择" },
+          "serviceType": { "type": "string", "enum": ["hourly", "escort"] },
+          "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "description": { "type": "string", "maxLength": 200 },
+          "price": { "type": "integer", "minimum": 100, "maximum": 100000, "multipleOf": 100, "description": "整数分，新商品使用整元单价" },
+          "task": { "type": "string", "maxLength": 200, "description": "护航商品必填。组队商品留空" },
+          "requestId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$", "description": "一次保存操作的重试标识" }
+        },
+        "if": { "properties": { "serviceType": { "const": "escort" } }, "required": ["serviceType"] },
+        "then": { "required": ["task"], "properties": { "task": { "minLength": 1 } } },
+        "else": { "properties": { "task": { "maxLength": 0 } } }
       },
       "AdminProductUpdate": {
         "type": "object",

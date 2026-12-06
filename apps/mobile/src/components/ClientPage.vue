@@ -90,7 +90,7 @@ const wechatNotice=computed(()=>{
 type Sheet='identity-required'|'checkout'|'pay'|'order'|'refund'|'finish'|'help'|'apply'|'assistants'|'onboarding';
 const sheet=ref<Sheet|null>(null),selectedOrder=ref<Order|null>(null);
 const flowTitles:Record<Sheet,string>={'identity-required':'下单资格',checkout:'确认招募',pay:'订单支付',order:'订单详情',
-  refund:'申请售后',finish:'提交履约记录',help:'帮助与客服',apply:'申请入驻',assistants:'添加副手',onboarding:'护航入驻'};
+  refund:'申请售后',finish:'提交完成',help:'帮助与客服',apply:'申请入驻',assistants:'添加副手',onboarding:'护航入驻'};
 const pageTitle=computed(()=>recruitFlow?(sheet.value==='checkout'?'确认招募':identity.session?'招募资格':'登录后招募'):
   flow&&flow.kind!=='recruit-entry'?flowTitles[sheet.value??flow.kind]:personalView?
   (workerView.value?'我的接单':'我的订单'):tab.value==='me'?'我的':settings.value?.name||CLUB_NAME);
@@ -99,7 +99,7 @@ let lastContentScrollTop=0;
 function trackContentScroll(event:{detail:{scrollTop:number}}){lastContentScrollTop=event.detail.scrollTop;}
 function resetContentScroll(){contentScrollTop.value=lastContentScrollTop;void nextTick(()=>{contentScrollTop.value=0;lastContentScrollTop=0;});}
 const checkoutType=ref<ServiceType>('hourly'),quantity=ref(1),copies=ref(1),contactPhone=ref(''),contactWechat=ref(''),note=ref('');
-const refundReason=ref(''),refundAmount=ref(0),finishNote=ref(''),taskConfirmed=ref(false),applyType=ref<ServiceType>('hourly'),applyGame=ref('delta'),introduction=ref('');
+const refundReason=ref(''),refundAmount=ref(0),taskConfirmed=ref(false),applyType=ref<ServiceType>('hourly'),applyGame=ref('delta'),introduction=ref('');
 const refundMode=ref<'cash'|'coins'|'checking'|'unavailable'>('cash');
 const now=ref(Date.now()),toast=ref('');let toastTimer:ReturnType<typeof setTimeout>;let interval:ReturnType<typeof setTimeout>;let ticker:ReturnType<typeof setInterval>;
 const me=computed(()=>players.value.find(p=>p.userId===identity.session?.userId));
@@ -257,6 +257,10 @@ async function loadOnce(silent:boolean,visibleOnly:boolean,forceCatalog:boolean)
   }finally{loading.value=false;}
 }
 const refundFrozen=(o:Order)=>['pending','processing'].includes(o.refundStatus);
+function orderEventLabel(order:Order,label:string){
+  return order.refundStatus==='processing'&&label==='退款审核通过，等待用户授权退还金币'
+    ?'退款审核通过，等待退还金币':label;
+}
 function resetAccountView(){
   sheet.value=null;selectedOrder.value=null;selectedProduct.value=null;selectedEscort.value=null;userIdentity.value=null;
   orders.value=[];hall.value=[];players.value=[];settlements.value=[];applications.value=[];products.value=[];
@@ -459,7 +463,7 @@ async function loadRefundMode(o:Order){
     refundMode.value=payment.channel==='wechat_virtual'?'coins':'cash';
   }catch{if(current())refundMode.value='unavailable';}
 }
-function finish(o:Order){selectedOrder.value=o;finishNote.value='';taskConfirmed.value=false;sheet.value='finish';}
+function finish(o:Order){selectedOrder.value=o;taskConfirmed.value=false;sheet.value='finish';}
 function openApply(type:ServiceType,gameId?:string){
   const target=gameId||(selectedGame.value!=='all'?selectedGame.value:games.value.find(g=>!gameQualified(type,g.id))?.id)||games.value[0]?.id;
   if(!target)return;
@@ -604,7 +608,10 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
             <view v-else-if="sheet==='onboarding'" class="sheet-content flow-section onboarding-sheet"><view class="qualification-explainer">按游戏分别申请组队、护航入驻，通过对应考核后即可接单。</view>
             <view v-for="g in games" :key="g.id" class="qualification-game"><view class="qualification-game-title"><GameIcon :game-id="g.id" :size="22"/><text>{{g.name}}</text><text>独立考核</text></view><view class="qualification-directions">
               <view v-for="type in (['hourly','escort'] as ServiceType[])" :key="type" class="qualification-cell" :class="{certified:gameQualified(type,g.id)}"><view class="qualification-cell-heading">{{type==='escort'?'护航入驻':'组队入驻'}}</view><text class="qualification-state">{{qualificationState(type,g.id)}}</text>
-                <view v-if="applicationFor(type,g.id)?.reviewNote" class="qualification-feedback">{{applicationFor(type,g.id)?.reviewNote}}<text v-if="applicationFor(type,g.id)?.score!==undefined"> · {{applicationFor(type,g.id)?.score}} 分</text></view>
+                <view v-if="applicationFor(type,g.id)?.reviewNote || applicationFor(type,g.id)?.score!=null" class="qualification-feedback">
+                  <text v-if="applicationFor(type,g.id)?.reviewNote">{{applicationFor(type,g.id)?.reviewNote}}</text>
+                  <text v-if="applicationFor(type,g.id)?.score!=null">{{applicationFor(type,g.id)?.reviewNote?' · ':''}}{{applicationFor(type,g.id)?.score}} 分</text>
+                </view>
                 <view v-if="gameQualified(type,g.id)" class="qualification-access">可接单</view><button hover-class="club-pressed" v-else class="secondary small" :disabled="applicationPending(type,g.id)" @tap="openApply(type,g.id)">{{applicationPending(type,g.id)?'审核考核中':applicationFor(type,g.id)?'重新申请':'申请入驻'}}</button>
               </view>
             </view></view></view>
@@ -750,7 +757,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
 
               <view v-if="selectedOrder.refundStatus!=='none'" class="flow-card">
                 <view class="flow-card-title">售后进度</view>
-                <view class="detail-row"><text>当前状态</text><text>{{refundFrozen(selectedOrder)?'处理中':selectedOrder.refundStatus==='refunded'?(httpMode?'已原路退款':'已模拟退款'):'未通过'}}</text></view>
+                <view class="detail-row"><text>当前状态</text><text>{{selectedOrder.refundStatus==='pending'?'待审核':selectedOrder.refundStatus==='processing'?'正在原路退款':selectedOrder.refundStatus==='refunded'?(httpMode?'已原路退款':'已模拟退款'):'未通过'}}</text></view>
                 <view class="detail-row"><text>申请金额</text><text>{{cashAmount(selectedOrder.refundAmount||0)}}</text></view>
                 <view v-if="selectedOrder.refundReason" class="detail-row"><text>申请原因</text><text>{{selectedOrder.refundReason}}</text></view>
                 <view v-if="selectedOrder.refundReviewNote" class="detail-row"><text>处理说明</text><text>{{selectedOrder.refundReviewNote}}</text></view>
@@ -759,7 +766,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <view class="flow-card">
                 <view class="flow-card-title">订单动态</view>
                 <view class="timeline"><view v-for="(e,i) in selectedOrder.timeline" :key="i" class="timeline-item"><view class="timeline-dot"/>
-                  <view><view>{{e.label}}</view><text>{{time(e.at)}} · {{e.actor}}</text><view v-if="e.note" class="timeline-note">{{e.note}}</view></view>
+                  <view><view>{{orderEventLabel(selectedOrder,e.label)}}</view><text>{{time(e.at)}} · {{e.actor}}</text><view v-if="e.note" class="timeline-note">{{e.note}}</view></view>
                 </view></view>
               </view>
               <view class="detail-actions">
@@ -768,7 +775,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 <template v-if="isMine(selectedOrder)">
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="secondary" :disabled="busy" @tap="action('cancel')">取消订单</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="primary" @tap="payOrder(selectedOrder)">{{nativeCheckout?'查看支付':'去付款'}}</button>
-                  <button hover-class="club-pressed" v-if="nativeCheckout&&selectedOrder.refundStatus==='processing'&&selectedOrder.paymentId" class="secondary" @tap="payOrder(selectedOrder)">查看退款进度</button>
+                  <button hover-class="club-pressed" v-if="nativeCheckout&&refundFrozen(selectedOrder)&&selectedOrder.paymentId" class="secondary" @tap="payOrder(selectedOrder)">查看退款进度</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='confirming'&&!refundFrozen(selectedOrder)" class="primary" :disabled="busy" @tap="action('confirm')">确认完成</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.paidAt&&selectedOrder.status!=='cancelled'&&['none','rejected'].includes(selectedOrder.refundStatus)&&selectedOrder.settlementStatus!=='paid'" class="secondary" @tap="refund(selectedOrder)">申请退款</button>
                 </template>
@@ -785,7 +792,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <view class="sheet-sub">俱乐部会核实服务记录并处理你的申请。</view>
               <template v-if="refundMode==='coins'">
                 <view class="form-label">申请退回 {{selectedOrder.amount/100}} 金币</view>
-                <view class="input-help">金币订单仅支持全额退款。审核通过后可在小程序确认退回金币。</view>
+                <view class="input-help">金币订单仅支持全额退款。审核通过后，金币将原路退回。</view>
               </template>
               <template v-else-if="refundMode==='cash'">
                 <view class="form-label">退款金额（元）</view>
@@ -799,7 +806,20 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               <button hover-class="club-pressed" class="primary full" :disabled="busy||refundMode==='checking'||refundMode==='unavailable'"
                 @tap="action('refund',selectedOrder,{amount:refundMode==='coins'?selectedOrder.amount:Math.round(Number(refundAmount)*100),reason:refundReason})">提交退款申请</button>
             </view>
-            <view v-else-if="sheet==='finish'&&selectedOrder" class="sheet-content flow-section"><view class="sheet-title">{{selectedOrder.serviceType==='escort'?'提交任务验收':'提交服务记录'}}</view><view class="sheet-sub">提交后由下单用户确认，随后系统自动结算净报酬。</view><view v-if="selectedOrder.serviceType==='escort'" class="detail-note">任务项：{{orderUnits(selectedOrder)}}</view><view class="form-label">完成记录</view><textarea v-model="finishNote" class="text-area" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" :placeholder="selectedOrder.serviceType==='escort'?'说明任务达成情况及验收依据':'说明已完成的服务时长与情况'" :maxlength="200"/><button hover-class="club-pressed" v-if="selectedOrder.serviceType==='escort'" class="agreement" @tap="taskConfirmed=!taskConfirmed"><view class="checkmark" :class="{checked:taskConfirmed}">{{taskConfirmed?'✓':''}}</view><text>确认已完成全部 {{orderCopies(selectedOrder)}} 份约定任务</text></button><button hover-class="club-pressed" class="primary full" :disabled="busy" @tap="action('finish',selectedOrder,{note:finishNote,taskCompleted:taskConfirmed})">提交完成</button></view>
+            <view v-else-if="sheet==='finish'&&selectedOrder" class="sheet-content flow-section">
+              <view class="sheet-title">{{selectedOrder.serviceType==='escort'?'提交任务验收':'确认服务完成'}}</view>
+              <view class="sheet-sub">提交后由下单用户确认，随后系统自动结算净报酬。</view>
+              <template v-if="selectedOrder.serviceType==='escort'">
+                <view class="detail-note">任务项：{{orderUnits(selectedOrder)}}</view>
+                <button hover-class="club-pressed" class="agreement" @tap="taskConfirmed=!taskConfirmed">
+                  <view class="checkmark" :class="{checked:taskConfirmed}">{{taskConfirmed?'✓':''}}</view>
+                  <text>确认已完成全部 {{orderCopies(selectedOrder)}} 份约定任务</text>
+                </button>
+              </template>
+              <button hover-class="club-pressed" class="primary full"
+                :disabled="busy||(selectedOrder.serviceType==='escort'?!taskConfirmed:remaining(selectedOrder)>0)"
+                @tap="action('finish',selectedOrder,selectedOrder.serviceType==='escort'?{taskCompleted:taskConfirmed}:{})">提交完成</button>
+            </view>
             <view v-else-if="sheet==='help'" class="sheet-content flow-section"><view class="sheet-sub">服务遇到问题，可在订单详情申请售后。</view><view class="help-card"><uni-icons type="headphones" :size="35" color="#d9fd88"/><view><view>俱乐部服务支持</view><text>{{httpMode?'可通过俱乐部现有客服渠道联系工作人员。':'当前为交互演示，真实客服尚未接入。'}}</text></view></view><view class="detail-bio">组队订单按约定时长完成；护航订单按指定任务验收。新用户默认尚未入驻。每个游戏的组队与护航分别申请入驻，通过对应考核后即可接取对应订单。</view><view class="sheet-footnote">订单处理进展可在订单详情的售后进度中查看。</view></view>
             <!-- #ifdef MP-WEIXIN -->
             <WechatVirtualPaymentSandbox

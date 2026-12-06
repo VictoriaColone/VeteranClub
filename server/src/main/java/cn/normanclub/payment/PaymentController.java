@@ -55,6 +55,15 @@ public class PaymentController {
         require("mini-program".equals(request.getHeader("X-Client-Type")),400,"请在微信小程序内办理金币退款");
         return ApiResponse.ok(payments.refundVirtual(actor,id,body,(String)request.getAttribute("verifiedClientIp")),request);
     }
+    @GetMapping("/payments/wechat-virtual/refund-session") ApiResponse<?> refundSession(@AuthenticationPrincipal Actor actor,HttpServletRequest request){
+        require("mini-program".equals(request.getHeader("X-Client-Type")),400,"请在微信小程序内办理金币退款");
+        return ApiResponse.ok(payments.virtualRefundSession(actor),request);
+    }
+    @PostMapping("/payments/wechat-virtual/refund-session") ApiResponse<?> refreshRefundSession(@AuthenticationPrincipal Actor actor,
+            @RequestBody Map<String,Object> body,HttpServletRequest request){
+        require("mini-program".equals(request.getHeader("X-Client-Type")),400,"请在微信小程序内办理金币退款");
+        return ApiResponse.ok(payments.refreshVirtualRefundSession(actor,body,(String)request.getAttribute("verifiedClientIp")),request);
+    }
     @GetMapping("/payments/{id}") ApiResponse<?> get(@AuthenticationPrincipal Actor a,@PathVariable String id,HttpServletRequest r){return ApiResponse.ok(payments.get(a,id),r);}
     @PostMapping("/payments/notify/{channel}") ResponseEntity<?> notify(@PathVariable String channel,@RequestHeader Map<String,String> headers,@RequestBody byte[] body){
         payments.notify(channel,headers,body);

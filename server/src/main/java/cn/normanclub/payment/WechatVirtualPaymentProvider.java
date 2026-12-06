@@ -53,6 +53,8 @@ class WechatVirtualPaymentProvider {
         return login.verifyMiniPaymentCode(actor, code);
     }
 
+    boolean matchesBinding(String userId,String openId) { return login.matchesMiniPaymentBinding(userId,openId); }
+
     Map<String, Object> signRecharge(String rechargeId, int amountFen, MiniPaymentIdentity identity) {
         require(checkoutEnabled(), 503, "小程序代币充值暂不可用");
         requireRechargeId(rechargeId);
@@ -107,8 +109,9 @@ class WechatVirtualPaymentProvider {
         requireIdentity(identity);
         var response = client.cancelCoinDebit(config.appId, config.appSecret, config.appKey, identity.openId(),
             identity.sessionKey(), AbuseService.literal(userIp), debitId, refundId, coinsFor(amountFen));
-        int code = coinError(response);
-        if (code == REFUND_IN_PROGRESS || code == DATA_GENERATING) return new CoinResult("processing", null);
+        int code = intField(response,"errcode");
+        if (code == EXPIRED_SESSION) return new CoinResult("session_expired",null);
+        if (code == REFUND_IN_PROGRESS) return new CoinResult("processing", null);
         if (code == DUPLICATE || code == ALREADY_CANCELLED) {
             throw new ApiException(409, "微信提示存在退币记录，本次退币结果待核对");
         }

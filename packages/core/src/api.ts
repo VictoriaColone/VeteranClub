@@ -2,7 +2,7 @@ import { createMockTransport, ApiError } from './mock';
 import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
-import type {MemberWallet,ProductUpdate,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
+import type {MemberWallet,ProductCreate,ProductUpdate,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatWalletRecharge,Withdrawal} from './types';
 import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, AdminMemberDetails, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
@@ -57,8 +57,11 @@ export class ClubApi {
   debitWechatCoins(paymentId:string,code:string){
     return this.request<PaymentAttempt>('POST',`/v1/payments/${paymentId}/wechat-virtual/debit`,{code});
   }
-  refundWechatCoins(paymentId:string,code:string){
-    return this.request<PaymentAttempt>('POST',`/v1/payments/${paymentId}/wechat-virtual/refund`,{code});
+  wechatRefundSession(){
+    return this.request<{refreshRequired:boolean}>('GET','/v1/payments/wechat-virtual/refund-session');
+  }
+  refreshWechatRefundSession(code:string){
+    return this.request<{refreshRequired:boolean}>('POST','/v1/payments/wechat-virtual/refund-session',{code});
   }
   authorizeWechat(orderId:string){return this.request<{authorized:boolean;url?:string}>('POST','/v1/payments/wechat/authorize',{orderId});}
   paymentAttempts(orderId:string){return this.request<PaymentAttempt[]>('GET',`/v1/orders/${orderId}/payment-attempts`);}
@@ -107,9 +110,10 @@ export class ClubApi {
   grab(input:{gameId?:string;serviceType:ServiceType}){return this.request<Order>('POST','/v1/orders/grab',input);}
   applications(){return this.request<Application[]>('GET','/v1/applications');}
   adminProducts(){return this.request<Product[]>('GET','/v1/admin/products');}
+  createProduct(product:ProductCreate){return this.request<Product>('POST','/v1/admin/products',product);}
   updateProduct(id:string,changes:ProductUpdate){return this.request<Product>('PATCH',`/v1/admin/products/${encodeURIComponent(id)}`,changes);}
   apply(input:{serviceType:ServiceType;gameIds:string[];introduction:string}){return this.request<Application>('POST','/v1/applications',input);}
-  reviewApplication(id:string,input:{status:'assessment'|'approved'|'rejected';score?:number;note:string}){return this.request<Application>('POST',`/v1/admin/applications/${id}/review`,input);}
+  reviewApplication(id:string,input:{status:'approved';score:number;note?:string}|{status:'assessment';score?:number;note?:string}|{status:'rejected';score?:number;note:string}){return this.request<Application>('POST',`/v1/admin/applications/${id}/review`,input);}
   /** @deprecated 接单状态仅由平台管理；旧用户写接口始终返回403。 */
   availability(available:boolean){return this.request<Player>('POST','/v1/player/availability',{available});}
   wallet(){return this.request<Wallet>('GET','/v1/player/wallet');}

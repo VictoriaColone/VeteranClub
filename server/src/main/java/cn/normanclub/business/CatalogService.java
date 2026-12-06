@@ -3,6 +3,7 @@ package cn.normanclub.business;
 import java.time.Clock;
 import java.util.*;
 import java.util.stream.Collectors;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -89,6 +90,42 @@ public class CatalogService {
         actor.roles("admin");
         return db.adminProducts().stream().map(this::displayProduct).toList();
     }
+    @Transactional public Product createProduct(Actor actor, Map<String,Object> body) {
+        actor.roles("admin");
+        Inputs in = new Inputs(body,"gameId","serviceType","title","description","price","task","requestId");
+        Product product = new Product();
+        product.gameId = in.text("gameId",1,24);
+        game(product.gameId);
+        product.serviceType = type(in.text("serviceType",1,12));
+        product.title = in.text("title",1,40);
+        product.description = in.optional("description",200);
+        product.price = in.integer("price",100,100000);
+        require(product.price % 100 == 0,400,"新商品须使用整元单价，以支持小程序金币支付");
+        product.task = productTask(product.serviceType,in.optional("task",200));
+        String requestId = in.optional("requestId",80);
+        require(requestId.isEmpty() || requestId.matches("[A-Za-z0-9_-]{8,80}"),400,"商品保存请求号无效");
+        product.id = requestId.isEmpty() ? Crypto.id("product_")
+            : "product_" + Crypto.sha256(actor.id() + ":" + requestId).substring(0,32);
+        product.sellerName = ClubBrand.NAME;
+        product.active = false;
+        product.createdAt = clock.millis();
+        try {
+            db.insertProduct(product);
+        } catch (DuplicateKeyException conflict) {
+            Product existing = requestId.isEmpty() ? null : db.lockProduct(product.id);
+            require(existing != null && existing.gameId.equals(product.gameId) && existing.serviceType.equals(product.serviceType)
+                && existing.title.equals(product.title) && existing.description.equals(product.description)
+                && existing.price == product.price && existing.task.equals(product.task),
+                409,"该保存请求已处理，请刷新商品列表");
+            return displayProduct(existing);
+        }
+        audit.record(actor.name(),"新增官方商品",product.id,product.title);
+        return displayProduct(product);
+    }
+    private static String productTask(String serviceType, String task) {
+        require("escort".equals(serviceType) ? !task.isBlank() : task.isEmpty(),400,"护航商品须填写约定任务，组队商品无需任务");
+        return task;
+    }
     @Transactional public Product updateProduct(Actor actor,String id,Map<String,Object> body) {
         actor.roles("admin");
         Inputs in = new Inputs(body,"title","description","price","task","active");
@@ -112,8 +149,7 @@ public class CatalogService {
             product.price = price;
         }
         if (in.has("task")) {
-            String task = in.text("task",0,200);
-            require("escort".equals(product.serviceType) ? !task.isBlank() : task.isEmpty(),400,"护航商品须填写约定任务，组队商品无需任务");
+            String task = productTask(product.serviceType,in.text("task",0,200));
             if (!task.equals(product.task)) changes.add("约定任务");
             product.task = task;
         }
@@ -138,7 +174,9 @@ public class CatalogService {
         Application a=new Application();a.id=Crypto.id("AP_");a.userId=actor.id();a.playerId=p.id;a.name=p.name;a.serviceType=type;a.gameIds=encode(games);a.introduction=in.text("introduction",10,500);a.status="pending";a.activeKey=actor.id()+":"+type+":"+gameId;a.createdAt=clock.millis();db.insertApplication(a);audit.record(actor.name(),"提交入驻申请",a.id,game(gameId).get("name")+" · "+(type.equals("escort")?"护航资格":"组队资格"));return applicationView(a);
     }
     @Transactional public Map<String,Object> review(Actor actor,String id,Map<String,Object> body){
-        actor.roles("admin");Inputs in=new Inputs(body,"status","score","note");String status=in.text("status",1,16),note=in.text("note",2,500);require(Set.of("assessment","approved","rejected").contains(status),400,"审核操作无效");
+        actor.roles("admin");Inputs in=new Inputs(body,"status","score","note");String status=in.text("status",1,16);
+        require(Set.of("assessment","approved","rejected").contains(status),400,"审核操作无效");
+        String note=status.equals("rejected")?in.text("note",2,500):in.optional("note",500);
         var snapshot=db.application(Inputs.identifier(id));require(snapshot!=null,404,"申请不存在");
         // Account retirement closes applications under the same member lock.
         Profile p=db.lockProfile(snapshot.playerId);require(p!=null&&db.openAccount(p.userId)>0,404,"用户档案不存在");
@@ -149,7 +187,10 @@ public class CatalogService {
             for(String game:strings(a.gameIds)){Qualification q=new Qualification();q.playerId=p.id;q.serviceType=a.serviceType;q.gameId=game;q.grantedAt=clock.millis();db.grant(q);}
             p.approved=true;List<String> games=new ArrayList<>(strings(p.gameIds));games.addAll(strings(a.gameIds));p.gameIds=encode(games.stream().distinct().toList());db.updateProfile(p);
         }else if(in.has("score"))a.score=in.integer("score",0,100);
-        a.status=status;a.reviewNote=note;a.reviewedAt=clock.millis();if(!status.equals("assessment"))a.activeKey=null;db.updateApplication(a);audit.record(actor.name(),"审核入驻申请",a.id,note);updates.changed();return applicationView(a);
+        a.status=status;a.reviewNote=note;a.reviewedAt=clock.millis();if(!status.equals("assessment"))a.activeKey=null;db.updateApplication(a);
+        String auditDetail=status.equals("approved")?"专项考核通过，成绩 "+a.score+" 分":"资料审核通过，安排专项考核";
+        audit.record(actor.name(),"审核入驻申请",a.id,note.isEmpty()?auditDetail:note);
+        updates.changed();return applicationView(a);
     }
     public Map<String,Object> availability(Actor actor,Map<String,Object> body){throw new ApiException(403,"接单状态由平台管理，用户不能修改");}
     @Transactional public Map<String,Object> updateProfile(Actor actor,String id,Map<String,Object> body){

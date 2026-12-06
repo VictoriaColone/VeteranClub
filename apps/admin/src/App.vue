@@ -24,7 +24,9 @@ const adminProducts=ref<Product[]>([]);
 let productRevision=0;
 function productSaved(product:Product) {
   productRevision++;
-  adminProducts.value=adminProducts.value.map(p=>p.id===product.id?product:p);
+  adminProducts.value=adminProducts.value.some(p=>p.id===product.id)
+    ?adminProducts.value.map(p=>p.id===product.id?product:p)
+    :[product,...adminProducts.value];
 }
 const serviceFilter=ref('all');
 const orders=ref<Order[]>([]),players=ref<Player[]>([]),games=ref<Game[]>([]),dashboard=ref<Dashboard|null>(null),settings=ref<ClubSettings|null>(null);
@@ -200,7 +202,18 @@ async function deleteMember(user:ClubUser){
   });
 }
 function openApplication(a:Application,status:'assessment'|'approved'|'rejected'){selectedApplication.value=a;applicationAction.value=status;assessmentScore.value=80;assessmentNote.value='';applicationDialog.value=true;}
-async function reviewApplication(){await run(async()=>{await api.reviewApplication(selectedApplication.value!.id,{status:applicationAction.value,score:applicationAction.value==='approved'?assessmentScore.value:undefined,note:assessmentNote.value});await load(true);applicationDialog.value=false;ElMessage.success('申请状态已更新');});}
+async function reviewApplication(){
+  const application=selectedApplication.value,status=applicationAction.value;
+  if(!application)return;
+  await run(async()=>{
+    if(status==='approved')await api.reviewApplication(application.id,{status,score:assessmentScore.value});
+    else if(status==='rejected')await api.reviewApplication(application.id,{status,note:assessmentNote.value});
+    else await api.reviewApplication(application.id,{status});
+    await load(true);
+    applicationDialog.value=false;
+    ElMessage.success('申请状态已更新');
+  });
+}
 function clearWorkspace(){staff.clear();roleDialog.value=false;orders.value=[];players.value=[];registeredUsers.value=[];applications.value=[];memberDetailsFor.value=null;dashboard.value=null;selectedOrder.value=null;orderDrawer.value=false;progressDrawer.value=false;customerDrawer.value=false;assignDialog.value=false;refundDialog.value=false;playerDialog.value=false;applicationDialog.value=false;catalogLoadedAt=0;}
 async function logout(){await run(async()=>{await staff.logout();clearWorkspace();query.value='';globalSearch.value='';ElMessage.success('已退出登录');});}
 function exportCsv(){
@@ -347,7 +360,18 @@ onUnmounted(()=>{sidebarViewport.removeEventListener('change',onSidebarViewportC
       </section>
       <el-empty v-if="!progressUser?.applications.length" description="暂无入驻申请"/>
     </el-drawer>
-    <el-dialog v-model="applicationDialog" :title="applicationAction==='assessment'?'资料审核与考核安排':applicationAction==='approved'?'录入专项考核结果':'申请不通过'" width="500px"><p class="dialog-description">{{selectedApplication?.name}} · {{selectedApplication?serviceLabels[selectedApplication.serviceType]:''}}</p><el-form label-position="top"><el-form-item v-if="applicationAction==='approved'" label="考核成绩（60 分及以上通过）"><el-input-number v-model="assessmentScore" :min="0" :max="100" :precision="0"/></el-form-item><el-form-item :label="applicationAction==='assessment'?'审核说明与考核安排':'考核依据或未通过原因'" required><el-input v-model="assessmentNote" type="textarea" :rows="4" :maxlength="500" placeholder="请填写具体说明，将同步显示给申请人。"/></el-form-item></el-form><template #footer><el-button @click="applicationDialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="reviewApplication">确认提交</el-button></template></el-dialog>
+    <el-dialog v-model="applicationDialog" :title="applicationAction==='assessment'?'资料审核与考核安排':applicationAction==='approved'?'录入专项考核结果':'申请不通过'" width="500px">
+      <p class="dialog-description">{{selectedApplication?.name}} · {{selectedApplication?serviceLabels[selectedApplication.serviceType]:''}}</p>
+      <el-form v-if="applicationAction!=='assessment'" label-position="top">
+        <el-form-item v-if="applicationAction==='approved'" label="考核成绩（60–100 分）" required>
+          <el-input-number v-model="assessmentScore" :min="0" :max="100" :precision="0"/>
+        </el-form-item>
+        <el-form-item v-else label="未通过原因" required>
+          <el-input v-model="assessmentNote" type="textarea" :rows="4" :maxlength="500" placeholder="请填写具体说明，将同步显示给申请人。"/>
+        </el-form-item>
+      </el-form>
+      <template #footer><el-button @click="applicationDialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="reviewApplication">确认提交</el-button></template>
+    </el-dialog>
     <el-dialog v-model="assignDialog" :title="selectedOrder?.playerId?'改派服务成员':'为订单分配成员'" width="480px"><div class="dialog-order-summary"><span>{{selectedOrder?.gameName}} · {{selectedOrder?.region}}</span><strong>{{selectedOrder?.id}}</strong></div><el-form label-position="top"><el-form-item label="选择成员"><el-select v-model="assignPlayer" placeholder="选择支持该游戏且有空闲容量的成员" class="full-width"><el-option v-for="p in matchingPlayers" :key="p.id" :label="`${p.name} · ${p.subtitle}${playerBusy(p.id)?'（已有未完成订单）':''}`" :value="p.id" :disabled="playerBusy(p.id)"/></el-select></el-form-item><el-form-item :label="selectedOrder?.playerId?'改派原因（必填）':'派单备注（选填）'"><el-input v-model="assignReason" type="textarea" :rows="3" :maxlength="200" placeholder="说明派单或改派原因，记录会显示在订单动态中。"/></el-form-item></el-form><template #footer><el-button @click="assignDialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="submitAssign">确认派单</el-button></template></el-dialog>
     <el-dialog v-model="refundDialog" :title="reviewApprove?'审核退款':'拒绝退款申请'" width="470px"><div class="refund-dialog-amount"><span>申请退款金额</span><strong>¥{{money(selectedOrder?.refundAmount||0)}}</strong><p>{{selectedOrder?.refundReason}}</p></div><el-alert v-if="reviewApprove&&httpMode" title="审批通过后由渠道任务处理；渠道未接入时保持处理中，不会显示退款完成。" type="info" :closable="false" show-icon/><el-form label-position="top"><el-form-item label="审核说明" required><el-input v-model="reviewNote" type="textarea" :rows="3" :maxlength="200" placeholder="请填写至少 2 字的审核依据，下单用户可在订单详情查看。"/></el-form-item></el-form><template #footer><el-button @click="refundDialog=false">返回</el-button><el-button :type="reviewApprove?'primary':'danger'" :loading="busy" @click="submitReview">{{reviewApprove?(httpMode?'确认审批':'确认模拟退款'):'确认拒绝'}}</el-button></template></el-dialog>
     <el-dialog v-model="playerDialog" title="调整平台抽佣" width="420px"><p class="dialog-description">{{selectedPlayer?.name}} · {{selectedPlayer?.subtitle}}</p><el-form label-position="top"><el-form-item label="平台抽佣比例（%）"><el-input-number v-model="editCommission" :min="0" :max="100" :precision="2"/></el-form-item></el-form><el-alert title="默认20%。成员接单或加入协作时锁定比例；多人服务金额先均分，再按每位成员自己的比例抽佣。已接及历史订单不追溯修改。" :closable="false" type="info"/><template #footer><el-button @click="playerDialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="savePlayer">保存抽佣</el-button></template></el-dialog>

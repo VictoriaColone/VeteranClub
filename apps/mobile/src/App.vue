@@ -1,4 +1,17 @@
-<script lang="ts">export default {};</script>
+<script lang="ts">
+import { defineComponent } from 'vue';
+// #ifdef MP-WEIXIN
+import { httpMode, useIdentity } from './store';
+// #endif
+
+export default defineComponent({
+  // #ifdef MP-WEIXIN
+  onShow() {
+    if (httpMode) useIdentity().refreshWechatRefundSession();
+  },
+  // #endif
+});
+</script>
 <style src="../../../shared/theme.css"></style>
 <style lang="scss">
 @use "./styles/press-feedback";

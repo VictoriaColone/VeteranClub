@@ -64,7 +64,6 @@ const miniReceiptAmount = computed(() => {
 const miniChannel = computed(() => channels.value?.find(item => item.channel === 'wechat_virtual'));
 const miniBound = ref<boolean | null>(null);
 const coinCheckout = ref<(WechatCoinCheckout & { attemptId: string }) | null>(null);
-const refundCoins = ref<number | null>(null);
 const rechargeTicket = ref<PaymentAttempt | null>(null);
 const miniNativeOpen = ref(false);
 const exactCoinAmount = computed(() => !!order.value && Number.isSafeInteger(order.value.amount) && order.value.amount > 0 && order.value.amount % 100 === 0);
@@ -139,7 +138,8 @@ function activateButton(event: KeyboardEvent) {
 const sectionTitle = computed(() => {
   if (!order.value || queryError.value) return '订单状态';
   // #ifdef MP-WEIXIN
-  if (order.value.refundStatus === 'processing') return '退款进度';
+  if (order.value.refundStatus === 'pending' || order.value.refundStatus === 'processing'
+    || order.value.refundStatus === 'refunded') return '退款进度';
   // #endif
   if (order.value.status !== 'unpaid') return '支付结果';
   if (isWeixinMiniProgram) return '金币支付';
@@ -155,8 +155,8 @@ const message = computed(() => {
   if (isWeixinMiniProgram) {
     if (queryError.value) return queryError.value;
     if (!order.value) return feedback.value || '正在读取订单状态…';
-    if (order.value.refundStatus === 'processing') return feedback.value || (refundCoins.value
-      ? '退款已审核。请确认将金币退回当前小程序账户。' : '退款处理中，请稍后查询。');
+    if (order.value.refundStatus === 'pending') return '退款申请已提交，等待审核。';
+    if (order.value.refundStatus === 'processing') return '退款已审核，正在原路退回。请稍后查询结果。';
     if (paymentMessage) return paymentMessage;
     if (feedback.value) return feedback.value;
     const attempt = activeAttempt.value;
@@ -362,7 +362,7 @@ async function loadMiniOrder() {
       throw new Error('仅下单账号可以查询订单付款。');
     }
     order.value = value;
-    refundCoins.value = null;
+    if (httpMode && value.refundStatus === 'processing') identity.refreshWechatRefundSession();
     if (httpMode && value.status === 'unpaid') {
       const [availableChannels, attempts] = await Promise.all([api.paymentChannels(), api.paymentAttempts(orderId)]);
       if (!current() || identity.session?.userId !== owner) return;
@@ -376,15 +376,12 @@ async function loadMiniOrder() {
     } else {
       showMiniAttempt(null);
       miniBound.value = null;
-      if (httpMode && value.refundStatus === 'processing' && value.paymentId) {
-        const paid = await api.payment(value.paymentId);
-        if (!current() || identity.session?.userId !== owner) return;
-        if (paid.orderId === value.id && paid.id === value.paymentId && paid.status === 'paid' && paid.channel === 'wechat_virtual') {
-          showMiniAttempt(paid);
-          const coins = paid.virtualRefundCoins;
-          if (typeof coins === 'number' && Number.isSafeInteger(coins) && coins > 0 && coins * 100 === value.refundAmount) {
-            refundCoins.value = coins;
-          }
+      if (httpMode && ['pending', 'processing', 'refunded'].includes(value.refundStatus)
+        && value.paymentId && (coinReceipt.value?.orderId !== value.id || coinReceipt.value.id !== value.paymentId)) {
+        const receipt = await api.payment(value.paymentId).catch(() => null);
+        if (current() && identity.session?.userId === owner && receipt?.orderId === value.id
+          && receipt.id === value.paymentId && receipt.channel === 'wechat_virtual') {
+          coinReceipt.value = { id: receipt.id, orderId: receipt.orderId };
         }
       }
     }
@@ -393,7 +390,6 @@ async function loadMiniOrder() {
     showMiniAttempt(null);
     channels.value = null;
     miniBound.value = null;
-    refundCoins.value = null;
     if (error instanceof ApiError && [401, 403, 404].includes(error.code)) order.value = null;
     queryError.value = errorMessage(error, '订单状态查询失败，请稍后重试。');
   } finally {
@@ -515,28 +511,10 @@ async function debitMiniCoins() {
   });
 }
 
-async function refundMiniCoins() {
-  const coins = refundCoins.value;
-  const paymentId = order.value?.paymentId;
-  if (!coins || !paymentId || order.value?.refundStatus !== 'processing') return;
-  await runMiniAction('正在核对金币退款…', async ({ booking, current }) => {
-    if (!await confirmMiniCoins('确认退回金币', `将审核通过的 ${coins} 金币退回当前小程序账户。`)) {
-      if (current()) feedback.value = '';
-      return;
-    }
-    if (!current()) return;
-    const code = await requestWechatLoginCode();
-    if (!current()) return;
-    const attempt = await api.refundWechatCoins(paymentId, code);
-    if (!current()) return;
-    if (attempt.id !== paymentId || attempt.orderId !== booking.id) throw new Error('退款记录已更新，请重新查询。');
-    feedback.value = '退款结果待确认，请稍后查询。';
-  });
-}
-
 function scheduleMiniRefresh() {
   clearTimeout(timer);
-  const pending = order.value?.refundStatus === 'processing' || (order.value?.status === 'unpaid' && !!activeAttempt.value);
+  const pending = order.value?.refundStatus === 'pending' || order.value?.refundStatus === 'processing'
+    || (order.value?.status === 'unpaid' && !!activeAttempt.value);
   if (!miniVisible || !identity.session || !pending) return;
   timer = setTimeout(async () => {
     await loadMiniOrder();
@@ -731,7 +709,6 @@ watch(() => identity.session?.userId, (owner, previous) => {
   channels.value = null;
   miniBound.value = null;
   coinCheckout.value = null;
-  refundCoins.value = null;
   rechargeTicket.value = null;
   miniNativeOpen.value = false;
   checkAfterRecharge = false;
@@ -796,7 +773,6 @@ watch(() => identity.session?.userId, (owner, previous) => {
             <button v-if="message===loginRequired" hover-class="club-pressed" class="primary full" role="button" tabindex="0" @tap="loginForOrder">登录后返回订单</button>
             <!-- #ifdef MP-WEIXIN -->
             <button v-if="miniNeedsBinding" hover-class="club-pressed" class="primary full" role="button" :disabled="miniActionsDisabled" @tap="bindMiniPaymentAccount">去绑定微信</button>
-            <button v-else-if="refundCoins && !queryError" hover-class="club-pressed" class="primary full" role="button" :disabled="miniActionsDisabled" @tap="refundMiniCoins">退回 {{refundCoins}} 金币</button>
             <button v-else-if="miniCanRetryDebit" hover-class="club-pressed" class="secondary full" role="button" :disabled="miniActionsDisabled" @tap="debitMiniCoins">继续确认付款</button>
             <template v-else-if="miniCanPrepare">
               <button v-if="miniCanRecharge && coinCheckout?.kind==='recharge'" hover-class="club-pressed" class="primary full" role="button" :disabled="miniActionsDisabled" @tap="rechargeMiniCoins">充值 {{coinCheckout.rechargeCoins}} 金币</button>

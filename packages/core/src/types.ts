@@ -1,5 +1,6 @@
 import {clubTime,formatCompactMoney} from './runtime';
 export interface Product { id:string; userId:string|null; playerId:string|null; sellerType?:'club'|'member'; sellerName:string; gameId:string; serviceType:ServiceType; title:string; description:string; price:number; task:string; active:boolean; createdAt:number }
+export type ProductCreate = Pick<Product,'gameId'|'serviceType'|'title'|'price'> & Partial<Pick<Product,'description'|'task'>> & {requestId?:string};
 export type ProductUpdate = Partial<Pick<Product,'title'|'description'|'price'|'task'|'active'>>;
 export const isClubProduct=(product:Product)=>product.sellerType==='club';
 export type ServiceType = 'escort' | 'hourly';

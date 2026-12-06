@@ -210,7 +210,7 @@ flowchart LR
 | `GET /v1/products` | 已登录；`scope` 仅支持 `public`，可省略 | 只返回平台在售商品 |
 | `GET /v1/applications` | 已登录 | 用户看本人、员工看全部申请；返回审核进度和反馈 |
 | `POST /v1/applications` | 用户；`serviceType,gameIds,introduction` | 单次 `gameIds` 只能一个游戏；介绍 10～500 字；同一项目有待审申请或已通过时拒绝重复 |
-| `POST /v1/admin/applications/{id}/review` | 管理员；`status,score?,note` | `assessment/approved/rejected`；说明 2～500 字；通过需先进入考核且成绩 60～100；只授予该游戏该类型；新成员接单需平台管理员在成员管理中开启 |
+| `POST /v1/admin/applications/{id}/review` | 管理员；`status,score?,note?` | 安排考核和考核通过可省略说明；拒绝须提供 2～500 字原因。通过需先进入考核，成绩 60～100，只授予该游戏该类型。新成员接单需平台管理员在成员管理中开启 |
 | `POST /v1/player/availability` | 旧兼容写入口，已禁用 | 已登录调用始终403；用户只可查询，不能自行改变接单状态；管理员使用下行接口 |
 | `PATCH /v1/admin/players/{id}` | 管理员；`commissionBps?,available?,approved?` | 调整成员抽佣（0～10000基点，默认2000）/平台接单启用标志；`approved` 只能传 false，撤销全部入驻项目；不能通过 true 绕过考核 |
 | `GET /v1/player/wallet` | 用户 | 本人报酬总额、待转账/已到账金额、完成订单和收入记录；API 存在，前端无独立钱包底部 tab |
@@ -272,7 +272,7 @@ flowchart LR
 | `/add-assistant` | 负责人；`playerId` | 护航 accepted、非冻结、开始前；副手按游戏与护航入驻、空闲且非买家；最多 8 人含负责人 |
 | `/remove-assistant` | 负责人；`playerId` | 同上，只能移除已加入的副手，不能移除负责人 |
 | `/start` | 负责人；空体 | accepted、非冻结；写 startedAt，变 serving，之后名单不能变动 |
-| `/finish` | 负责人；`note,taskCompleted?` | serving、非冻结；note 2～200；组队服务端计时须达到 quantity×copies 小时；护航需 taskCompleted=true；变 confirming |
+| `/finish` | 负责人；护航提交 `taskCompleted:true`，组队提交空对象 | serving、非冻结；组队服务端计时须达到 quantity×copies 小时；护航确认任务达成；变 confirming。旧客户端可选附带说明。 |
 | `/confirm` | 下单人；空体 | confirming、非冻结；变 completed，释放占单，同事务生成每位成员收入与转账待办；已完成重复确认不重复记账 |
 | `/cancel` | 下单人/管理员/客服；空体 | 仅 unpaid，且没有 creating/pending/unknown 支付尝试；变 cancelled |
 | `/refund` | 下单人/管理员/客服；`amount,reason?` | 已付款、未取消、无已记账份额，售后 none/rejected；金额 1～订单金额分；原因选填，空时“用户申请售后”；进入 pending |
@@ -758,3 +758,10 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 2026-10-25 私有验收报告记录 100 个模拟前台访客，每 30 秒访问 3 个接口，65.05 秒内完成 651 次请求，10.01 QPS，P95 为 111.14 ms，零错误。现有小程序还包含每 5 秒的状态回退查询及页面轮询，100 个前台设备的轮询量估计约 26–46 API QPS，另加用户操作。RDS SQL QPS、单 IP 的网关限流和整站业务 API QPS 分开计算。生产最大持续 QPS 尚未经过混合场景压测。
 - 本地隔离 H2 搭配新版 JAR，首页四个公开读接口在 240 QPS 档位运行 10 秒，2400 次请求全部成功，P95 为 1.72 ms。该测试未经过公网、RDS、已登录订单及真实支付。
 - 09:36（上海时间），新版服务 `20261206-wechat-contact-performance-5b2e176` 已切换公网，Flyway 为 V16。微信手机号授权渠道已启用，短信仍可用。确认服务健康、匿名访问保护及原微信支付渠道和签名回显。Java 21 全量测试 185 项通过、2 项跳过，微信真机授权待实测。
+
+### 2026-12-06 自动处理已审核退款与新增商品
+
+- 审核同意后，金币和普通微信退款均进入服务端退款任务。金币退回原付款微信账户，需满足原单身份、金额与微信会话签名。原付款会话凭据最多保留 24 小时，只加密缓存于当前服务进程，由微信判断实际有效期。凭据缺失、过期或进程重启后，小程序正常恢复时静默补充。通过 `GET/POST /v1/payments/wechat-virtual/refund-session` 检查和恢复，仅接受本人小程序 Bearer 会话。
+- 服务端核对金额与原单一致，并在微信确认成功且返回匹配退款单号后入账。渠道结果不明时保留处理中，并写入已有 `VIRTUAL_REFUND_REVIEW` 任务供财务核对。微信明确允许重试时保持原退款单号和参数。该流程与小程序金币充值现金退款独立。[微信代币支付退款](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/api_cancel_currency_pay)
+- 管理员可通过 `POST /v1/admin/products` 创建平台商品。游戏和服务类型来自目录，单价按整数分传输，新商品须为整元。护航商品必填任务，组队商品不填写任务。服务端默认下架。同一管理员重试同一保存请求返回同一商品，写入一次新增审计。
+- 以上改动沿用 Flyway V16。

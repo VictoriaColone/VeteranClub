@@ -90,7 +90,20 @@ public class OrderService {
             case "add-assistant" -> {Inputs in=new Inputs(body,"playerId");lead(o,a);require(o.serviceType.equals("escort")&&o.status.equals("accepted")&&!frozen(o),409,"仅待开始的护航订单可以添加副手");List<Member> members=db.members(o.id);require(members.size()<8,409,"协作人数已达上限");Profile p=catalog.lockProfile(in.text("playerId",1,48));validMember(o,p);require(members.stream().noneMatch(m->m.playerId.equals(p.id))&&db.busy(p.id)==null,409,"该成员已加入协作或另有未完成订单");db.occupy(p.id,o.id);add(o,p,members.stream().mapToInt(m->m.position).max().orElse(0)+1);event(o,a.name(),"已添加副手",p.name+(o.memberCommission?" · 服务金额均分后按各自比例抽佣":" · 沿用旧订单净报酬均分规则"));}
             case "remove-assistant" -> {Inputs in=new Inputs(body,"playerId");lead(o,a);require(o.serviceType.equals("escort")&&o.status.equals("accepted")&&!frozen(o),409,"当前不可变更协作成员");String pid=in.text("playerId",1,48);require(!pid.equals(o.playerId)&&db.members(o.id).stream().anyMatch(m->m.playerId.equals(pid)),400,"只能移除已加入的副手");db.removeMember(o.id,pid);db.releaseMember(o.id,pid);event(o,a.name(),"已移除副手",null);}
             case "start" -> {new Inputs(body);lead(o,a);require(o.status.equals("accepted")&&!frozen(o),409,"当前无法开始服务");o.status="serving";o.startedAt=clock.millis();event(o,a.name(),"服务已开始",null);}
-            case "finish" -> {Inputs in=new Inputs(body,"note","taskCompleted");lead(o,a);require(o.status.equals("serving")&&!frozen(o),409,"当前无法提交完成");if(o.serviceType.equals("escort")){require(in.bool("taskCompleted"),400,"请确认任务已经达成");o.taskCompleted=true;}else require(o.startedAt!=null&&clock.millis()-o.startedAt>=o.quantity*(long)o.copies*3_600_000L,409,"约定时长尚未完成");o.status="confirming";event(o,a.name(),"服务已结束，等待用户确认",in.text("note",2,200));}
+            case "finish" -> {
+                Inputs in = new Inputs(body,"note","taskCompleted");
+                lead(o,a);
+                require(o.status.equals("serving")&&!frozen(o),409,"当前无法提交完成");
+                if(o.serviceType.equals("escort")){
+                    require(in.bool("taskCompleted"),400,"请确认任务已经达成");
+                    o.taskCompleted = true;
+                }else{
+                    require(o.startedAt!=null&&clock.millis()-o.startedAt>=o.quantity*(long)o.copies*3_600_000L,409,"约定时长尚未完成");
+                }
+                String legacyNote = in.optional("note",200);
+                o.status = "confirming";
+                event(o,a.name(),"服务已结束，等待用户确认",legacyNote.isEmpty()?null:legacyNote);
+            }
             case "confirm" -> {
                 new Inputs(body);owner(o,a);if(o.status.equals("completed"))return views.view(o,a);
                 require(o.status.equals("confirming")&&!frozen(o),409,"当前无法确认完成");
@@ -120,13 +133,8 @@ public class OrderService {
             case "review-refund" -> {Inputs in=new Inputs(body,"approve","note");a.roles("admin","finance");require(o.refundStatus.equals("pending"),409,"该退款已经处理");Refund r=payments.lockRefund(o.refundId);require(r!=null,409,"退款记录缺失");r.reviewNote=in.text("note",2,500);r.reviewedAt=clock.millis();o.refundReviewNote=r.reviewNote;
                 if(in.bool("approve")){
                     r.status="processing";o.refundStatus="processing";
-                    var payment=payments.payment(r.paymentId);
-                    if (payment!=null && cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)) {
-                        event(o,a.name(),"退款审核通过，等待用户授权退还金币",r.reviewNote);
-                    } else {
-                        tasks.enqueue("REFUND",r.id,clock.millis());
-                        event(o,a.name(),"退款审核通过，等待渠道处理",r.reviewNote);
-                    }
+                    tasks.enqueue("REFUND",r.id,clock.millis());
+                    event(o,a.name(),"退款审核通过，等待渠道处理",r.reviewNote);
                 }else{r.status="rejected";o.refundStatus="rejected";ledger.credit(o);event(o,a.name(),"退款申请未通过",r.reviewNote);}payments.updateRefund(r);}
             default -> throw new ApiException(404,"接口不存在");
         }
