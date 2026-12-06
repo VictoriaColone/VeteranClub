@@ -41,9 +41,11 @@ VITE_API_MODE=mock WEIXIN_APPID= npm run build:mp-weixin
 将 `https://www.veteranclub.icu` 加入微信小程序「request 合法域名」，保持 `urlCheck=true`。小程序 AppID 为 `wxf997d50cf839e66d`。在仓库根目录构建并打开同一个项目：
 
 ~~~bash
-VITE_API_MODE=http VITE_API_BASE_URL=https://www.veteranclub.icu/api npm run build:mp-weixin
+npm run build:mp-weixin:public
 /Applications/wechatwebdevtools.app/Contents/MacOS/cli open --project "$PWD/apps/mobile/dist/build/mp-weixin"
 ~~~
+
+上传开发版或生成公网预览码前使用此构建命令。构建会核对已打包的 HTTPS API 地址和小程序 AppID。
 
 本地构建中的工程名、页面标题和分享文案使用「君茂竞技」。微信公众平台登记的小程序名称由该平台独立管理。继续使用现有 AppID 和微信开发者工具项目。
 

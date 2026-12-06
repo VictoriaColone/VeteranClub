@@ -33,6 +33,14 @@ for(const json of all.filter(p=>p.endsWith('.json'))){
   }
 }
 const js=all.filter(p=>p.endsWith('.js')).map(p=>readFileSync(p,'utf8')).join('\n');
+if(process.argv.includes('--check-api')){
+  const apiBase=process.env.VITE_API_BASE_URL;
+  assert.equal(process.env.VITE_API_MODE,'http','公网预览须使用 HTTP 模式');
+  assert.notEqual(project.appid,'touristappid','公网预览须使用项目 AppID');
+  const transport=readFileSync(path.join(root,'services/transport.js'),'utf8');
+  assert.ok(apiBase?.startsWith('https://')&&transport.includes(JSON.stringify(apiBase)),'产物未接入指定的公网 API');
+  console.log('小程序公网 API 地址校验通过。');
+}
 assert.ok(!/new (?:URL|Intl\.DateTimeFormat)\(/.test(js),'模拟服务不能依赖浏览器 URL / Intl');
 assert.ok(!/\.\.\/\.\.\/node-modules/.test(js),'不允许残留工作区外部组件路径');
 const paymentPage=readFileSync(path.join(root,'pages/account/wechat-pay.js'),'utf8');
