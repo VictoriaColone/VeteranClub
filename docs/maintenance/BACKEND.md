@@ -273,7 +273,7 @@ flowchart LR
 | `/remove-assistant` | 负责人；`playerId` | 同上，只能移除已加入的副手，不能移除负责人 |
 | `/start` | 负责人；空体 | accepted、非冻结；写 startedAt，变 serving，之后名单不能变动 |
 | `/finish` | 负责人；护航提交 `taskCompleted:true`，组队提交空对象 | serving、非冻结；组队服务端计时须达到 quantity×copies 小时；护航确认任务达成；变 confirming。旧客户端可选附带说明。 |
-| `/confirm` | 下单人；空体 | confirming、非冻结；变 completed，释放占单，同事务生成每位成员收入与转账待办；已完成重复确认不重复记账 |
+| `/confirm` | 下单人；空对象 | 待确认且未被售后冻结时确认。与到期自动确认共用事务，释放占单并记入每位成员的钱包。同一订单只记账一次。 |
 | `/cancel` | 下单人/管理员/客服；空体 | 仅 unpaid，且没有 creating/pending/unknown 支付尝试；变 cancelled |
 | `/refund` | 下单人/管理员/客服；`amount,reason?` | 已付款、未取消、无已记账份额，售后 none/rejected；金额 1～订单金额分；原因选填，空时“用户申请售后”；进入 pending |
 | `/review-refund` | 管理员/财务；`approve,note` | 仅 pending；说明 2～500；同意进入 processing 并排退款任务；拒绝变 rejected |
@@ -291,7 +291,7 @@ stateDiagram-v2
   waiting --> accepted: 抢单 / 接受邀请 / 派单
   accepted --> serving: 负责人开始
   serving --> confirming: 提交完成
-  confirming --> completed: 买家确认并记账
+  confirming --> completed: 买家确认或满一小时自动确认并记账
 ```
 
 售后单独为 `none → pending → processing → refunded`，或 `pending → rejected`。pending/processing 冻结接单、开始、提交、确认和记账。渠道确认全额退款变 cancelled 并释放容量；部分退款保留履约状态，按原费率重算预计收入。已有收入记账后禁止新退款，尚无结算冲账流程。
@@ -765,3 +765,10 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 服务端核对金额与原单一致，并在微信确认成功且返回匹配退款单号后入账。渠道结果不明时保留处理中，并写入已有 `VIRTUAL_REFUND_REVIEW` 任务供财务核对。微信明确允许重试时保持原退款单号和参数。该流程与小程序金币充值现金退款独立。[微信代币支付退款](https://developers.weixin.qq.com/miniprogram/dev/server/API/VirtualPayment/api_cancel_currency_pay)
 - 管理员可通过 `POST /v1/admin/products` 创建平台商品。游戏和服务类型来自目录，单价按整数分传输，新商品须为整元。护航商品必填任务，组队商品不填写任务。服务端默认下架。同一管理员重试同一保存请求返回同一商品，写入一次新增审计。
 - 10:06（上海时间），生产切换至 `20261206-refund-products-630dcb5`，沿用 Flyway V16。Java 21 测试 190 项通过、2 项跳过。公网核对服务与渠道状态、新接口的匿名访问保护及微信签名回显。本次退款验收使用模拟渠道。
+
+### 2026-12-06 一小时自动确认与钱包入账
+
+- 提交服务完成时写入订单事件，并在同一事务创建 `AUTO_CONFIRM_ORDER` 任务，到期时间为提交时间加 1 小时。订单响应在待确认时提供 `autoConfirmAt`。旧待确认订单从已有完成事件恢复，缺少事件的历史订单不自动确认。待审核售后、退款处理中暂停，解冻后按原截止时间恢复。
+- 手动和自动确认均锁定订单行，在同一事务更新完成状态、释放占单并记账。统一使用原订单的成员与费率快照。售后冻结及已确认退款仍按原规则调整收益。
+- 钱包返回的 `balance` 是 `pending + available`，表示已入账的人民币余额。钱包查询的锁定提现金额和已付款金额有独立字段。小程序金币付款的成员报酬记为 `virtualPending`，待渠道对账时不可提现。本次生产排查核实已完成的一笔小程序订单已记入成员钱包，金额为 4.00 元，资金模式为待渠道对账。当前系统尚未接入虚拟支付结算流水与护航收入的自动对账解锁。
+- 沿用 Flyway V16，无需数据迁移。

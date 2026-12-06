@@ -51,6 +51,8 @@ public class OrderViews {
         result.values().removeIf(Objects::isNull);
         result.remove("contactPhoneEnc");result.remove("contactWechatEnc");
         result.put("team",team);result.put("timeline",timeline);
+        if("confirming".equals(o.status))timeline.stream().filter(e->OrderMapper.COMPLETION_SUBMITTED_EVENT.equals(e.label))
+            .mapToLong(e->e.at).max().ifPresent(submitted->result.put("autoConfirmAt",submitted+OrderService.AUTO_CONFIRM_DELAY_MS));
         if(o.settlementId!=null)result.put("settlementStatus",fullyPaid?"paid":"credited");
         if(receiver!=null&&estimateFor(o,actor)&&(o.preferredPlayerId==null||o.preferredPlayerId.equals(receiver.id))){
             result.put("estimatedCommissionBps",receiver.commissionBps);

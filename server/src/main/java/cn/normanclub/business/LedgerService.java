@@ -25,8 +25,17 @@ public class LedgerService {
         wallets.credit(o,newlyCredited);
     }
     public Map<String,Object> wallet(Actor actor){
-        actor.user();List<Income> incomes=db.incomes(actor.playerId());List<Order> list=orders.list(false,false,actor.id(),actor.playerId(),null,null,"completed",null,null).stream().filter(o->orders.members(o.id).stream().anyMatch(m->m.playerId.equals(actor.playerId()))).toList();
-        WalletTotals totals=db.totals(actor.playerId());long total=totals.total,paid=totals.paid;
-        return map("total",total,"pending",total-paid,"settled",paid,"available",0L,"orders",list.stream().map(views::view).toList(),"settlements",incomes.stream().map(OrderViews::income).toList());
+        actor.user();
+        String playerId=actor.playerId();
+        if(playerId==null)return map("total",0L,"pending",0L,"settled",0L,"available",0L,"orders",List.of(),"settlements",List.of());
+        List<Income> incomes=db.memberIncomes(playerId);
+        List<Order> list=orders.list(false,false,actor.id(),playerId,null,null,"completed",null,null).stream().filter(o->orders.members(o.id).stream().anyMatch(m->m.playerId.equals(playerId))).toList();
+        WalletTotals totals=db.totals(playerId);long total=totals.total,paid=totals.paid;
+        return map("total",total,"pending",total-paid,"settled",paid,"available",0L,"orders",list.stream().map(views::view).toList(),"settlements",incomes.stream().map(LedgerService::memberIncome).toList());
+    }
+    private static Map<String,Object> memberIncome(Income income){
+        var result=OrderViews.income(income);
+        if(income.fundMode!=null)result.put("fundMode",income.fundMode);
+        return result;
     }
 }

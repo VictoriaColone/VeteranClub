@@ -20,6 +20,7 @@ public class TaskRunner {
             boolean done=true;
             switch(t.type){
                 case "CLOSE_ORDER" -> done=orders.closeExpired(t.aggregateId);
+                case "AUTO_CONFIRM_ORDER" -> done=orders.autoConfirm(t.aggregateId);
                 case "PAYMENT_CREATE" -> {if(!payments.configuredFor(payments.payment(t.aggregateId))){tasks.blocked(t);return;}payments.prepare(t.aggregateId);}
                 case "PAYMENT_QUERY" -> {if(!payments.configuredFor(payments.payment(t.aggregateId))){tasks.blocked(t);return;}done=payments.query(t.aggregateId);}
                 case "REFUND" -> {Refund r=payments.refund(t.aggregateId);if(r!=null&&!payments.configuredFor(payments.payment(r.paymentId))){tasks.blocked(t);return;}done=payments.processRefund(t.aggregateId);}
@@ -31,6 +32,11 @@ public class TaskRunner {
             else tasks.awaitingChannel(t); // A processing refund or an unpaid order waiting for confirmed closure.
         }catch(Exception ex){tasks.retry(t,"处理未完成，请检查渠道与任务状态");}
     }
-    @Scheduled(fixedDelay=60000) public void recover(){if(!config.jobsEnabled)return;for(Order o:orderDb.expired(clock.millis()))tasks.enqueue("CLOSE_ORDER",o.id,clock.millis());}
+    @Scheduled(fixedDelay=60000) public void recover(){
+        if(!config.jobsEnabled)return;
+        long now=clock.millis();
+        for(Order o:orderDb.expired(now))tasks.enqueue("CLOSE_ORDER",o.id,now);
+        for(String id:orderDb.dueAutoConfirmations(now-OrderService.AUTO_CONFIRM_DELAY_MS))tasks.ensureDueAutoConfirmation(id,now);
+    }
     @Scheduled(fixedDelay=3_600_000) public void clean(){if(!config.jobsEnabled)return;long now=clock.millis();auth.purgeSessions(now);auth.purgeSms(now-86_400_000);auth.purgeChallenges(now-86_400_000);security.purge(now-86_400_000);}
 }

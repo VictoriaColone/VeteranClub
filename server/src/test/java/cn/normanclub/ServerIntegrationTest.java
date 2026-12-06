@@ -901,6 +901,95 @@ class ServerIntegrationTest {
         User buyer=user(),lead=qualified("escort");Order o=create(buyer,"escort",101);paid(buyer,o);orders.act(lead.actor,o.id,"accept",Map.of());orders.act(lead.actor,o.id,"start",Map.of());orders.act(lead.actor,o.id,"finish",map("taskCompleted",true,"note","等待用户验收"));orders.act(buyer.actor,o.id,"refund",map("amount",50,"reason","申请退还未达成的部分"));assertThrows(ApiException.class,()->orders.act(buyer.actor,o.id,"confirm",Map.of()));
         orders.act(operator,o.id,"review-refund",map("approve",true,"note","核实后批准部分退款"));assertEquals("processing",orderDb.order(o.id).refundStatus);assertNull(ledgerDb.income(o.id,lead.actor.playerId()));payments.processRefund(orderDb.order(o.id).refundId);orders.act(buyer.actor,o.id,"confirm",Map.of());assertEquals(40,ledgerDb.income(o.id,lead.actor.playerId()).amount);assertThrows(ApiException.class,()->orders.act(buyer.actor,o.id,"refund",map("amount",1,"reason","再次申请退款测试")));
     }
+    @Test void automaticConfirmationAtDeadlineCompetesWithManualAndCreditsEachAllocationOnce()throws Exception{
+        User buyer=user(),lead=qualified("escort"),assistant=qualified("escort");
+        catalog.updateProfile(operator,assistant.actor.playerId(),map("commissionBps",10_000));
+        Order order=create(buyer,"escort",100);
+        paid(buyer,order);
+        orders.act(lead.actor,order.id,"accept",Map.of());
+        orders.act(lead.actor,order.id,"add-assistant",map("playerId",assistant.actor.playerId()));
+        orders.act(lead.actor,order.id,"start",Map.of());
+        long due=clock.millis()+OrderService.AUTO_CONFIRM_DELAY_MS;
+        assertEquals(due,orders.act(lead.actor,order.id,"finish",map("taskCompleted",true)).get("autoConfirmAt"));
+        assertEquals(due,jdbc.queryForObject("SELECT run_at FROM background_task WHERE type='AUTO_CONFIRM_ORDER' AND aggregate_id=?",Long.class,order.id));
+        clock.advance(OrderService.AUTO_CONFIRM_DELAY_MS-1);
+        assertFalse(orders.autoConfirm(order.id));
+        assertEquals("confirming",orderDb.order(order.id).status);
+        assertNull(ledgerDb.income(order.id,lead.actor.playerId()));
+        clock.advance(1);
+        var start=new CountDownLatch(1);
+        try(var workers=Executors.newFixedThreadPool(2)){
+            var automatic=workers.submit(()->{start.await();return orders.autoConfirm(order.id);});
+            var manual=workers.submit(()->{start.await();return orders.act(buyer.actor,order.id,"confirm",Map.of());});
+            start.countDown();
+            assertTrue(automatic.get(10,TimeUnit.SECONDS));
+            assertEquals("completed",manual.get(10,TimeUnit.SECONDS).get("status"));
+        }
+        var completed=orderDb.order(order.id);
+        assertEquals(due,completed.finishedAt);
+        assertEquals(40,ledgerDb.income(order.id,lead.actor.playerId()).amount);
+        var zero=ledgerDb.income(order.id,assistant.actor.playerId());
+        assertEquals(0,zero.amount);
+        assertEquals("paid",zero.status);
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM income_entry WHERE order_id=?",Integer.class,order.id));
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM wallet_income WHERE order_id=?",Integer.class,order.id));
+        assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM order_member WHERE order_id=? AND settlement_id IS NOT NULL",Integer.class,order.id));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM busy_slot WHERE order_id=?",Integer.class,order.id));
+        assertFalse(orders.get(buyer.actor,order.id).containsKey("autoConfirmAt"));
+    }
+    @Test void automaticConfirmationRecoversLegacySubmissionAndResumesAfterVerifiedPartialRefund(){
+        User buyer=user(),lead=qualified("hourly");Order order=create(buyer,"hourly",0);
+        paid(buyer,order);
+        orders.act(lead.actor,order.id,"accept",Map.of());
+        orders.act(lead.actor,order.id,"start",Map.of());
+        clock.advance(3_600_000L);
+        var submitted=orders.act(lead.actor,order.id,"finish",Map.of());
+        jdbc.update("DELETE FROM background_task WHERE type='AUTO_CONFIRM_ORDER' AND aggregate_id=?",order.id);
+        clock.advance(OrderService.AUTO_CONFIRM_DELAY_MS);
+        assertTrue(orderDb.dueAutoConfirmations(clock.millis()-OrderService.AUTO_CONFIRM_DELAY_MS).contains(order.id));
+        tasks.ensureDueAutoConfirmation(order.id,clock.millis());
+        orders.act(buyer.actor,order.id,"refund",map("amount",1000,"reason","等待平台部分退款"));
+        var job=new Rows.Task();
+        job.id=jdbc.queryForObject("SELECT id FROM background_task WHERE type='AUTO_CONFIRM_ORDER' AND aggregate_id=?",String.class,order.id);
+        job.type="AUTO_CONFIRM_ORDER";job.aggregateId=order.id;
+        runner.execute(job);
+        assertEquals("done",jdbc.queryForObject("SELECT state FROM background_task WHERE id=?",String.class,job.id));
+        assertFalse(orderDb.dueAutoConfirmations(clock.millis()-OrderService.AUTO_CONFIRM_DELAY_MS).contains(order.id));
+        orders.act(operator,order.id,"review-refund",map("approve",true,"note","同意部分退款"));
+        assertFalse(orderDb.dueAutoConfirmations(clock.millis()-OrderService.AUTO_CONFIRM_DELAY_MS).contains(order.id));
+        assertEquals(submitted.get("autoConfirmAt"),orders.get(buyer.actor,order.id).get("autoConfirmAt"));
+        assertNull(ledgerDb.income(order.id,lead.actor.playerId()));
+        assertTrue(payments.processRefund(orderDb.order(order.id).refundId));
+        assertTrue(orderDb.dueAutoConfirmations(clock.millis()-OrderService.AUTO_CONFIRM_DELAY_MS).contains(order.id));
+        tasks.ensureDueAutoConfirmation(order.id,clock.millis());
+        assertEquals("pending",jdbc.queryForObject("SELECT state FROM background_task WHERE id=?",String.class,job.id));
+        runner.execute(job);
+        assertEquals("completed",orderDb.order(order.id).status);
+        assertEquals(4640,ledgerDb.income(order.id,lead.actor.playerId()).amount);
+        assertTrue(orderDb.events(order.id).stream().anyMatch(e->"超时自动确认完成".equals(e.label)));
+    }
+    @Test void automaticConfirmationDoesNotGuessMissingSubmissionTimeAndRecoversRejectedRefund(){
+        User buyer=user(),lead=qualified("escort");Order order=create(buyer,"escort",100);
+        paid(buyer,order);
+        orders.act(lead.actor,order.id,"accept",Map.of());
+        orders.act(lead.actor,order.id,"start",Map.of());
+        orders.act(lead.actor,order.id,"finish",map("taskCompleted",true));
+        Long submittedAt=orderDb.completionSubmittedAt(order.id);
+        jdbc.update("DELETE FROM order_event WHERE order_id=? AND label=?",order.id,OrderMapper.COMPLETION_SUBMITTED_EVENT);
+        clock.advance(OrderService.AUTO_CONFIRM_DELAY_MS);
+        assertTrue(orders.autoConfirm(order.id));
+        assertEquals("confirming",orderDb.order(order.id).status);
+        assertFalse(orders.get(buyer.actor,order.id).containsKey("autoConfirmAt"));
+        jdbc.update("INSERT INTO order_event(id,order_id,at,actor,label) VALUES(?,?,?,?,?)",
+            unique(),order.id,submittedAt,lead.actor.name(),OrderMapper.COMPLETION_SUBMITTED_EVENT);
+        orders.act(buyer.actor,order.id,"refund",map("amount",100,"reason","退款处理时暂停确认"));
+        assertTrue(orders.autoConfirm(order.id));
+        assertNull(ledgerDb.income(order.id,lead.actor.playerId()));
+        orders.act(operator,order.id,"review-refund",map("approve",false,"note","退款未通过"));
+        assertTrue(orders.autoConfirm(order.id));
+        assertEquals("completed",orderDb.order(order.id).status);
+        assertEquals(80,ledgerDb.income(order.id,lead.actor.playerId()).amount);
+    }
     @Test void hourlyOrdersUseServerTimeAndRealServerHasNoDemoElapsedEndpoint(){
         User member=qualified("hourly"),buyer=user();Order o=create(buyer,"hourly",0);paid(buyer,o);orders.act(member.actor,o.id,"accept",Map.of());orders.act(member.actor,o.id,"start",Map.of());assertThrows(ApiException.class,()->orders.act(member.actor,o.id,"finish",map("note","时长尚未走满")));assertThrows(ApiException.class,()->orders.act(member.actor,o.id,"demo-elapse",Map.of()));clock.advance(3_600_000);orders.act(member.actor,o.id,"finish",Map.of());assertEquals("confirming",orderDb.order(o.id).status);
     }
@@ -930,6 +1019,11 @@ class ServerIntegrationTest {
         orders.act(member.actor,order.id,"finish",map("taskCompleted",true,"note","小程序订单已履约"));
         orders.act(buyer.actor,order.id,"confirm",Map.of());
         assertEquals(80,ledgerDb.income(order.id,member.actor.playerId()).amount);
+        var credited=wallets.summary(member.actor);
+        assertEquals(80L,credited.get("virtualPending"));
+        assertEquals(0L,credited.get("balance"));
+        assertEquals(0L,credited.get("pending"));
+        assertEquals("virtual_pending",memberSettlement(member.actor).get("fundMode"));
         clock.advance(172_800_000L);
         var wallet=wallets.summary(member.actor);
         assertEquals(80L,wallet.get("virtualPending"));
@@ -1157,12 +1251,27 @@ class ServerIntegrationTest {
     long available(User member){return ((Number)wallets.summary(member.actor).get("available")).longValue();}
     String withdrawal(User member,int amount,String key){return (String)wallets.withdraw(member.actor,map("amount",amount,"password",PASSWORD),key).get("id");}
     Map<String,Object> review(String note){return map("note",note,"password",PASSWORD);}
-    @Test void walletCreditsRealAndSimulationSeparatelyAndNeverBackfillsLegacy(){
-        var demo=completedWallet(false,10000);var summary=wallets.summary(demo.member.actor);assertEquals(8000L,summary.get("simulation"));assertEquals(0L,summary.get("total"));clock.advance(86400001);assertEquals(0,available(demo.member));bind(demo.member);
+    Map<?,?> memberSettlement(Actor actor){return (Map<?,?>)((List<?>)ledger.wallet(actor).get("settlements")).getFirst();}
+    @Test void walletCreditsRealAndSimulationSeparatelyAndNeverBackfillsLegacy() throws Exception {
+        var demo=completedWallet(false,10000);var summary=wallets.summary(demo.member.actor);
+        assertEquals(8000L,summary.get("simulation"));assertEquals(0L,summary.get("total"));assertEquals(0L,summary.get("balance"));
+        assertEquals("simulation",memberSettlement(demo.member.actor).get("fundMode"));
+        clock.advance(86400001);assertEquals(0,available(demo.member));bind(demo.member);
         assertEquals(409,assertThrows(ApiException.class,()->withdrawal(demo.member,100,unique())).status);
-        var real=completedWallet(true,10000);assertEquals(8000L,wallets.summary(real.member.actor).get("pending"));assertEquals(0,available(real.member));clock.advance(86400001);assertEquals(8000,available(real.member));
+        var real=completedWallet(true,10000);
+        var result=request("GET","/v1/wallet",null,Map.of("Cookie","norman-user-session="+real.member.token,"X-Session-Audience","user"));
+        assertEquals(200,result.statusCode());
+        var credited=data(result);
+        assertEquals(8000L,credited.path("balance").asLong());assertEquals(8000L,credited.path("pending").asLong());assertEquals(0,credited.path("available").asLong());
+        assertEquals("real",memberSettlement(real.member.actor).get("fundMode"));
+        var withoutProfile=new Actor(real.member.actor.id(),real.member.actor.name(),"user",null,"","user",false);
+        var empty=ledger.wallet(withoutProfile);
+        assertEquals(0L,empty.get("total"));assertEquals(List.of(),empty.get("settlements"));
+        clock.advance(86400001);assertEquals(8000,available(real.member));
+        assertEquals(8000L,wallets.summary(real.member.actor).get("balance"));
         String income=ledgerDb.income(real.order.id,real.member.actor.playerId()).id;jdbc.update("DELETE FROM wallet_entry WHERE reference_id=?",income);jdbc.update("DELETE FROM wallet_income WHERE income_id=?",income);
         new TransactionTemplate(transactions).executeWithoutResult(t->ledger.credit(orderDb.lock(real.order.id)));assertEquals(0,available(real.member));assertNull(walletDb.income(income));
+        assertFalse(memberSettlement(real.member.actor).containsKey("fundMode"));
     }
     @Test void bankBindingIsEncryptedReauthenticatedAndNotShownToOtherUsers()throws Exception{
         var f=completedWallet(true,10000);String pid=f.member.actor.playerId();assertFalse(cn.normanclub.wallet.WalletService.bankNumber("0".repeat(16)));assertFalse(cn.normanclub.wallet.WalletService.bankNumber("4111111111111112"));
@@ -1262,6 +1371,7 @@ class ServerIntegrationTest {
     }
     @Test void withdrawalIsAtomicIdempotentAndCancelRestoresExactlyOnce(){
         var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String key=unique(),id=withdrawal(f.member,5000,key);assertEquals(id,withdrawal(f.member,5000,key));assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
+        assertEquals(3000L,wallets.summary(f.member.actor).get("balance"));
         assertEquals(409,assertThrows(ApiException.class,()->withdrawal(f.member,6000,key)).status);assertEquals(409,assertThrows(ApiException.class,()->bind(f.member)).status);assertEquals(403,assertThrows(ApiException.class,()->wallets.cancel(f.buyer.actor,id)).status);
         wallets.cancel(f.member.actor,id);assertEquals(8000,available(f.member));assertThrows(ApiException.class,()->wallets.cancel(f.member.actor,id));assertEquals(8000,available(f.member));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE reference_id=?",Integer.class,id));
     }
@@ -1283,10 +1393,12 @@ class ServerIntegrationTest {
         var f=completedWallet(true,10000);bind(f.member);clock.advance(86400001);String id=withdrawal(f.member,1000,unique());
         assertEquals(409,assertThrows(ApiException.class,()->orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"))).status);wallets.cancel(f.member.actor,id);
         orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"));assertEquals(0,available(f.member));assertThrows(ApiException.class,()->withdrawal(f.member,100,unique()));
+        assertEquals(8000L,wallets.summary(f.member.actor).get("pending"));assertEquals(8000L,wallets.summary(f.member.actor).get("balance"));
         orders.act(operator,f.order.id,"review-refund",map("approve",false,"note","核实服务无需退款"));assertEquals(8000,available(f.member));
         orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","再次核实后部分退款"));orders.act(operator,f.order.id,"review-refund",map("approve",true,"note","核实部分退款通过"));
         // Only the isolated gateway fixture processes this test refund.
         jdbc.update("UPDATE payment_attempt SET channel='test' WHERE id=?",f.payment.id);assertTrue(payments.processRefund(orderDb.order(f.order.id).refundId));assertEquals(7200,available(f.member));assertEquals(7200,ledgerDb.income(f.order.id,f.member.actor.playerId()).amount);
+        assertEquals(7200L,wallets.summary(f.member.actor).get("balance"));
     }
 
     @Test void unavailableWeChatQueryKeepsReconcilingWithoutMarkingPaymentFailed() {

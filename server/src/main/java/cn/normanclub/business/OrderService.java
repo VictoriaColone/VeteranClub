@@ -15,6 +15,7 @@ import static cn.normanclub.common.ApiException.require;
 
 @Service
 public class OrderService {
+    public static final long AUTO_CONFIRM_DELAY_MS = 3_600_000L;
     private final Crypto crypto;private final PublicOrderPool pool;private final OrderMapper db;private final CatalogMapper catalog;private final CatalogService services;private final AuthMapper users;
     private final LedgerMapper payments;private final LedgerService ledger;private final AuditService audit;private final OrderViews views;private final Clock clock;private final TaskService tasks;
     private final cn.normanclub.wallet.WalletService wallets;private final UserIdentityService identities;private final WechatLoginService wechat;
@@ -102,17 +103,13 @@ public class OrderService {
                 }
                 String legacyNote = in.optional("note",200);
                 o.status = "confirming";
-                event(o,a.name(),"服务已结束，等待用户确认",legacyNote.isEmpty()?null:legacyNote);
+                long submittedAt=event(o,a.name(),OrderMapper.COMPLETION_SUBMITTED_EVENT,legacyNote.isEmpty()?null:legacyNote);
+                tasks.enqueue("AUTO_CONFIRM_ORDER",o.id,submittedAt+AUTO_CONFIRM_DELAY_MS);
             }
             case "confirm" -> {
                 new Inputs(body);owner(o,a);if(o.status.equals("completed"))return views.view(o,a);
                 require(o.status.equals("confirming")&&!frozen(o),409,"当前无法确认完成");
-                o.status="completed";o.finishedAt=clock.millis();db.release(o.id);ledger.credit(o);
-                Payment payment=payments.payment(o.paymentId);
-                String note=payment!=null&&cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel)
-                    ? "成员报酬已记入钱包，等待小程序支付对账"
-                    : "系统已计算成员报酬并记入钱包，结算等待结束后可申请提现";
-                event(o,a.name(),"用户确认完成",note);
+                complete(o,a.name(),"用户确认完成");
             }
             case "cancel" -> {new Inputs(body);if(!Set.of("admin","customer_service").contains(a.role()))owner(o,a);require(o.status.equals("unpaid"),409,"已付款订单请申请售后退款");require(payments.payments(o.id).stream().noneMatch(p->Set.of("creating","pending","unknown").contains(p.status)
                 && !(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(p.channel) && "pending".equals(p.status))),409,"支付结果待确认，请稍后再试");o.status="cancelled";event(o,a.name(),"订单已取消",null);}
@@ -139,8 +136,32 @@ public class OrderService {
             default -> throw new ApiException(404,"接口不存在");
         }
         if(Set.of("refund","review-refund").contains(action))wallets.refundState(o,db);
+        persistAction(o,a.name(),action);
+        return views.view(db.order(o.id),a);
+    }
+    private void persistAction(Order o,String actor,String action){
         if(o.memberCommission&&!db.members(o.id).isEmpty())o.earnings=CommissionAmounts.total(o,db.members(o.id));
-        require(db.update(o)==1,409,"订单已更新，请刷新后重试");pool.changed();services.statusChanged();audit.record(a.name(),"订单操作："+action,o.id,"状态："+o.status+"；售后："+o.refundStatus);return views.view(db.order(o.id),a);
+        require(db.update(o)==1,409,"订单已更新，请刷新后重试");pool.changed();services.statusChanged();audit.record(actor,"订单操作："+action,o.id,"状态："+o.status+"；售后："+o.refundStatus);
+    }
+    private void complete(Order order,String actor,String label){
+        order.status="completed";order.finishedAt=clock.millis();db.release(order.id);ledger.credit(order);
+        String note=switch(cn.normanclub.wallet.WalletService.incomeFundMode(payments.payment(order.paymentId))){
+            case "virtual_pending" -> "成员报酬已记入钱包，等待小程序支付对账";
+            case "real" -> "成员报酬已记入钱包，结算等待期结束后可申请提现";
+            default -> "模拟报酬已记账，仅供验收";
+        };
+        event(order,actor,label,note);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public boolean autoConfirm(String id){
+        Order order=db.lock(id);
+        if(order==null||!"confirming".equals(order.status)||order.paidAt==null||frozen(order))return true;
+        Long submittedAt=db.completionSubmittedAt(id);
+        if(submittedAt==null)return true;
+        if(clock.millis()-submittedAt<AUTO_CONFIRM_DELAY_MS)return false;
+        complete(order,"系统","超时自动确认完成");
+        persistAction(order,"系统","auto-confirm");
+        return true;
     }
     private boolean frozen(Order o){return Set.of("pending","processing").contains(o.refundStatus);}
     private void owner(Order o,Actor a){a.user();require(o.bossId.equals(a.id()),403,"只能操作自己下单的订单");}
@@ -150,7 +171,7 @@ public class OrderService {
         require(catalog.activeAccount(p.userId)>0&&!p.userId.equals(o.bossId)&&services.qualified(p,o.serviceType,o.gameId),403,"当前账号不可用、资格不匹配或为下单用户本人");
     }
     private void add(Order o,Profile p,int position){Member m=new Member();m.orderId=o.id;m.playerId=p.id;m.name=p.name;m.position=position;m.commissionBps=o.memberCommission?p.commissionBps:null;db.addMember(m);}
-    public void event(Order o,String actor,String label,String note){Event e=new Event();e.id=Crypto.id("ev_");e.orderId=o.id;e.at=clock.millis();e.actor=actor;e.label=label;e.note=note;db.event(e);}
+    public long event(Order o,String actor,String label,String note){Event e=new Event();e.id=Crypto.id("ev_");e.orderId=o.id;e.at=clock.millis();e.actor=actor;e.label=label;e.note=note;db.event(e);return e.at;}
     @Transactional public Map<String,Object> grab(Actor a,Map<String,Object> body){
         a.user();Inputs in=new Inputs(body,"serviceType","gameId");String type=CatalogService.type(in.text("serviceType",1,12)),game=in.optional("gameId",24);if(!game.isEmpty())CatalogService.game(game);
         Profile p=catalog.profile(a.playerId());require(p!=null&&p.available&&p.approved&&db.busy(p.id)==null,409,"请确认已入驻、平台已允许接单且当前无未完成服务");

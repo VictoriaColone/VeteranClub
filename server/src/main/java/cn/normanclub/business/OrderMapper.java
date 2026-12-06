@@ -6,6 +6,7 @@ import cn.normanclub.business.Rows.*;
 
 @Mapper
 public interface OrderMapper {
+    String COMPLETION_SUBMITTED_EVENT = "服务已结束，等待用户确认";
     String PUBLIC_POOL_FILTER = "status='waiting' AND paid_at IS NOT NULL AND preferred_player_id IS NULL "
         + "AND player_id IS NULL AND refund_status NOT IN ('pending','processing')";
     @Select("SELECT * FROM club_order WHERE " + PUBLIC_POOL_FILTER + " ORDER BY created_at,id")
@@ -46,6 +47,16 @@ public interface OrderMapper {
         COALESCE(SUM(CASE WHEN status='waiting' AND refund_status NOT IN ('pending','processing') THEN 1 ELSE 0 END),0) AS unassigned FROM club_order
         """) DashboardTotals dashboardTotals(long start,long end);
     @Select("SELECT * FROM club_order WHERE status='unpaid' AND expires_at<=#{now} ORDER BY expires_at LIMIT 100") List<Order> expired(long now);
+    @Select("SELECT MAX(at) FROM order_event WHERE order_id=#{id} AND label='" + COMPLETION_SUBMITTED_EVENT + "'")
+    Long completionSubmittedAt(String id);
+    @Select("SELECT o.id FROM club_order o JOIN order_event e ON e.order_id=o.id AND e.label='"
+        + COMPLETION_SUBMITTED_EVENT + "' " + """
+        WHERE o.status='confirming' AND o.paid_at IS NOT NULL AND o.refund_status NOT IN ('pending','processing')
+          AND NOT EXISTS (SELECT 1 FROM background_task t WHERE t.type='AUTO_CONFIRM_ORDER'
+            AND t.aggregate_id=o.id AND t.state<>'done')
+        GROUP BY o.id HAVING MAX(e.at)<=#{submittedBy}
+        ORDER BY MAX(e.at),o.id LIMIT 100
+        """) List<String> dueAutoConfirmations(long submittedBy);
     @Select("SELECT * FROM club_order WHERE status='waiting' AND paid_at IS NOT NULL AND preferred_player_id IS NULL AND refund_status NOT IN ('pending','processing') AND boss_id!=#{user} AND service_type=#{type} ORDER BY created_at LIMIT 100") List<Order> candidates(String user,String type);
     @Select("SELECT * FROM order_member WHERE order_id=#{id} ORDER BY position") List<Member> members(String id);
     @Select("""

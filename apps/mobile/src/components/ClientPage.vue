@@ -15,6 +15,7 @@ import ClubOrderList from './ClubOrderList.vue';
 import WechatVirtualPaymentSandbox from './WechatVirtualPaymentSandbox.vue';
 // #endif
 import {orderIncome} from '../services/order-income';
+import {orderConfirmation} from '../services/order-confirmation';
 import {canRecruitMember,escortProducts} from '../services/escort-catalog';
 import type {EscortProfile} from '@stellar/core';
 import {receivingOrders,receivingBlockReason} from '../services/service-availability';
@@ -141,6 +142,10 @@ const orderShortcuts=computed(()=>shortcutStatus.value.map(item=>({...item,
 })));
 const orderIncomeById=computed(()=>Object.fromEntries(orders.value.map(o=>[o.id,orderIncome(o,me.value?.id,settlements.value)])));
 const selectedIncome=computed(()=>selectedOrder.value?orderIncome(selectedOrder.value,me.value?.id,settlements.value):null);
+const selectedConfirmation=computed(()=>selectedOrder.value?orderConfirmation(selectedOrder.value,now.value):null);
+watch(()=>selectedConfirmation.value?.due,(due,previous)=>{
+  if(due&&previous===false&&appVisible&&sheet.value==='order')void load(true,true);
+});
 const checkoutPrice=computed(()=>selectedProduct.value?.price||0);
 const checkoutTotal=computed(()=>checkoutPrice.value*(checkoutType.value==='escort'?copies.value:quantity.value));
 const assistantSearch=ref('');
@@ -706,6 +711,10 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 </view>
                 <view class="flow-id">{{selectedOrder.id}}</view>
                 <view class="flow-amount"><text>订单金额</text>{{orderAmount(selectedOrder.amount)}}</view>
+                <view v-if="selectedConfirmation" class="flow-duration">
+                  <text>{{selectedConfirmation.label}}</text>
+                  <text v-if="selectedConfirmation.dueAt&&!selectedConfirmation.due">截止 {{time(selectedConfirmation.dueAt)}}</text>
+                </view>
               </view>
 
               <view class="flow-card">
@@ -737,8 +746,9 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 <template v-if="selectedIncome.settlement">
                   <view class="detail-row"><text>结算记录</text><text>{{selectedIncome.settlement.id}}</text></view>
                   <view class="detail-row"><text>生成时间</text><text>{{time(selectedIncome.settlement.createdAt)}}</text></view>
-                  <view v-if="selectedIncome.settlement.paidAt" class="detail-row"><text>{{httpMode?'到账时间':'模拟结算时间'}}</text><text>{{time(selectedIncome.settlement.paidAt)}}</text></view>
+                  <view v-if="selectedIncome.settlement.paidAt" class="detail-row"><text>{{selectedIncome.settlement.fundMode==='simulation'||!httpMode?'模拟结算时间':'到账时间'}}</text><text>{{time(selectedIncome.settlement.paidAt)}}</text></view>
                 </template>
+                <button v-if="selectedIncome.settlement?.fundMode&&selectedOrder.status==='completed'&&walletVisible" hover-class="club-pressed" class="secondary full" @tap="openWallet">查看钱包</button>
               </view>
 
               <view v-if="orderMembers(selectedOrder).length" class="flow-card">
@@ -808,7 +818,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
             </view>
             <view v-else-if="sheet==='finish'&&selectedOrder" class="sheet-content flow-section">
               <view class="sheet-title">{{selectedOrder.serviceType==='escort'?'提交任务验收':'确认服务完成'}}</view>
-              <view class="sheet-sub">提交后由下单用户确认，随后系统自动结算净报酬。</view>
+              <view class="sheet-sub">提交后由下单用户验收，1 小时未确认时系统自动验收。</view>
               <template v-if="selectedOrder.serviceType==='escort'">
                 <view class="detail-note">任务项：{{orderUnits(selectedOrder)}}</view>
                 <button hover-class="club-pressed" class="agreement" @tap="taskConfirmed=!taskConfirmed">
@@ -834,7 +844,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
           </view>
           <view v-else class="club-page-content" :class="{'club-page-standalone':personalView}">
           <ClubOrderList v-if="personalView&&identity.session" :orders="displayOrders" :filters="orderFilters" :status="statusFilter"
-            :worker="workerView" :income-by-id="orderIncomeById" :owner-id="identity.session.userId" :player-id="me?.id" :busy="busy"
+            :worker="workerView" :income-by-id="orderIncomeById" :owner-id="identity.session.userId" :player-id="me?.id" :busy="busy" :now="now"
             :payment-label="nativeCheckout?'查看支付':'去付款'" :native-checkout="nativeCheckout"
             @filter="selectStatus" @open="openOrder" @pay="payOrder" @assistants="openAssistants" @browse="browse"/>
           <SmsLogin v-else-if="tab==='me'&&!identity.session" :wechat-notice="wechatNotice" :icp-beian="icpBeian" @authenticated="load()"/>

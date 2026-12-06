@@ -15,6 +15,10 @@ public interface LedgerMapper {
         """)
     List<Income> paidSharesForOrders(@Param("ids") List<String> ids);
     @Select("<script>SELECT * FROM income_entry <if test='player!=null'>WHERE player_id=#{player}</if> ORDER BY created_at DESC LIMIT 1000</script>") List<Income> incomes(String player);
+    @Select("""
+        SELECT i.*,w.fund_mode FROM income_entry i LEFT JOIN wallet_income w ON w.income_id=i.id
+        WHERE i.player_id=#{player} ORDER BY i.created_at DESC LIMIT 1000
+        """) List<Income> memberIncomes(String player);
     @Select("SELECT COALESCE(SUM(amount-paid),0) FROM wallet_income WHERE fund_mode='real'") long realPending();
     @Select("<script>SELECT COALESCE(SUM(amount),0) AS total,COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) AS paid FROM income_entry <if test='player!=null'>WHERE player_id=#{player}</if></script>") WalletTotals totals(String player);
     @Insert("INSERT INTO income_entry(id,order_id,player_id,player_name,amount,status,created_at) VALUES(#{id},#{orderId},#{playerId},#{playerName},#{amount},#{status},#{createdAt})") void insertIncome(Income i);

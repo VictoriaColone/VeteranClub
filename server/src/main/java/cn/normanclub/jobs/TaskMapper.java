@@ -29,4 +29,8 @@ public interface TaskMapper {
         UPDATE background_task SET state='pending',run_at=#{now},lease_until=NULL,last_error=NULL
         WHERE type='REFUND' AND aggregate_id=#{id} AND state IN ('pending','done')
         """) void wakeRefund(String id,long now);
+    @Update("""
+        UPDATE background_task SET state='pending',run_at=#{now},attempts=0,lease_until=NULL,last_error=NULL
+        WHERE type='AUTO_CONFIRM_ORDER' AND aggregate_id=#{id} AND state='done'
+        """) void wakePausedAutoConfirmation(String id,long now);
 }

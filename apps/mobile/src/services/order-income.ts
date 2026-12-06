@@ -8,6 +8,13 @@ export function orderIncome(order:Order,playerId:string|undefined,settlements:Se
   if(order.status==='cancelled')return {amount,amountLabel:'个人报酬',status:'cancelled',label:'未产生报酬'};
   if(['pending','processing'].includes(order.refundStatus))return {amount,amountLabel,status:'frozen',label:'售后处理中 · 暂缓结算'};
   if(order.status!=='completed')return {amount,amountLabel,status:'estimated',label:'确认完成后自动结算'};
-  if(settlement)return {amount,amountLabel,status:settlement.status,label:settlement.status==='paid'?'已自动结算':settlement.status==='credited'?'已记账 · 待渠道转账':'自动结算处理中',settlement};
+  if(settlement){
+    const label=settlement.fundMode==='simulation'?'已结算 · 模拟收入'
+      :settlement.fundMode==='virtual_pending'?'已入账 · 待对账'
+      :settlement.status==='paid'?'已自动结算'
+      :settlement.status==='credited'?(settlement.fundMode==='real'?'已入账 · 收益余额':'已记账 · 待渠道转账')
+      :'自动结算处理中';
+    return {amount,amountLabel,status:settlement.status,label,settlement};
+  }
   return {amount,amountLabel,status:'pending',label:'自动结算处理中'};
 }

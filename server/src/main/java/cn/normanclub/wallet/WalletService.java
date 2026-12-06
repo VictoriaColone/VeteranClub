@@ -55,7 +55,9 @@ public class WalletService {
     private Map<String,Object> bankView(WalletMapper.Bank b){return b==null?null:map("bankName",b.bankName,"lastFour",b.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(b.holderCipher)),"updatedAt",b.updatedAt,"verification",bankVerificationStatus(b.verificationProvider));}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> summary(Actor a){
         member(a);var b=db.balance(a.playerId(),clock.millis());
-        return map("total",b.total,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"virtualPending",b.virtualPending,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
+        // Automatic credit is visible while the withdrawal hold is still in effect.
+        long balance=b.pending+b.available;
+        return map("total",b.total,"balance",balance,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,"virtualPending",b.virtualPending,"holdHours",delay/3_600_000L,"bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
     }
     Map<String,Object> verificationStatus(Actor actor) {
         actor.user();
@@ -169,15 +171,15 @@ public class WalletService {
     }
     private void release(WalletMapper.Withdrawal w,String status){for(var x:db.allocations(w.id)){var i=db.income(x.incomeId);require(i.frozen>=x.amount,409,"冻结余额异常");i.frozen-=x.amount;db.updateIncome(i);}w.status=status;w.updatedAt=clock.millis();db.updateWithdrawal(w);entry(w.playerId,"real","unfreeze",w.id,w.amount);}
     private void entry(String player,String mode,String kind,String reference,long amount){var e=new WalletMapper.Entry();e.id=Crypto.id("WE_");e.playerId=player;e.fundMode=mode;e.kind=kind;e.referenceId=reference;e.amount=amount;e.createdAt=clock.millis();db.entry(e);}
+    public static String incomeFundMode(Payment payment){
+        if(payment==null||!"paid".equals(payment.status))return "simulation";
+        if(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel))return "virtual_pending";
+        return cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel)?"real":"simulation";
+    }
     /** No legacy backfill: only newly credited orders enter the new wallet. */
     public void credit(Order order,List<Member> members){
         members.stream().map(m->m.playerId).sorted().forEach(profiles::lockProfile);
-        var payment=ledger.payment(order.paymentId);
-        String mode="simulation";
-        if(payment!=null&&"paid".equals(payment.status)){
-            if(cn.normanclub.payment.WechatVirtualPaymentGateway.CHANNEL.equals(payment.channel))mode="virtual_pending";
-            else if(cn.normanclub.payment.WechatGateway.CHANNELS.contains(payment.channel))mode="real";
-        }
+        String mode=incomeFundMode(ledger.payment(order.paymentId));
         for(var m:members){var income=ledger.income(order.id,m.playerId);if(income==null||db.income(income.id)!=null)continue;
             var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=clock.millis()+delay;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);
         }

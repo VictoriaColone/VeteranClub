@@ -35,6 +35,7 @@ const unsettled=(o:Order)=>o.status==='completed'&&o.refundStatus!=='pending'&&o
 const unsettledAmount=(o:Order)=>orderMembers(o).filter(m=>!m.settlementId).reduce((n,m)=>n+participantEarnings(o,m.playerId),0);
 const day=shanghaiDay;
 const id=(prefix:string)=>`${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2,7)}`;
+const mockAutoConfirmDelay=60*60_000;
 export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
   function read():Database {
     const raw=storage.getItem(STORAGE_KEY);
@@ -105,7 +106,31 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
   function event(o:Order,s:Session,label:string,note?:string){o.timeline.push({at:clock(),actor:s.name,label,note});}
   function owner(o:Order,s:Session){check(o.bossId===s.userId,'只能操作自己的订单',403);}
   function playerOwner(o:Order,s:Session){check(!!s.playerId&&o.playerId===s.playerId,'只能操作分配给自己的订单',403);}
-  function expire(db:Database){let changed=false;db.orders.forEach(o=>{if(o.status==='unpaid'&&clock()-o.createdAt>=db.settings.unpaidTimeoutMinutes*60000){o.status='cancelled';o.timeline.push({at:clock(),actor:'系统',label:'超时未支付，订单已关闭'});changed=true;}});if(changed)save(db);}
+  function expire(db:Database){
+    const now=clock();
+    let changed=false;
+    for(const order of db.orders){
+      if(order.status==='unpaid'&&now-order.createdAt>=db.settings.unpaidTimeoutMinutes*60_000){
+        order.status='cancelled';
+        order.timeline.push({at:now,actor:'系统',label:'超时未支付，订单已关闭'});
+        changed=true;
+      }
+      if(order.status!=='confirming')continue;
+      if(order.autoConfirmAt===undefined){
+        const lastFinish=[...order.timeline].reverse().find(item=>item.label==='服务已结束，等待用户确认');
+        if(lastFinish){order.autoConfirmAt=lastFinish.at+mockAutoConfirmDelay;changed=true;}
+      }
+      if(!paid(order)||order.autoConfirmAt===undefined||order.autoConfirmAt>now
+        ||['pending','processing'].includes(order.refundStatus))continue;
+      order.status='completed';
+      order.finishedAt=now;
+      delete order.autoConfirmAt;
+      order.timeline.push({at:now,actor:'系统',label:'验收超时，系统自动确认完成'});
+      audit(db,{name:'系统'},'自动确认完成',order.id,'提交完成满 1 小时');
+      changed=true;
+    }
+    if(changed)save(db);
+  }
   function autoSettle(db:Database){
     let changed=false;
     // Resume legacy unpaid batches only after all of their orders leave after-sales review.
@@ -318,10 +343,11 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
           const legacyNote=body.note==null?'':mockText(body.note,200);
           o.taskCompleted=o.serviceType==='escort';
           o.status='confirming';
+          o.autoConfirmAt=clock()+mockAutoConfirmDelay;
           event(o,s,'服务已结束，等待用户确认',legacyNote||undefined);
           audit(db,s,'提交完成',o.id,legacyNote);
           data=o;
-        }else if(action==='confirm'){owner(o,s);check(o.status==='confirming'&&o.refundStatus!=='pending','订单尚未到确认阶段或正在售后');o.status='completed';o.finishedAt=clock();event(o,s,'用户确认完成');audit(db,s,'确认完成',o.id,'系统自动结算成员净报酬（模拟）');data=o;
+        }else if(action==='confirm'){owner(o,s);check(o.status==='confirming'&&!['pending','processing'].includes(o.refundStatus),'订单尚未到确认阶段或正在售后');o.status='completed';o.finishedAt=clock();delete o.autoConfirmAt;event(o,s,'用户确认完成');audit(db,s,'确认完成',o.id,'系统自动结算成员净报酬（模拟）');data=o;
         }else if(action==='cancel'){if(!['admin','customer_service'].includes(s.role))owner(o,s);check(o.status==='unpaid','已付款订单请走售后退款');o.status='cancelled';event(o,s,'订单已取消');audit(db,s,'取消订单',o.id,'未支付订单已取消');data=o;
         }else if(action==='refund'){
           if(!['admin','customer_service'].includes(s.role))owner(o,s);check(paid(o)&&o.status!=='cancelled','该订单不可申请退款');check(o.refundStatus==='none'||o.refundStatus==='rejected','该订单已有退款申请');check(!o.settlementId,'订单已进入结算批次，请联系客服处理结算调整');
@@ -369,13 +395,13 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       if(body.approved!==undefined){check(body.approved===false,'请通过入驻申请与考核流程授予资格');p.approved=false;p.qualifications=[];p.qualificationGames={};}if(body.available!==undefined){check(typeof body.available==='boolean','接单状态无效');p.available=body.available;}
       check(Object.keys(body).every(key=>['available','approved','commissionBps'].includes(key)),'成员设置字段无效');if(body.commissionBps!==undefined){check(Number.isInteger(body.commissionBps)&&body.commissionBps>=0&&body.commissionBps<=10000,'平台抽佣应为0%～100%，最多两位小数');p.commissionBps=body.commissionBps;}audit(db,s,'更新队友',p.name,`审核：${p.approved?'通过':'待审'}；可接单：${p.available?'是':'否'}；平台抽佣：${(p.commissionBps??DEFAULT_COMMISSION_BPS)/100}%`);save(db);data=p;
     }
-    else if(route==='/v1/wallet'&&method==='GET'){check(profile,'用户资料不存在');data={total:0,pending:0,available:0,frozen:0,settled:0,simulation:db.settlements.filter(v=>v.playerId===s.playerId).reduce((n,v)=>n+v.amount,0),holdHours:24,bank:null,withdrawals:[],entries:[]};}
+    else if(route==='/v1/wallet'&&method==='GET'){check(profile,'用户资料不存在');data={total:0,balance:0,pending:0,available:0,frozen:0,settled:0,simulation:db.settlements.filter(v=>v.playerId===s.playerId).reduce((n,v)=>n+v.amount,0),holdHours:24,bank:null,withdrawals:[],entries:[]};}
     else if(route==='/v1/wallet/bank/verification'&&method==='GET'){data={enabled:false};}
     else if(route.startsWith('/v1/wallet/')&&method==='POST'){throw new ApiError(403,'交互演示不支持保存收款账户或真实提现');}
     else if(route==='/v1/admin/withdrawals'&&method==='GET'){can(s,'admin','finance');data=[];}
     else if(route==='/v1/player/wallet'&&method==='GET'){
       check(profile,'用户资料不存在');const orders=db.orders.filter(o=>orderMembers(o).some(m=>m.playerId===s.playerId)&&o.status==='completed');const batches=db.settlements.filter(v=>v.playerId===s.playerId);const settled=batches.filter(v=>v.status==='paid').reduce((n,v)=>n+v.amount,0);
-      data={total:orders.reduce((n,o)=>n+participantEarnings(o,s.playerId),0),pending:orders.reduce((n,o)=>n+participantEarnings(o,s.playerId),0)-settled,settled,available:orders.filter(o=>unsettled(o)&&!orderMembers(o).find(m=>m.playerId===s.playerId)?.settlementId).reduce((n,o)=>n+participantEarnings(o,s.playerId),0),orders,settlements:batches} satisfies Wallet;
+      data={total:orders.reduce((n,o)=>n+participantEarnings(o,s.playerId),0),pending:orders.reduce((n,o)=>n+participantEarnings(o,s.playerId),0)-settled,settled,available:orders.filter(o=>unsettled(o)&&!orderMembers(o).find(m=>m.playerId===s.playerId)?.settlementId).reduce((n,o)=>n+participantEarnings(o,s.playerId),0),orders,settlements:batches.map(batch=>({...batch,fundMode:'simulation'}))} satisfies Wallet;
     }
     else if(route==='/v1/admin/settlements'&&method==='GET'){can(s,'admin','finance');data=db.settlements;}
     else if(route==='/v1/admin/settlements'&&method==='POST'){

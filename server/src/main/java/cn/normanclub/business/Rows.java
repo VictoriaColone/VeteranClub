@@ -27,7 +27,7 @@ public final class Rows {
     public static class Member { public String orderId,playerId,name,settlementId;public int position;public Integer commissionBps; }
     public static class Event { public String id,orderId,actor,label,note;public long at; }
     public static class Audit { public String id,actor,action,target,detail;public long at; }
-    public static class Income { public String id,orderId,playerId,playerName,status;public int amount;public long createdAt;public Long paidAt; }
+    public static class Income { public String id,orderId,playerId,playerName,status,fundMode;public int amount;public long createdAt;public Long paidAt; }
     public static class Payment { public String id,orderId,userId,channel,requestKey,currency,status,transactionId,merchantId,clientParams;public int amount;public long createdAt,updatedAt; }
     public static class Refund { public String id,orderId,paymentId,status,reason,reviewNote,channelRefundId;public int amount;public long createdAt;public Long reviewedAt; }
     public static class Task { public String id,type,aggregateId,state,lastError;public long runAt;public Long leaseUntil;public int attempts; }

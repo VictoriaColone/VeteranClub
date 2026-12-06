@@ -2216,7 +2216,7 @@
             }
           }
         ],
-        "description": " 新制订单memberCommission=true，待接订单earnings按当前接单成员自己的比例预估，estimatedCommissionBps仅为预估；实际比例在加入时写入team[].commissionBps。历史memberCommission=false保持整单旧算法。"
+        "description": "待确认订单提供 autoConfirmAt，即本次服务提交完成后 1 小时的 Unix 毫秒时间戳。售后审核或退款处理中暂停自动确认。新制订单 memberCommission=true，待接订单 earnings 为按当前成员比例计算的预估，实际比例在加入时写入 team[].commissionBps。历史订单沿用整单算法。"
       },
       "post": {
         "summary": "创建幂等订单",
@@ -2417,6 +2417,7 @@
     "/v1/orders/{id}": {
       "get": {
         "summary": "订单详情",
+        "description": "待确认订单提供 autoConfirmAt。到达该时间且无进行中的售后时，服务端自动确认并记账。",
         "responses": {
           "200": {
             "description": "成功",
@@ -3245,7 +3246,7 @@
     "/v1/orders/{id}/finish": {
       "post": {
         "summary": "提交完成",
-        "description": "时长组队由服务端校验约定时长，可提交空对象；任务护航提交 taskCompleted=true。新版界面无需填写服务说明。",
+        "description": "时长组队由服务端校验约定时长，可提交空对象；任务护航提交 taskCompleted=true。提交后进入待确认，售后冻结时暂停 1 小时自动确认。",
         "responses": {
           "200": {
             "description": "成功",
@@ -3376,6 +3377,7 @@
     "/v1/orders/{id}/confirm": {
       "post": {
         "summary": "用户确认并自动记账",
+        "description": "买家可主动确认。手动确认和服务端到期自动确认共用事务，同一订单只给各成员记账一次。",
         "responses": {
           "200": {
             "description": "成功",
@@ -6373,7 +6375,6 @@
     "/v1/admin/players/{id}": {
       "patch": {
         "summary": "成员抽佣、禁止或恢复接单、撤销入驻",
-        "description": "available=false 表示平台禁止接单。成员无法自行恢复，已有订单继续履约。",
         "responses": {
           "200": {
             "description": "成功",
@@ -6508,7 +6509,7 @@
             "StaffCookie": []
           }
         ],
-        "description": "仅管理员。平台商品价格由商品目录确定。commissionBps为0～10000整数基点，默认2000（20%）；成员接单或加入协作时锁定快照，修改不影响已锁定订单。"
+        "description": "仅管理员。available=false 表示平台禁止新接单，成员无法自行恢复，已有订单继续履约。平台商品价格由商品目录确定。commissionBps 为 0～10000 整数基点，默认 2000（20%）；成员接单或加入协作时锁定比例，修改不影响已锁定订单。"
       }
     },
     "/v1/admin/applications/{id}/review": {
@@ -7830,7 +7831,7 @@
     "/v1/wallet": {
       "get": {
         "summary": "本人钱包：真实余额与模拟收入分离",
-        "description": "返回总额、待结算、可提、冻结、已付款。virtualPending 为待渠道对账的小程序虚拟支付收入，不计入可提现。银行卡脱敏，verification 区分 verified（核验通过）和 manual_required（待人工核对），附最近200笔提现和100条流水。金额为整数分。",
+        "description": "balance 为未提现的已入账人民币收入，等于待结算 pending 与可提现 available 之和。virtualPending 为已入账的小程序支付待渠道对账收入，simulation 为模拟收入，两者均独立显示。银行卡脱敏，verification 区分 verified 与 manual_required，附最近 200 笔提现和 100 条流水。金额为整数分。",
         "responses": {
           "200": {
             "description": "成功",

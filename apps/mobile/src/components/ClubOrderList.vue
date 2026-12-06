@@ -3,6 +3,7 @@ import {computed} from 'vue';
 import {orderUnits, serviceLabels, statusLabels, time, type Order} from '@stellar/core';
 import {cashAmount, orderAmount} from '../services/mobile-amounts';
 import type {orderIncome} from '../services/order-income';
+import {orderConfirmation} from '../services/order-confirmation';
 import {matchesPersonalOrderScope} from '../services/order-scope';
 
 defineOptions({options: {styleIsolation: 'apply-shared'}});
@@ -16,6 +17,7 @@ const props = defineProps<{
   ownerId: string;
   playerId?: string;
   busy: boolean;
+  now: number;
   paymentLabel: string;
   nativeCheckout?: boolean;
 }>();
@@ -48,6 +50,9 @@ const emptyTitle = computed(() => {
   if (filter && props.status !== 'all') return `暂无${filter.label}订单`;
   return props.worker ? '暂无接单记录' : '还没有下单记录';
 });
+const confirmationById = computed(() => Object.fromEntries(cards.value
+  .filter(({order}) => order.status === 'confirming')
+  .map(({order}) => [order.id, orderConfirmation(order, props.now)])));
 </script>
 
 <template>
@@ -81,6 +86,9 @@ const emptyTitle = computed(() => {
         <view class="order-card-row"><text>下单时间</text><text>{{ time(card.order.createdAt) }}</text></view>
         <view v-if="card.order.preferredPlayerId" class="order-card-row">
           <text>服务安排</text><text class="order-card-invitation">定向邀请</text>
+        </view>
+        <view v-if="confirmationById[card.order.id]" class="order-card-row">
+          <text>验收进度</text><text>{{ confirmationById[card.order.id]?.label }}</text>
         </view>
       </view>
 

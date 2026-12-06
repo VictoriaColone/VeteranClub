@@ -39,4 +39,8 @@ public class TaskService {
         enqueue("REFUND",id,now);
         db.wakeRefund(id,now);
     }
+    public void ensureDueAutoConfirmation(String id,long now){
+        enqueue("AUTO_CONFIRM_ORDER",id,now);
+        db.wakePausedAutoConfirmation(id,now);
+    }
 }
