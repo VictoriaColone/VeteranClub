@@ -6,9 +6,6 @@ import BankSelector from '../../components/BankSelector.vue';
 import {accountServiceAvailable,api,useIdentity} from '../../store';
 import {accountHeaderStyle,accountPageStyle,getPlatformLayout,isWeixinMiniProgram} from '../../services/platform';
 import {cashAmount} from '../../services/mobile-amounts';
-// #ifdef H5
-import {virtualIncomeHoldNotice} from '../../services/order-income';
-// #endif
 // #ifdef MP-WEIXIN
 import {httpMode} from '../../store';
 import {requestWechatLoginCode} from '../../services/wechat-login';
@@ -22,14 +19,7 @@ const holder=ref(''),bankName=ref(''),bankNumber=ref(''),password=ref(''),amount
 const memberUnavailable=ref(false);
 const pendingUnlock=computed(()=>(wallet.value?.pending??0)+(wallet.value?.virtualPending??0));
 const cashBalance=computed(()=>(wallet.value?.available??0)+pendingUnlock.value);
-// #ifdef H5
-const showVirtualHold=computed(()=>(wallet.value?.virtualPending??0)+(wallet.value?.virtualHolding??0)>0);
-// #endif
-const showDirectHold=computed(()=>{
-  const summary=wallet.value;
-  return !!summary&&summary.holdHours>0&&(!isWeixinMiniProgram||
-    (summary.virtualHolding!==undefined&&summary.pending>summary.virtualHolding));
-});
+const holdTip=ref(false);
 const bankHint=computed(()=>{
   const bank=wallet.value?.bank;
   if(!bank)return '绑定本人的收款银行卡';
@@ -116,7 +106,7 @@ let timer:ReturnType<typeof setTimeout>|undefined,alive=false,key=requestKey(),k
 function clear(){holder.value='';bankName.value='';bankNumber.value='';password.value='';amount.value='';bankConsent.value=false;}
 function close(){
   bankRevision++;submitRevision++;
-  sheet.value=null;busy.value=false;clear();
+  holdTip.value=false;sheet.value=null;busy.value=false;clear();
 }
 function back(){uni.navigateBack({fail:()=>uni.reLaunch({url:'/pages/index/index'})});}
 async function load(silent=false){
@@ -236,25 +226,36 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           <view class="account-subpage-heading wallet-breakdown-title">余额明细</view>
           <!-- #endif -->
           <view v-if="!demoMode" class="wallet-breakdown-row"><text>可提现</text><text>{{cashAmount(wallet.available)}}</text></view>
-          <view v-if="!demoMode" class="wallet-breakdown-row"><text>待解冻</text><text>{{cashAmount(pendingUnlock)}}</text></view>
-          <!-- #ifdef H5 -->
-          <view v-if="!demoMode" class="account-subpage-note">
-            <text v-if="showVirtualHold">{{virtualIncomeHoldNotice(wallet.virtualHoldDays)}}</text>
-            <text v-if="showDirectHold">微信直付订单完成满 {{wallet.holdHours}} 小时后可解冻。</text>
-            <text v-else>普通微信支付订单确认完成后可提现。</text>
-            <text>售后处理中暂停提现。</text>
+          <view v-if="!demoMode" class="wallet-breakdown-row">
+            <view class="pending-label">
+              <text>待解冻</text>
+              <view
+                class="pending-help"
+                role="button"
+                tabindex="0"
+                aria-label="查看待解冻说明：微信核验耗时：虚拟支付3天，微信支付1天"
+                @touchstart="holdTip=true"
+                @touchend="holdTip=false"
+                @touchcancel="holdTip=false"
+                @mousedown="holdTip=true"
+                @mouseup="holdTip=false"
+                @mouseleave="holdTip=false"
+                @focus="holdTip=true"
+                @blur="holdTip=false"
+              >
+                <UniIcons type="help" :size="16" color="#9299aa"/>
+              </view>
+              <view v-if="holdTip" class="pending-bubble" role="tooltip">
+                <text>微信核验耗时：虚拟支付3天，微信支付1天</text>
+                <view class="pending-bubble-arrow"/>
+              </view>
+            </view>
+            <text>{{cashAmount(pendingUnlock)}}</text>
           </view>
-          <!-- #endif -->
           <view v-if="wallet.simulation" class="wallet-breakdown-row">
             <text>模拟收入</text><text>{{cashAmount(wallet.simulation)}}</text>
           </view>
           <view v-if="wallet.simulation" class="account-subpage-note">模拟收入仅供验收。</view>
-          <!-- #ifdef MP-WEIXIN -->
-          <view v-if="!demoMode" class="account-subpage-note wallet-breakdown-note">
-            <view v-if="showDirectHold">微信直付订单完成满 {{wallet.holdHours}} 小时后可解冻。</view>
-            <view>订单完成3天后，微信平台进行结算核验并解冻。</view>
-          </view>
-          <!-- #endif -->
         </view>
         <view v-if="wallet||isWeixinMiniProgram" class="account-subpage-group wallet-actions">
           <button v-if="wallet" hover-class="club-pressed" class="wallet-bank" @tap="openBank">
@@ -353,15 +354,18 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 .wallet-number text { min-width: 0; }
 .wallet-number .wallet-unit { font-size: 13px; font-weight: 500; }
 .wallet-balance-note { color: #bcc3b1; font-size: 11px; line-height: 1.5; }
-.wallet-breakdown { padding: 10px 16px; }
-.wallet-breakdown-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 0; font-size: 13px; color: var(--club-text); }
+.wallet-breakdown { overflow: visible; padding: 10px 16px; }
+.wallet-breakdown-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; color: var(--club-text); }
 .wallet-breakdown-row > text:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wallet-breakdown > .account-subpage-note { margin-top: 4px; }
+.pending-label { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.pending-help { display: inline-flex; align-items: center; justify-content: center; padding: 6px; margin: -6px -4px; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.pending-bubble { position: absolute; left: -6px; bottom: calc(100% + 10px); z-index: 30; width: max-content; max-width: calc(100vw - 56px); padding: 8px 12px; border: 1px solid #48543a; border-radius: 10px; background: #232a20; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45); color: #eef2e6; font-size: 12px; line-height: 1.5; pointer-events: none; }
+.pending-bubble-arrow { position: absolute; left: 53px; bottom: -5px; width: 9px; height: 9px; border-right: 1px solid #48543a; border-bottom: 1px solid #48543a; background: #232a20; transform: rotate(45deg); }
 /* #ifdef MP-WEIXIN */
 .wallet-balances-member { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .wallet-breakdown { margin-top: 12px; padding: 12px 16px; }
 .wallet-breakdown-title { margin-bottom: 4px; }
-.wallet-breakdown > .wallet-breakdown-note { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--club-border); }
 .wallet-coins { border-color: #6c5636; background: linear-gradient(135deg, #392f22, var(--club-surface)); }
 .wallet-coins .wallet-number { color: #f4d493; }
 .wallet-coins .wallet-balance-note { color: #c8bda9; }
