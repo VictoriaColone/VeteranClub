@@ -5,14 +5,14 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface AuthMapper {
-    class User { public String id,name;public boolean disabled; public long createdAt;public Long closedAt; }
+    class User { public String id,name,defaultWechatCipher;public boolean disabled; public long createdAt;public Long closedAt; }
     class Identity { public String id,userId,provider,appId,subjectHash,subjectCipher,maskedValue,contactWechatCipher,wechatNicknameCipher;public byte[] wechatAvatarJpeg;public long createdAt; }
     class Staff { public String id,username,name,passwordHash,role,totpCipher;public boolean disabled;public long lastTotpStep,createdAt; }
     class Session { public String tokenHash,accountId,audience,csrfHash;public boolean bearer;public long expiresAt,lastSeenAt,createdAt; }
     class Sms { public String phoneHash,codeHash,purpose;public int attempts;public long sentAt,expiresAt;public boolean consumed; }
     class Challenge { public String tokenHash,staffId,setupCipher;public int attempts;public long expiresAt;public boolean consumed; }
-    @Select("SELECT id,name,disabled,created_at,closed_at FROM club_user WHERE id=#{id}") User user(String id);
-    @Select("SELECT id,name,disabled,created_at,closed_at FROM club_user WHERE id=#{id} FOR UPDATE") User lockUser(String id);
+    @Select("SELECT id,name,disabled,created_at,closed_at,default_wechat_cipher FROM club_user WHERE id=#{id}") User user(String id);
+    @Select("SELECT id,name,disabled,created_at,closed_at,default_wechat_cipher FROM club_user WHERE id=#{id} FOR UPDATE") User lockUser(String id);
     @Insert("INSERT INTO club_user(id,name,disabled,created_at) VALUES(#{id},#{name},FALSE,#{createdAt})") void insertUser(User user);
     @Select("SELECT password_hash FROM club_user WHERE id=#{id}") String userPassword(String id);
     @Select("SELECT password_hash FROM club_user WHERE id=#{id} FOR UPDATE") String latestUserPassword(String id);
@@ -22,8 +22,8 @@ public interface AuthMapper {
     @Select("SELECT * FROM login_identity WHERE provider=#{provider} AND app_id=#{appId} AND subject_hash=#{hash}") Identity wechatIdentity(String provider,String appId,String hash);
     @Select("SELECT * FROM login_identity WHERE user_id=#{userId} AND provider=#{provider} AND app_id=#{appId} ORDER BY created_at DESC,id LIMIT 1") Identity wechatByUser(String userId,String provider,String appId);
     @Insert("INSERT INTO login_identity(id,user_id,provider,app_id,subject_hash,subject_cipher,contact_wechat_cipher,wechat_nickname_cipher,wechat_avatar_jpeg,masked_value,created_at) VALUES(#{id},#{userId},#{provider},#{appId},#{subjectHash},#{subjectCipher},#{contactWechatCipher},#{wechatNicknameCipher},#{wechatAvatarJpeg},#{maskedValue},#{createdAt})") void insertIdentity(Identity id);
-    @Update("UPDATE login_identity SET wechat_nickname_cipher=#{nickname},wechat_avatar_jpeg=#{avatar} WHERE id=#{id} AND user_id=#{userId} AND provider='wechat-mini' AND app_id=#{appId}")
-    int updateMiniProfile(String id,String userId,String appId,String nickname,byte[] avatar);
+    @Update("UPDATE login_identity SET wechat_nickname_cipher=#{nickname},wechat_avatar_jpeg=#{avatar} WHERE id=#{id} AND user_id=#{userId} AND provider=#{provider} AND app_id=#{appId}")
+    int updateWechatProfile(String id,String userId,String provider,String appId,String nickname,byte[] avatar);
     @Select("SELECT * FROM staff_account WHERE username=#{username}") Staff staffByUsername(String username);
     @Select("SELECT * FROM staff_account WHERE id=#{id}") Staff staff(String id);
     @Select("SELECT * FROM staff_account WHERE id=#{id} FOR UPDATE") Staff lockStaff(String id);

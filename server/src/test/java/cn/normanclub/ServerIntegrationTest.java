@@ -732,10 +732,11 @@ class ServerIntegrationTest {
         assertTrue(javax.imageio.ImageIO.write(image,"JPEG",output));
         String jpeg="data:image/jpeg;base64,"+Base64.getEncoder().encodeToString(output.toByteArray());
         var update=map("expectedUserId",member.actor.id(),"nickname","验收护航",
-                "avatar",jpeg,"escort",map("avatar",jpeg,"bio","介绍和头像公开展示"));
+                "avatar",jpeg,"defaultWechat","Escort_Default_WX","escort",map("avatar",jpeg,"bio","介绍和头像公开展示"));
         var updated=request("PATCH",accountPath,update,bearer(member));
         assertEquals(200,updated.statusCode(),updated.body());
         assertEquals("验收护航",data(updated).path("nickname").asText());
+        assertEquals("Escort_Default_WX",data(updated).path("defaultWechat").asText());
         assertTrue(data(updated).path("avatar").asText().startsWith("data:image/jpeg;base64,"));
         assertEquals("验收护航",data(request("GET","/v1/auth/session",null,bearer(member))).path("name").asText());
         var publicProfile=data(request("GET",memberPath,null,Map.of()));
@@ -743,6 +744,7 @@ class ServerIntegrationTest {
         assertEquals("介绍和头像公开展示",publicProfile.path("bio").asText());
         assertFalse(publicProfile.has("userId"));
         assertFalse(publicProfile.has("avatar"));
+        assertFalse(publicProfile.has("defaultWechat"));
         var matched=data(request("GET",directory+"?gameId=delta&serviceType=hourly&query="+
                 java.net.URLEncoder.encode("验收护航",java.nio.charset.StandardCharsets.UTF_8),null,Map.of()));
         assertEquals(member.actor.playerId(),matched.get(0).path("id").asText());

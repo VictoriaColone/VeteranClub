@@ -114,4 +114,4 @@ export function restoreWechatCheckout(callback:WechatCallback|null){
   return null;
 }
 
-export const WECHAT_UNBOUND='此微信尚未绑定。请先验证手机号登录，再到「我的 → 账号安全」绑定微信';
+export const WECHAT_UNBOUND='此微信尚未绑定。请先验证手机号登录，再到「我的 → 编辑资料」绑定微信';

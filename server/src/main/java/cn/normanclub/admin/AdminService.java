@@ -29,9 +29,10 @@ public class AdminService {
         var user=auth.lockUser(Inputs.identifier(id));
         require(user!=null&&user.closedAt==null,404,"用户不存在");
         var phone=auth.phoneByUser(id);var bank=db.bankDetail(id);var contact=wechat.miniBindingStatus(id);
+        String contactWechat=user.defaultWechatCipher!=null?crypto.decrypt(user.defaultWechatCipher):contact.contactWechat();
         var details=new UserDetails(id,phone==null?null:crypto.decrypt(phone.subjectCipher),
             bank==null?null:new BankDetails(bank.bankName,bank.lastFour,WalletService.bankVerificationStatus(bank.verificationProvider)),
-            contact.bound(),contact.nickname(),contact.contactWechat());
+            contact.bound(),contact.nickname(),contactWechat);
         audit.record(operator.name(),"查看成员详情",id,"查看注册联系及脱敏银行卡信息");
         return details;
     }

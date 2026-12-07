@@ -9,6 +9,7 @@ import cn.normanclub.business.PresenceUpdates;
 import cn.normanclub.business.Rows.Profile;
 import cn.normanclub.common.Inputs;
 import cn.normanclub.security.Actor;
+import cn.normanclub.security.Crypto;
 import static cn.normanclub.business.Rows.map;
 import static cn.normanclub.common.ApiException.require;
 
@@ -18,13 +19,15 @@ public class AccountProfileService {
     private final CatalogMapper catalog;
     private final AccountProfileMapper profiles;
     private final PresenceUpdates presence;
+    private final Crypto crypto;
 
     public AccountProfileService(AuthMapper accounts, CatalogMapper catalog,
-            AccountProfileMapper profiles, PresenceUpdates presence) {
+            AccountProfileMapper profiles, PresenceUpdates presence, Crypto crypto) {
         this.accounts = accounts;
         this.catalog = catalog;
         this.profiles = profiles;
         this.presence = presence;
+        this.crypto = crypto;
     }
 
     @Transactional(readOnly=true)
@@ -38,13 +41,15 @@ public class AccountProfileService {
     @Transactional
     public Map<String,Object> update(Actor actor, Map<String,Object> fields) {
         actor.user();
-        var input = new Inputs(fields,"expectedUserId","nickname","avatar","escort");
+        var input = new Inputs(fields,"expectedUserId","nickname","avatar","defaultWechat","escort");
         require(actor.id().equals(input.text("expectedUserId",1,48)),409,"登录账号已变化，请重新打开资料");
         var escort = escortInput(fields,input);
-        require(input.has("nickname") || input.has("avatar") || escort.has("avatar") || escort.has("bio"),
+        require(input.has("nickname") || input.has("avatar") || input.has("defaultWechat") || escort.has("avatar") || escort.has("bio"),
                 400,"请填写要修改的资料");
         String nickname = input.has("nickname") ? input.text("nickname",1,32) : null;
         require(nickname == null || nickname.chars().noneMatch(Character::isISOControl),400,"昵称不能包含控制字符");
+        String defaultWechat = input.has("defaultWechat") ? input.text("defaultWechat",0,64) : null;
+        require(defaultWechat == null || defaultWechat.codePoints().noneMatch(Character::isISOControl),400,"默认微信号不能包含控制字符");
         String bio = escort.has("bio") ? escort.text("bio",0,200) : null;
         byte[] userJpeg = input.has("avatar") ? AvatarImage.decode(input.text("avatar",0,AvatarImage.MAX_TEXT)) : null;
         byte[] escortJpeg = escort.has("avatar") ? AvatarImage.decode(escort.text("avatar",0,AvatarImage.MAX_TEXT)) : null;
@@ -59,6 +64,11 @@ public class AccountProfileService {
             profiles.nickname(account.id,nickname);
             if (profile != null) profiles.escortName(account.id,nickname);
             account.name = nickname;
+        }
+        if (defaultWechat != null) {
+            String cipher = defaultWechat.isEmpty() ? null : crypto.encrypt(defaultWechat);
+            profiles.defaultWechat(account.id, cipher);
+            account.defaultWechatCipher = cipher;
         }
         if (bio != null) {
             profiles.escortBio(account.id,bio);
@@ -97,7 +107,8 @@ public class AccountProfileService {
         var escort = qualified(profile) ? map("avatar",AvatarImage.view(avatars == null ? null : avatars.escortJpeg),
                 "bio",profile.bio) : null;
         var result = map("userId",account.id,"nickname",account.name,
-                "avatar",AvatarImage.view(avatars == null ? null : avatars.userJpeg));
+                "avatar",AvatarImage.view(avatars == null ? null : avatars.userJpeg),
+                "defaultWechat",account.defaultWechatCipher == null ? "" : crypto.decrypt(account.defaultWechatCipher));
         result.put("escort",escort);
         return result;
     }

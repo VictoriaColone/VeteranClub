@@ -59,6 +59,10 @@ public class OrderService {
         boolean escort=type.equals("escort");
         if(escort)require(quantity==1,400,"每份护航按一次约定任务计价");else require(copies==1,400,"组队订单只需选择服务时长，不支持购买份数");
         String phone=in.optional("contactPhone",24),wechat=in.optional("contactWechat",64);
+        if(!in.has("contactWechat")){
+            var owner=users.user(a.id());
+            if(owner!=null&&owner.defaultWechatCipher!=null)wechat=crypto.decrypt(owner.defaultWechatCipher);
+        }
         String digits=phone.replaceAll("[^0-9]","");
         require(phone.matches("\\+?[0-9][0-9 -]{5,23}")&&digits.length()>=7&&digits.length()<=15,400,"请填写有效联系电话（手机或座机）");
         Order o=new Order();o.id=Crypto.id("NC_");o.productId=product.id;o.productTitle=ClubBrand.catalogTitle(product.title);o.bossId=a.id();o.bossName=a.name();o.gameId=gameId;o.gameName=(String)game.get("name");o.region=region;o.serviceType=type;o.task=escort?product.task:"";o.unitPrice=product.price;o.quantity=quantity;o.copies=copies;o.amount=Math.multiplyExact(Math.multiplyExact(o.unitPrice,quantity),copies);o.commissionBps=2000;o.memberCommission=true;o.earnings=CommissionAmounts.net(o.amount,o.commissionBps);o.status="unpaid";o.refundStatus="none";o.note=in.optional("note",200);o.contactPhoneEnc=crypto.encrypt(phone);o.contactWechatEnc=wechat.isEmpty()?null:crypto.encrypt(wechat);o.createdAt=clock.millis();o.expiresAt=o.createdAt+600_000;

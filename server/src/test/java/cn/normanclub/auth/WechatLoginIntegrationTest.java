@@ -287,6 +287,10 @@ class WechatLoginIntegrationTest {
         var profile=data(request("GET",profilePath,null,headers(owner)));
         assertEquals(nickname,profile.path("nickname").asText());
         assertTrue(profile.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+        var platform=data(request("GET","/v1/account/profile",null,headers(owner)));
+        assertEquals(nickname,platform.path("nickname").asText());
+        assertTrue(platform.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+        assertEquals(nickname,data(request("GET",ROOT+"/session",null,headers(owner))).path("name").asText());
         var status=login.miniBindingStatus((String)owner.login.session().get("userId"));
         assertTrue(status.bound());
         assertEquals(nickname,status.nickname());
@@ -306,13 +310,16 @@ class WechatLoginIntegrationTest {
         assertEquals(403, request("POST", WECHAT + "/h5/bind", Map.of("smsCode","123456"),
             Map.of("Cookie", "norman-user-session=" + owner.login.token(), "Origin", ORIGIN, "X-Client-Type", "h5", "User-Agent", "MicroMessenger")).statusCode());
         Flow binding = flow(request("POST", WECHAT + "/h5/bind",
-            Map.of("smsCode", bindCode(owner)), headers(owner)));
-        when(provider.h5("browser-bind")).thenReturn(OVERLAPPING_OPEN_ID);
+            Map.of("smsCode", bindCode(owner)), headers(owner)), "snsapi_userinfo");
+        when(provider.h5Bind("browser-bind")).thenReturn(new WechatLoginProvider.H5User(OVERLAPPING_OPEN_ID, "网页微信昵称", jpegBytes()));
         assertEquals(ORIGIN + "/mobile/?wechatBind=success#/", location(callback(binding.state, binding.cookie, "browser-bind")));
 
         var bindings = data(request("GET", WECHAT + "/bindings", null, headers(owner)));
         assertTrue(bindings.path("h5").asBoolean());
         assertFalse(bindings.path("miniProgram").asBoolean());
+        var h5Profile = data(request("GET", "/v1/account/profile", null, headers(owner)));
+        assertEquals("网页微信昵称", h5Profile.path("nickname").asText());
+        assertTrue(h5Profile.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
         Flow loginFlow = flow(request("POST", WECHAT + "/h5/authorize", Map.of(), H5_HEADERS));
         when(provider.h5("browser-login")).thenReturn(OVERLAPPING_OPEN_ID);
         var authenticated = callback(loginFlow.state, loginFlow.cookie, "browser-login");
@@ -325,9 +332,9 @@ class WechatLoginIntegrationTest {
 
         User revoked = register(false);
         Flow orphaned = flow(request("POST", WECHAT + "/h5/bind",
-            Map.of("smsCode", bindCode(revoked)), headers(revoked)));
+            Map.of("smsCode", bindCode(revoked)), headers(revoked)), "snsapi_userinfo");
         assertEquals(200, request("POST", ROOT + "/logout", Map.of(), headers(revoked)).statusCode());
-        when(provider.h5("revoked-bind")).thenReturn("fixture_revoked_openid");
+        when(provider.h5Bind("revoked-bind")).thenReturn(new WechatLoginProvider.H5User("fixture_revoked_openid", "已退出昵称", null));
         assertEquals(ORIGIN + "/mobile/?wechatBind=error#/", location(callback(orphaned.state, orphaned.cookie, "revoked-bind")));
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM login_identity WHERE provider='wechat-h5' AND user_id=?",
             Integer.class, revoked.login.session().get("userId")));
@@ -369,19 +376,49 @@ class WechatLoginIntegrationTest {
         var kept=data(request("POST",profilePath,Map.of("nickname","只改昵称"),headers(owner)));
         assertEquals("只改昵称",kept.path("nickname").asText());
         assertTrue(kept.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+        var synced=data(request("GET","/v1/account/profile",null,headers(owner)));
+        assertEquals("只改昵称",synced.path("nickname").asText());
+        assertTrue(synced.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+        var avatarOnly=data(request("POST",profilePath,Map.of("avatar",jpeg()),headers(owner)));
+        assertEquals("只改昵称",avatarOnly.path("nickname").asText());
+
+        // Default contact WeChat on account profile is encrypted, returned to owner, and used as order default.
+        String ownerId=(String)owner.login.session().get("userId");
+        var setDefault=request("PATCH","/v1/account/profile",
+            Map.of("expectedUserId",ownerId,"defaultWechat","Default_Wechat_01"),headers(owner));
+        assertEquals(200,setDefault.statusCode(),setDefault.body());
+        assertEquals("Default_Wechat_01",data(setDefault).path("defaultWechat").asText());
+        String defaultCipher=db.queryForObject("SELECT default_wechat_cipher FROM club_user WHERE id=?",String.class,ownerId);
+        assertNotNull(defaultCipher);
+        assertNotEquals("Default_Wechat_01",defaultCipher);
+        nativeOrderHeaders.put("Idempotency-Key","wechat-profile-order-default-contact");
+        var defaulted=request("POST","/v1/orders",order,nativeOrderHeaders);
+        assertEquals(200,defaulted.statusCode());
+        assertEquals("Default_Wechat_01",data(defaulted).path("contactWechat").asText());
 
         order.put("contactWechat","Typed_Contact");
         nativeOrderHeaders.put("Idempotency-Key","wechat-profile-order-typed-contact");
         var placed=request("POST","/v1/orders",order,nativeOrderHeaders);
         assertEquals(200,placed.statusCode());
         assertEquals("Typed_Contact",data(placed).path("contactWechat").asText());
+
+        // Clearing defaultWechat removes it.
+        var cleared=request("PATCH","/v1/account/profile",
+            Map.of("expectedUserId",ownerId,"defaultWechat",""),headers(owner));
+        assertEquals(200,cleared.statusCode());
+        assertEquals("",data(cleared).path("defaultWechat").asText());
+        assertNull(db.queryForObject("SELECT default_wechat_cipher FROM club_user WHERE id=?",String.class,ownerId));
     }
 
-    private static String jpeg() throws Exception {
+    private static byte[] jpegBytes() throws Exception {
         var image=new java.awt.image.BufferedImage(16,16,java.awt.image.BufferedImage.TYPE_INT_RGB);
         var bytes=new java.io.ByteArrayOutputStream();
         javax.imageio.ImageIO.write(image,"jpg",bytes);
-        return "data:image/jpeg;base64,"+java.util.Base64.getEncoder().encodeToString(bytes.toByteArray());
+        return bytes.toByteArray();
+    }
+
+    private static String jpeg() throws Exception {
+        return "data:image/jpeg;base64,"+java.util.Base64.getEncoder().encodeToString(jpegBytes());
     }
 
     private User register(boolean bearer) {
@@ -412,6 +449,10 @@ class WechatLoginIntegrationTest {
     }
 
     private Flow flow(HttpResponse<String> response) {
+        return flow(response, "snsapi_base");
+    }
+
+    private Flow flow(HttpResponse<String> response, String expectedScope) {
         assertEquals(200, response.statusCode(), response.body());
         URI url = URI.create(data(response).path("url").asText());
         assertEquals("https", url.getScheme());
@@ -423,7 +464,7 @@ class WechatLoginIntegrationTest {
             query.put(pair[0], URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
         }
         assertEquals(ORIGIN + "/api" + WECHAT + "/h5/callback", query.get("redirect_uri"));
-        assertEquals("snsapi_base", query.get("scope"));
+        assertEquals(expectedScope, query.get("scope"));
         assertEquals("code", query.get("response_type"));
         assertEquals(43, query.get("state").length());
         String cookie = cookie(response, COOKIE_NAME);

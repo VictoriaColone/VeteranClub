@@ -59,5 +59,43 @@ final class AvatarImage {
         return bytes.toByteArray();
     }
 
+    /** Center-crops a trusted image (e.g. WeChat headimgurl) into a 192x192 JPEG; returns null if unreadable. */
+    static byte[] normalize(byte[] raw) {
+        if (raw == null || raw.length < 4 || raw.length > 512 * 1024) return null;
+        try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(raw))) {
+            var readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) return null;
+            var reader = readers.next();
+            try {
+                String format = reader.getFormatName();
+                if (!"JPEG".equalsIgnoreCase(format) && !"PNG".equalsIgnoreCase(format)) return null;
+                reader.setInput(stream, true, true);
+                int w = reader.getWidth(0), h = reader.getHeight(0);
+                if (w < 1 || h < 1 || w > 2048 || h > 2048) return null;
+                BufferedImage src = reader.read(0);
+                int crop = Math.min(w, h), sx = (w - crop) / 2, sy = (h - crop) / 2;
+                int target = Math.min(crop, 192);
+                var rgb = new BufferedImage(target, target, BufferedImage.TYPE_INT_RGB);
+                var canvas = rgb.createGraphics();
+                try {
+                    canvas.setColor(java.awt.Color.WHITE);
+                    canvas.fillRect(0, 0, target, target);
+                    canvas.drawImage(src, 0, 0, target, target, sx, sy, sx + crop, sy + crop, null);
+                } finally {
+                    canvas.dispose();
+                }
+                var bytes = new ByteArrayOutputStream();
+                try (var out = new MemoryCacheImageOutputStream(bytes)) {
+                    if (!ImageIO.write(rgb, "JPEG", out)) return null;
+                }
+                return bytes.size() <= 48 * 1024 ? bytes.toByteArray() : null;
+            } finally {
+                reader.dispose();
+            }
+        } catch (IllegalArgumentException | IOException ex) {
+            return null;
+        }
+    }
+
     private AvatarImage() {}
 }

@@ -76,7 +76,7 @@ public class AuthController {
         wechat.miniBind(actor,in.text("code",1,256),
             in.has("smsCode")?in.text("smsCode",6,6):null,
             in.has("phoneCode")?in.text("phoneCode",1,256):null,
-            in.has("nickname")?WechatLoginService.profileFrom(in):null,abuse.ip(r));
+            (in.has("nickname")||in.has("avatar"))?WechatLoginService.profileFrom(in):null,abuse.ip(r));
         return ApiResponse.ok(null,r);
     }
     @PostMapping("/wechat/h5/authorize") ApiResponse<?> wechatH5Authorize(@RequestBody Map<String,Object> body,HttpServletRequest r,HttpServletResponse response){

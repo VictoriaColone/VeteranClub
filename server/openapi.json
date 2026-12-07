@@ -2395,7 +2395,7 @@
                   "contactWechat": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "选填微信号（H5 与小程序一致，下单时手动填写）。订单联系快照加密保存。"
+                    "description": "选填微信号（H5 与小程序一致）。未传入该字段时，服务端默认使用用户资料中的默认微信号；订单联系快照加密保存。"
                   },
                   "playerId": {
                     "type": "string",
@@ -6343,7 +6343,7 @@
                                 "string",
                                 "null"
                               ],
-                              "description": "2026-12-07 前绑定时填写的历史微信号"
+                              "description": "用户资料中的默认微信号（兼容 2026-12-07 前绑定时填写的历史微信号）"
                             },
                             "bank": {
                               "type": [
@@ -7703,9 +7703,6 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "nickname"
-                ],
                 "properties": {
                   "nickname": {
                     "type": "string",
@@ -11073,6 +11070,10 @@
           "avatar": {
             "type": "string"
           },
+          "defaultWechat": {
+            "type": "string",
+            "maxLength": 64
+          },
           "escort": {
             "oneOf": [
               {
@@ -11120,6 +11121,11 @@
             "type": "string",
             "description": "方形 JPEG data URL，原始 JPEG 不超过 20 KiB，边长最大 256 px。空字符串用于移除头像。",
             "maxLength": 27331
+          },
+          "defaultWechat": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "用户默认微信号，空字符串用于清空。AES-GCM 加密保存。"
           },
           "escort": {
             "type": "object",

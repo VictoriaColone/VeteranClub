@@ -118,7 +118,7 @@ const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
         <button v-if="securityVisible" class="club-account-menu-row" hover-class="club-pressed" :disabled="busy" @tap="emit('security')">
           <UniIcons type="locked" :color="iconColor" :size="20"/>
           <text class="club-account-menu-label">账号安全</text>
-          <text class="club-account-menu-value">密码与微信绑定</text>
+          <text class="club-account-menu-value">密码与注销</text>
           <UniIcons type="arrow-right" color="#8d98ad" :size="13"/>
         </button>
       </view>

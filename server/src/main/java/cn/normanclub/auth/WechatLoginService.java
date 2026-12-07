@@ -2,6 +2,8 @@ package cn.normanclub.auth;
 
 import cn.normanclub.business.AuditService;
 import cn.normanclub.business.CatalogMapper;
+import cn.normanclub.business.PresenceUpdates;
+import cn.normanclub.business.Rows.Profile;
 import cn.normanclub.common.ApiException;
 import cn.normanclub.common.Inputs;
 import cn.normanclub.config.ClubConfig;
@@ -37,6 +39,8 @@ public class WechatLoginService {
 
     private final AuthMapper users;
     private final CatalogMapper catalog;
+    private final AccountProfileMapper profiles;
+    private final PresenceUpdates presence;
     private final AuthService auth;
     private final WechatLoginConfig config;
     private final ClubConfig club;
@@ -49,12 +53,14 @@ public class WechatLoginService {
     private final AbuseService abuse;
     private final TransactionTemplate tx;
 
-    WechatLoginService(AuthMapper users, CatalogMapper catalog, AuthService auth, WechatLoginConfig config,
-            ClubConfig club, WechatLoginProvider provider, WechatMiniPhoneProvider miniPhone,
-            WechatLoginStateMapper states, AuditService audit,
+    WechatLoginService(AuthMapper users, CatalogMapper catalog, AccountProfileMapper profiles, PresenceUpdates presence,
+            AuthService auth, WechatLoginConfig config, ClubConfig club, WechatLoginProvider provider,
+            WechatMiniPhoneProvider miniPhone, WechatLoginStateMapper states, AuditService audit,
             Clock clock, Crypto crypto, AbuseService abuse, PlatformTransactionManager manager) {
         this.users = users;
         this.catalog = catalog;
+        this.profiles = profiles;
+        this.presence = presence;
         this.auth = auth;
         this.config = config;
         this.club = club;
@@ -143,10 +149,11 @@ public class WechatLoginService {
     public record MiniBindingStatus(boolean bound, String nickname, String contactWechat) {}
 
     static MiniProfile profileFrom(Inputs in) {
-        String nickname=in.text("nickname",1,32);
-        require(nickname.codePoints().noneMatch(Character::isISOControl),400,"微信昵称包含不支持的字符");
-        byte[] avatar=in.has("avatar")?AvatarImage.decode(in.text("avatar",1,AvatarImage.MAX_TEXT)):null;
-        return new MiniProfile(nickname,avatar);
+        require(in.has("nickname") || in.has("avatar"), 400, "请先获取微信头像或昵称");
+        String nickname = in.has("nickname") ? in.text("nickname", 1, 32) : null;
+        require(nickname == null || nickname.codePoints().noneMatch(Character::isISOControl), 400, "微信昵称包含不支持的字符");
+        byte[] avatar = in.has("avatar") ? AvatarImage.decode(in.text("avatar", 1, AvatarImage.MAX_TEXT)) : null;
+        return new MiniProfile(nickname, avatar);
     }
 
     Map<String,Object> profile(Actor actor) {
@@ -158,16 +165,21 @@ public class WechatLoginService {
         actor.user();
         require(actor.bearer(),403,"请使用微信小程序");
         var profile=profileFrom(new Inputs(body,"nickname","avatar"));
-        return tx.execute(status->{
+        var updated=tx.execute(status->{
             var user=users.lockUser(actor.id());
             require(user!=null&&!user.disabled,403,"当前账号不可用");
+            var escort=profile.nickname()!=null?catalog.byUser(actor.id()):null;
+            if(escort!=null)escort=catalog.lockProfile(escort.id);
             var binding=verifiedMiniBinding(actor);
             var session=users.lockSession(actor.tokenHash());
             require(session!=null&&session.bearer&&"user".equals(session.audience)&&actor.id().equals(session.accountId)
                 &&session.expiresAt>clock.millis(),401,"登录已失效，请重新登录");
             updateProfile(binding,profile);
+            applyPlatformProfile(actor.id(),escort,profile);
             return profileView(users.wechatByUser(actor.id(),MINI_PROVIDER,miniAppId()));
         });
+        if(profile.nickname()!=null)presence.changed();
+        return updated;
     }
 
     public MiniBindingStatus miniBindingStatus(String userId) {
@@ -181,9 +193,21 @@ public class WechatLoginService {
     }
 
     private void updateProfile(AuthMapper.Identity binding,MiniProfile profile) {
+        String nicknameCipher=profile.nickname()!=null?crypto.encrypt(profile.nickname()):binding.wechatNicknameCipher;
         byte[] avatar=profile.avatar()!=null?profile.avatar():binding.wechatAvatarJpeg;
-        require(users.updateMiniProfile(binding.id,binding.userId,binding.appId,crypto.encrypt(profile.nickname()),avatar)==1,
+        require(users.updateWechatProfile(binding.id,binding.userId,binding.provider,binding.appId,nicknameCipher,avatar)==1,
             409,"微信绑定已变更，请重新获取");
+    }
+
+    private void applyPlatformProfile(String userId, Profile escort, MiniProfile profile) {
+        if (profile.nickname() != null) {
+            profiles.nickname(userId, profile.nickname());
+            if (escort != null) profiles.escortName(userId, profile.nickname());
+        }
+        if (profile.avatar() != null) {
+            var existing = profiles.avatars(userId);
+            profiles.saveAvatars(userId, profile.avatar(), existing == null ? null : existing.escortJpeg);
+        }
     }
 
     private String decrypted(String cipher) {
@@ -224,9 +248,10 @@ public class WechatLoginService {
         state.expiresAt = clock.millis() + STATE_SECONDS * 1000;
         states.insert(state);
         String callback = config.h5Origin + WechatLoginConfig.PUBLIC_CALLBACK_PATH;
+        String scope = bindingActor != null ? "snsapi_userinfo" : "snsapi_base";
         String url = "https://open.weixin.qq.com/connect/oauth2/authorize?appid=" + config.h5.id()
             + "&redirect_uri=" + URLEncoder.encode(callback, StandardCharsets.UTF_8)
-            + "&response_type=code&scope=snsapi_base&state=" + stateToken + "#wechat_redirect";
+            + "&response_type=code&scope=" + scope + "&state=" + stateToken + "#wechat_redirect";
         return new Authorization(url, browserToken);
     }
 
@@ -241,11 +266,14 @@ public class WechatLoginService {
         if (state == null || states.consume(stateHash, browserHash, clock.millis()) != 1) return callback(false, "error", null, false);
         boolean binding = state.accountId != null;
         try {
-            String openId = provider.h5(code);
             if (binding) {
-                bind(H5_PROVIDER, config.h5.id(), openId, state.accountId, state.sessionHash, false, null, null);
+                var bound = provider.h5Bind(code);
+                MiniProfile profile = bound.nickname() != null || bound.avatar() != null
+                    ? new MiniProfile(bound.nickname(), bound.avatar()) : null;
+                bind(H5_PROVIDER, config.h5.id(), bound.openId(), state.accountId, state.sessionHash, false, profile, null);
                 return callback(true, "success", null, true);
             }
+            String openId = provider.h5(code);
             return callback(false, "success", login(H5_PROVIDER, config.h5.id(), openId, false), true);
         } catch (ApiException e) {
             String result = e.status == 409 ? (binding ? "conflict" : "unbound") : "error";
@@ -273,7 +301,7 @@ public class WechatLoginService {
     private AuthService.Login login(String channel, String appId, String openId, boolean bearer) {
         return tx.execute(status -> {
             var identity = users.wechatIdentity(channel, appId, subject(channel, appId, openId));
-            require(identity != null, 409, "此微信尚未绑定，请先用手机号注册或登录，再到账号安全绑定");
+            require(identity != null, 409, "此微信尚未绑定，请先用手机号注册或登录，再到「我的 → 编辑资料」绑定微信");
             var user = users.lockUser(identity.userId);
             require(user != null && !user.disabled, 403, "当前账号暂不可用，请联系管理员");
             var profile = catalog.byUser(user.id);
@@ -287,6 +315,8 @@ public class WechatLoginService {
         try {
             tx.executeWithoutResult(status -> {
                 var user = users.lockUser(userId);
+                var escort = profile != null && profile.nickname() != null ? catalog.byUser(userId) : null;
+                if (escort != null) escort = catalog.lockProfile(escort.id);
                 var session = users.lockSession(sessionHash);
                 require(user != null && !user.disabled && session != null && "user".equals(session.audience)
                     && user.id.equals(session.accountId) && session.bearer == bearer && session.expiresAt > clock.millis(),
@@ -300,7 +330,10 @@ public class WechatLoginService {
                 var previous = users.wechatByUser(userId, channel, appId);
                 if (previous != null) {
                     require(Crypto.equal(previous.subjectHash, hash), 409, ALREADY_BOUND);
-                    if (profile != null) updateProfile(previous,profile);
+                    if (profile != null) {
+                        updateProfile(previous, profile);
+                        applyPlatformProfile(userId, escort, profile);
+                    }
                     return;
                 }
                 var other = users.wechatIdentity(channel, appId, hash);
@@ -312,13 +345,16 @@ public class WechatLoginService {
                 identity.appId = appId;
                 identity.subjectHash = hash;
                 identity.subjectCipher = crypto.encrypt(openId);
-                identity.wechatNicknameCipher = profile == null ? null : crypto.encrypt(profile.nickname());
+                identity.wechatNicknameCipher = profile == null || profile.nickname() == null ? null : crypto.encrypt(profile.nickname());
                 identity.wechatAvatarJpeg = profile == null ? null : profile.avatar();
                 identity.maskedValue = "微信";
                 identity.createdAt = clock.millis();
                 users.insertIdentity(identity);
-                audit.record(user.name, "绑定微信", userId, bearer ? "微信小程序" : "微信网页");
+                if (profile != null) applyPlatformProfile(userId, escort, profile);
+                String actorName = profile != null && profile.nickname() != null ? profile.nickname() : user.name;
+                audit.record(actorName, "绑定微信", userId, bearer ? "微信小程序" : "微信网页");
             });
+            if (profile != null && profile.nickname() != null) presence.changed();
         } catch (DuplicateKeyException e) {
             throw new ApiException(409, ALREADY_BOUND);
         }

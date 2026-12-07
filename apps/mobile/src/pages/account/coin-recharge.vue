@@ -236,7 +236,7 @@ function back() {
 }
 
 function bindWechat() {
-  uni.navigateTo({url: '/pages/account/security?mode=bind-wechat'});
+  uni.navigateTo({url: '/pages/account/profile?mode=bind-wechat'});
 }
 
 resetView(owner.value);

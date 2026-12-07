@@ -24,6 +24,9 @@ public interface AccountProfileMapper {
     @Update("UPDATE club_user SET name=#{name} WHERE id=#{id}")
     void nickname(String id, String name);
 
+    @Update("UPDATE club_user SET default_wechat_cipher=#{cipher} WHERE id=#{id}")
+    void defaultWechat(String id, String cipher);
+
     @Update("UPDATE service_profile SET name=#{name} WHERE user_id=#{id}")
     void escortName(String id, String name);
 

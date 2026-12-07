@@ -39,3 +39,13 @@ test('体验账号无短信注册身份，联系电话留空，不编造默认�
   const f=await fixture();assert.deepEqual(await f.buyer.registrationContact(),{userId:'u-boss',phone:''});
   await assert.rejects(f.admin.registrationContact(),/用户账号/);
 });
+
+test('编辑资料可设置默认微信号，下单未传微信号时自动使用默认值',async()=>{
+  const f=await fixture();
+  const updated=await f.buyer.updateAccountProfile({expectedUserId:'u-boss',defaultWechat:'Default_WX_01'});
+  assert.equal(updated.defaultWechat,'Default_WX_01');
+  const defaulted=await f.buyer.createOrder({productId:'club-escort-valorant',serviceType:'escort',gameId:'valorant',region:'国服 · 华东',quantity:1,contactPhone:'13800000000'});
+  assert.equal(defaulted.contactWechat,'Default_WX_01');
+  const overridden=await f.buyer.createOrder({productId:'club-escort-valorant',serviceType:'escort',gameId:'valorant',region:'国服 · 华东',quantity:1,contactPhone:'13800000000',contactWechat:'Temp_WX'});
+  assert.equal(overridden.contactWechat,'Temp_WX');
+});

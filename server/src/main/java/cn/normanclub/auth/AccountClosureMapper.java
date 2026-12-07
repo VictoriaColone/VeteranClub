@@ -14,7 +14,7 @@ public interface AccountClosureMapper {
     @Select("SELECT COUNT(*) FROM income_entry i WHERE player_id=#{playerId} AND NOT EXISTS(SELECT 1 FROM wallet_income w WHERE w.income_id=i.id AND w.fund_mode='simulation') AND status<>'paid' AND amount>0") int unpaidIncome(String playerId);
     @Select("SELECT COUNT(*) FROM payment_attempt WHERE user_id=#{userId} AND status IN ('creating','pending','unknown','late_paid','duplicate_paid')") int openPayments(String userId);
     @Select("SELECT COUNT(*) FROM wechat_coin_wallet_recharge WHERE user_id=#{userId} AND status IN ('pending','review')") int openCoinRecharges(String userId);
-    @Update("UPDATE club_user SET disabled=TRUE,closed_at=#{now},password_hash=NULL,real_name_cipher=NULL,id_number_cipher=NULL,id_number_hash=NULL,identity_submitted_at=NULL,identity_consent_version=NULL WHERE id=#{userId} AND closed_at IS NULL") int close(String userId,long now);
+    @Update("UPDATE club_user SET disabled=TRUE,closed_at=#{now},password_hash=NULL,real_name_cipher=NULL,id_number_cipher=NULL,id_number_hash=NULL,identity_submitted_at=NULL,identity_consent_version=NULL,default_wechat_cipher=NULL WHERE id=#{userId} AND closed_at IS NULL") int close(String userId,long now);
     @Delete("DELETE FROM wechat_payment_identity WHERE user_id=#{userId}") void wechatIdentity(String userId);
     @Delete("DELETE FROM wechat_oauth_state WHERE user_id=#{userId}") void wechatState(String userId);
     @Delete("DELETE FROM wechat_login_state WHERE account_id=#{userId}") void wechatLoginStates(String userId);

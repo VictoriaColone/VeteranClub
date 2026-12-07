@@ -320,7 +320,7 @@ stateDiagram-v2
 | `GET /v1/admin/users` | 任一员工 | 注册用户目录、档案和脱敏手机号，供成员管理使用。已关闭账号不出现在目录中 |
 | `DELETE /v1/admin/users/{id}` | 管理员 | `confirm:true`；关闭账号并清理资料，保留历史交易 |
 | `PATCH /v1/admin/users/{id}` | 管理员；`disabled` | 停用/启用用户并撤销用户会话；当前无对应按钮 |
-| `GET /v1/admin/users/{id}/details` | 管理员 | 注册手机号、核验银行卡尾号、小程序微信绑定状态与微信昵称（`wechatNickname`），以及历史联系微信号；成员详情弹窗 |
+| `GET /v1/admin/users/{id}/details` | 管理员 | 注册手机号、核验银行卡尾号、小程序微信绑定状态与微信昵称（`wechatNickname`），以及默认微信号（兼容历史联系微信号）；成员详情弹窗 |
 | `GET /v1/admin/dashboard` | 任一员工 | 实收、订单、成员、7 日趋势和游戏分布；概览页 |
 | `GET /v1/admin/settlements` | 管理员/财务 | 收入记账记录，只读；没有独立结算菜单 |
 | `GET /v1/admin/audit` | 管理员 | 旧后台兼容入口，返回空列表 |
@@ -826,3 +826,11 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 管理员成员详情新增 `wechatNickname`；`contactWechat` 只用于显示 2026-12-07 前填写的历史微信号。`OrderService` 不再依赖 `WechatLoginService`。
 - 数据库对应 Flyway V22（见数据库手册），需要先于新版后端执行。
 - 验证：Java 21 回归 221 项通过、2 项按条件跳过。专项覆盖绑定时保存和加密昵称、头像格式校验、未绑定返回 409、H5 会话返回 403、只改昵称时保留头像、小程序不带微信号也能下单。
+
+### 2026-12-07 微信绑定同步平台头像昵称与账号默认微信号（V23）
+
+- 小程序绑定（`POST /v1/auth/wechat/mini-program/bind`）和更新微信资料（`POST /v1/account/wechat-profile`）提交的 `nickname`（1～32 字）和 `avatar`（方形 JPEG）除了写入微信绑定记录，同时在同一事务写入平台账号资料（`club_user.name`、`account_avatar.user_jpeg`，若为入驻护航者则同步 `service_profile.name` 并刷新在线目录缓存）；`wechat-profile` 允许只更新其中一项。
+- 微信内 H5 绑定（`POST /v1/auth/wechat/h5/bind`）改为请求 `snsapi_userinfo` 作用域；授权回调（`GET /v1/auth/wechat/h5/callback`）通过微信 `/sns/userinfo` 拉取昵称和头像（仅允许 `thirdwx.qlogo.cn`/`wx.qlogo.cn`，并裁剪缩放为 192px 方形 JPEG），同步写入绑定记录与平台账号资料。拉取失败不阻断绑定。
+- 个人资料接口（`GET/PATCH /v1/account/profile`）新增 `defaultWechat`（0～64 字，AES-GCM 加密存于 `club_user.default_wechat_cipher`，空字符串清空；注销账号时清空）。下单接口（`POST /v1/orders`）在未传入 `contactWechat` 字段时自动回落使用用户的 `defaultWechat`。
+- 数据库对应 Flyway V23（见数据库手册）。`server/openapi.json` 已同步。
+- 验证：Java 21 回归 221 项通过、2 项按条件跳过（含小程序/H5 绑定同步平台头像昵称、默认微信号加密存储与下单默认值/覆盖用例）。本轮修改尚未部署公网。

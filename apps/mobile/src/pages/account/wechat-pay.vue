@@ -525,7 +525,7 @@ function scheduleMiniRefresh() {
 
 function bindMiniPaymentAccount() {
   if (!miniNeedsBinding.value || busy.value || checking.value) return;
-  uni.navigateTo({ url: '/pages/account/security?mode=bind-wechat' });
+  uni.navigateTo({ url: '/pages/account/profile?mode=bind-wechat' });
 }
 // #endif
 

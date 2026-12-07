@@ -86,7 +86,7 @@ const wechatNotice=computed(()=>{
     if(login==='error')return '微信登录失败，请重试或使用手机号登录';
     return loading.value?'正在恢复微信登录…':'微信登录未完成，请重试或使用手机号登录';
   }
-  return wechatCallback?.kind==='bind'?'请登录并在账号安全中查看微信绑定状态':'';
+  return wechatCallback?.kind==='bind'?'请登录并在编辑资料中查看微信绑定状态':'';
 });
 type Sheet='identity-required'|'checkout'|'pay'|'order'|'refund'|'finish'|'help'|'apply'|'assistants'|'onboarding';
 const sheet=ref<Sheet|null>(null),selectedOrder=ref<Order|null>(null);
@@ -284,13 +284,25 @@ function requestPayment(){
 
 let checkoutAttempt=0;
 const contactPhoneTouched=ref(false);
-watch(sheet,(value,previous)=>{if(previous==='checkout'&&value!=='checkout'){checkoutAttempt++;contactPhone.value='';}});
-async function prefillRegistrationPhone(){
+const contactWechatTouched=ref(false);
+watch(sheet,(value,previous)=>{if(previous==='checkout'&&value!=='checkout'){checkoutAttempt++;contactPhone.value='';contactWechat.value='';}});
+async function prefillCheckoutContacts(){
   const attempt=++checkoutAttempt,userId=identity.session?.userId;
-  try{
-    const contact=await api.registrationContact();
-    if(attempt===checkoutAttempt&&sheet.value==='checkout'&&identity.session?.userId===userId&&contact.userId===userId&&!contactPhoneTouched.value)contactPhone.value=contact.phone;
-  }catch{/* Keep manual entry available if the account has no number or the request fails. */}
+  const active=()=>attempt===checkoutAttempt&&sheet.value==='checkout'&&identity.session?.userId===userId;
+  const cachedProfile=identity.profile;
+  if(userId&&cachedProfile&&cachedProfile.userId===userId&&cachedProfile.defaultWechat&&!contactWechatTouched.value){
+    contactWechat.value=cachedProfile.defaultWechat;
+  }
+  await Promise.all([
+    api.registrationContact().then(contact=>{
+      if(active()&&contact.userId===userId&&!contactPhoneTouched.value)contactPhone.value=contact.phone;
+    }).catch(()=>{}),
+    identity.refreshProfile().then(profile=>{
+      if(active()&&profile&&profile.userId===userId&&!contactWechatTouched.value&&profile.defaultWechat){
+        contactWechat.value=profile.defaultWechat;
+      }
+    }).catch(()=>{}),
+  ]);
 }
 async function readAccountIdentity(userId:string){
   const status=await api.userIdentity();
@@ -315,8 +327,8 @@ async function checkOrdering(){
 function prepareCheckout(item:Product){
   selectedProduct.value=item;
   checkoutType.value=item.serviceType;
-  quantity.value=1;copies.value=1;contactPhone.value='';contactWechat.value='';note.value='';contactPhoneTouched.value=false;sheet.value='checkout';
-  void prefillRegistrationPhone();
+  quantity.value=1;copies.value=1;contactPhone.value='';contactWechat.value='';note.value='';contactPhoneTouched.value=false;contactWechatTouched.value=false;sheet.value='checkout';
+  void prefillCheckoutContacts();
 }
 async function initializeFlow(){
   if(!flow)return;
@@ -504,11 +516,12 @@ onMounted(async()=>{
     navigate('me');
     if(wechatCallback.result==='success'){
       const owner=identity.session.userId;
+      refreshDisplayedProfile();
       const channel=currentWechatLoginChannel(isWeixinMiniProgram);
       const bindings=channel?await api.wechatBindings().catch(()=>null):null;
-      if(owner===identity.session?.userId)notify(channel&&bindings?.[channel]?'微信已绑定到当前账号':'请在账号安全中查看绑定状态');
+      if(owner===identity.session?.userId)notify(channel&&bindings?.[channel]?'微信已绑定到当前账号':'请在编辑资料中查看绑定状态');
     }else if(wechatCallback.result==='conflict')notify('该微信已被绑定，请检查账号后重试');
-    else notify('微信绑定失败，请在账号安全中重试');
+    else notify('微信绑定失败，请在编辑资料中重试');
   }
 });
 onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);});
@@ -603,7 +616,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                   <input v-model="contactPhone" class="checkout-input" type="text" inputmode="tel" aria-label="联系电话" placeholder-class="field-placeholder" :cursor-spacing="24" :maxlength="24" placeholder="请输入联系电话" @input="contactPhoneTouched=true"/>
                 </view>
                 <view class="checkout-field-row"><text class="checkout-label">微信号</text>
-                  <input v-model="contactWechat" class="checkout-input" aria-label="微信号" placeholder-class="field-placeholder" :cursor-spacing="24" :maxlength="64" placeholder="选填，方便成员联系"/>
+                  <input v-model="contactWechat" class="checkout-input" aria-label="微信号" placeholder-class="field-placeholder" :cursor-spacing="24" :maxlength="64" placeholder="选填，方便成员联系" @input="contactWechatTouched=true"/>
                 </view>
                 <view class="checkout-note-row"><text class="checkout-label">备注</text>
                   <textarea v-model="note" class="checkout-note" aria-label="备注" placeholder-class="field-placeholder" :cursor-spacing="24" :disable-default-padding="true" placeholder="开始时间、游戏偏好等" :maxlength="200"/>
