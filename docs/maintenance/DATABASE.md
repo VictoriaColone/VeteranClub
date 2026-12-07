@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码为 **Flyway V23**，公网为 **V22**（V23 待发布），和产品版本独立 |
+| 结构版本 | 代码及公网均为 **Flyway V23**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -1107,5 +1107,5 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 
 - V23 为 `club_user` 新增可空的 `default_wechat_cipher VARCHAR(512) DEFAULT NULL`，用于加密保存用户在「编辑资料」中填写的默认联系微信号。账号注销时由 `AccountClosureMapper` 一并清空。
 - 旧数据：对于未注销且 `default_wechat_cipher` 为空的账号，V23 自动将 `login_identity` 中最近一条 V16 留存的小程序 `contact_wechat_cipher` 回填到 `club_user.default_wechat_cipher`。
-- 发布顺序：先做 RDS 快照，由 DBA 执行 [`default-contact-wechat-v23.sql`](../../server/src/main/resources/db/schema/default-contact-wechat-v23.sql)，再部署新版后端，由应用校验列并完成旧数据回填及 Flyway V23 登记。生产尚未执行 V23。
+- 发布顺序：先做 RDS 快照，由 DBA 执行 [`default-contact-wechat-v23.sql`](../../server/src/main/resources/db/schema/default-contact-wechat-v23.sql)，再部署新版后端，由应用校验列并完成旧数据回填及 Flyway V23 登记。2026-12-07 15:42（上海时间）已在生产完成：以 RDS 手工快照 `3267165842` 建立恢复点，由临时 DDL 账号预建 `default_wechat_cipher` 列及回填并立即删除临时账号，新版应用完成 Flyway V23 登记。
 - 验证：Java 21 集成测试在 H2 上迁移至 V23，并验证加密写入、下单默认带入及清空逻辑。

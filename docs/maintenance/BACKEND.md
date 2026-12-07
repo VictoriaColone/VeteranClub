@@ -833,4 +833,4 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 微信内 H5 绑定（`POST /v1/auth/wechat/h5/bind`）改为请求 `snsapi_userinfo` 作用域；授权回调（`GET /v1/auth/wechat/h5/callback`）通过微信 `/sns/userinfo` 拉取昵称和头像（仅允许 `thirdwx.qlogo.cn`/`wx.qlogo.cn`，并裁剪缩放为 192px 方形 JPEG），同步写入绑定记录与平台账号资料。拉取失败不阻断绑定。
 - 个人资料接口（`GET/PATCH /v1/account/profile`）新增 `defaultWechat`（0～64 字，AES-GCM 加密存于 `club_user.default_wechat_cipher`，空字符串清空；注销账号时清空）。下单接口（`POST /v1/orders`）在未传入 `contactWechat` 字段时自动回落使用用户的 `defaultWechat`。
 - 数据库对应 Flyway V23（见数据库手册）。`server/openapi.json` 已同步。
-- 验证：Java 21 回归 221 项通过、2 项按条件跳过（含小程序/H5 绑定同步平台头像昵称、默认微信号加密存储与下单默认值/覆盖用例）。本轮修改尚未部署公网。
+- 验证：Java 21 回归 221 项通过、2 项按条件跳过（含小程序/H5 绑定同步平台头像昵称、默认微信号加密存储与下单默认值/覆盖用例）。2026-12-07 15:42（上海时间），生产切换至 `20261207-wechat-bind-profile-e47ba68`（drop-in `99-zh-wechat-bind-profile.conf`），Flyway V23 登记成功。公网核验健康 UP，支付、登录渠道以及 `/v1/account/profile`、`/v1/account/wechat-profile`、`/v1/wallet/bank/verification` 鉴权均正常。
