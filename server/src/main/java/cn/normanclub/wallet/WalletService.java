@@ -186,9 +186,12 @@ public class WalletService {
     }
     public List<Map<String,Object>> list(Actor a){a.roles("admin","finance");return db.withdrawals(null).stream().map(this::view).toList();}
     private WalletMapper.Withdrawal locked(String id){var snapshot=db.withdrawal(Inputs.identifier(id));require(snapshot!=null,404,"提现记录不存在");require(profiles.lockProfile(snapshot.playerId)!=null,409,"成员档案缺失");return db.withdrawal(id);}
-    @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> cancel(Actor a,String id){a.user();var w=locked(id);require(w.userId.equals(a.id()),403,"无权撤销该提现");require(w.status.equals("pending"),409,"仅待审核提现可以撤销");release(w,"cancelled");audit.record(a.name(),"撤销提现",w.id,"余额已解冻");return view(w);}
+    @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> cancel(Actor a,String id){a.user();throw new ApiException(409,"提现提交后进入待付款，如需退回请联系后台拒绝");}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> details(Actor a,String id,Map<String,Object> body){
-        a.roles("admin","finance");Inputs in=new Inputs(body,"password");password(a,in.secret("password",1,72));var w=locked(id);require(Set.of("approved","processing").contains(w.status),409,"审核通过后可核对付款账户");audit.record(a.name(),"查看提现付款账户",w.id,"敏感账户信息仅本次展示，不记入日志");
+        a.roles("admin","finance");
+        if(body!=null&&!body.isEmpty())new Inputs(body,"password");
+        var w=locked(id);
+        audit.record(a.name(),"查看提现付款账户",w.id,"敏感账户信息仅本次展示，不记入日志");
         String channel=w.channel==null?CHANNEL_BANK:w.channel;
         if(CHANNEL_WECHAT_QR.equals(channel)){
             var snapshot=db.withdrawalWechatQr(w.id);
@@ -200,19 +203,28 @@ public class WalletService {
         return map("channel",CHANNEL_BANK,"holder",crypto.decrypt(w.holderCipher),"bankNumber",crypto.decrypt(w.numberCipher),"bankName",w.bankName,"amount",w.amount);
     }
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> action(Actor a,String id,String action,Map<String,Object> body){
-        a.roles("admin","finance");Inputs in=new Inputs(body,"note","password","reference","confirm");password(a,in.secret("password",1,72));var w=locked(id);String note=plain(in,"note",2,500);
+        a.roles("admin","finance");
+        Inputs in=new Inputs(body==null?Map.of():body,"note","password","reference","confirm");
+        var w=locked(id);
+        String note=in.optional("note",500);
         switch(action){
-            case "approve" -> {if(w.status.equals("approved"))return view(w);require(w.status.equals("pending"),409,"提现已经审核");w.status="approved";w.reviewNote=note;}
-            case "reject" -> {require(Set.of("pending","approved").contains(w.status),409,"已进入付款处理，须先核对实际打款结果");w.reviewNote=note;release(w,"rejected");}
-            case "start" -> {if(w.status.equals("processing"))return view(w);require(w.status.equals("approved"),409,"请先审核提现");w.status="processing";w.paymentNote=note;}
             case "paid" -> {
-                String reference=plain(in,"reference",4,100);require(in.bool("confirm"),400,"请确认已核对实际到账及银行流水");
-                if(w.status.equals("paid")){require(reference.equals(w.paymentReference),409,"已登记不同的银行流水");return view(w);}
-                require(w.status.equals("processing"),409,"请先进入付款处理");require(db.referenceOwner(reference)==null,409,"该银行流水已用于其他提现");
+                String reference=in.optional("reference",100);
+                if(w.status.equals("paid")){
+                    if(!reference.isEmpty()&&w.paymentReference!=null)require(reference.equals(w.paymentReference),409,"已登记不同的银行流水");
+                    return view(w);
+                }
+                require(w.status.equals("pending"),409,"仅待付款提现可标记已付款");
+                if(!reference.isEmpty())require(db.referenceOwner(reference)==null,409,"该银行流水已用于其他提现");
                 for(var x:db.allocations(w.id)){var i=db.income(x.incomeId);require(i.frozen>=x.amount,409,"提现冻结记录不一致");i.frozen-=x.amount;i.paid+=x.amount;db.updateIncome(i);if(i.paid==i.amount)db.syncIncome(i.incomeId,(int)i.amount,"paid",clock.millis());}
-                w.status="paid";w.paymentReference=reference;w.paymentNote=note;w.paidAt=clock.millis();entry(w.playerId,"real","paid",w.id,w.amount);
+                w.status="paid";w.paymentReference=reference.isEmpty()?null:reference;w.paymentNote=note.isEmpty()?null:note;w.paidAt=clock.millis();entry(w.playerId,"real","paid",w.id,w.amount);
             }
-            case "not-paid" -> {require(w.status.equals("processing")&&in.bool("confirm"),409,"需确认银行侧未付款，状态不明时不得解冻");w.paymentNote=note;release(w,"failed");}
+            case "reject" -> {
+                if(w.status.equals("rejected"))return view(w);
+                require(w.status.equals("pending"),409,"仅待付款提现可拒绝");
+                w.reviewNote=note.isEmpty()?null:note;
+                release(w,"rejected");
+            }
             default -> throw new ApiException(404,"不支持的提现操作");
         }
         w.updatedAt=clock.millis();db.updateWithdrawal(w);audit.record(a.name(),"提现："+action,w.id,w.amount+" 分；"+w.status);return view(w);

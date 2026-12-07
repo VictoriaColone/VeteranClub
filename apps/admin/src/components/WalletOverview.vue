@@ -6,7 +6,8 @@ import { api, useStaff } from '../store';
 import VirtualSettlementDesk from './VirtualSettlementDesk.vue';
 import WithdrawalDesk from './WithdrawalDesk.vue';
 
-const emit = defineEmits<{ expired: [] }>();
+const props = defineProps<{ pendingWithdrawals?: number }>();
+const emit = defineEmits<{ expired: []; pendingCount: [count: number] }>();
 const staff = useStaff();
 const sections = [
   { id: 'platform', label: '平台收益' },
@@ -24,6 +25,12 @@ const loadError = ref('');
 const settlementOpen = ref(false);
 const withdrawalsOpen = ref(false);
 const sectionLabel = computed(() => active.value === 'platform' ? '平台收益' : '打手收益');
+const deskPendingCount = ref<number | null>(null);
+const pendingCount = computed(() => deskPendingCount.value ?? props.pendingWithdrawals ?? 0);
+function onPendingCount(count: number) {
+  deskPendingCount.value = count;
+  emit('pendingCount', count);
+}
 const amount = (fen: number) => `¥${money(fen)}`;
 let version = 0;
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -83,6 +90,7 @@ onUnmounted(() => {
           :class="{active:active===section.id}" :aria-pressed="active===section.id"
           aria-controls="wallet-overview-pane" @click="active=section.id">
           {{section.label}}
+          <span v-if="section.id==='members'&&pendingCount" class="todo-badge">{{pendingCount}}</span>
         </button>
       </nav>
       <el-button :icon="Refresh" :loading="loading" @click="load()">刷新收益</el-button>
@@ -147,10 +155,11 @@ onUnmounted(() => {
         <div class="panel wallet-disclosure">
           <button type="button" :aria-expanded="withdrawalsOpen" aria-controls="wallet-withdrawal-desk"
             @click="withdrawalsOpen=!withdrawalsOpen">
-            办理提现 <el-icon><component :is="withdrawalsOpen?ArrowUp:ArrowDown"/></el-icon>
+            <span class="wallet-disclosure-title">提现审批 <span v-if="pendingCount" class="todo-badge">{{pendingCount}}</span></span>
+            <el-icon><component :is="withdrawalsOpen?ArrowUp:ArrowDown"/></el-icon>
           </button>
           <div v-show="withdrawalsOpen" id="wallet-withdrawal-desk" class="wallet-disclosure-body">
-            <WithdrawalDesk v-if="withdrawalsOpen" @updated="load()" />
+            <WithdrawalDesk v-if="withdrawalsOpen" @updated="load()" @pending-count="onPendingCount" />
           </div>
         </div>
       </template>
@@ -179,6 +188,7 @@ onUnmounted(() => {
 .wallet-member-table td{font-variant-numeric:tabular-nums}
 .wallet-member-table .table-pagination{justify-content:flex-end}
 .wallet-disclosure>button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:52px;padding:12px 20px;text-align:left;font-size:14px;font-weight:600;color:var(--el-text-color-primary)}
+.wallet-disclosure-title{display:inline-flex;align-items:center;gap:8px}
 .wallet-disclosure>button:hover{background:var(--el-fill-color-lighter)}
 .wallet-disclosure>button:focus-visible,.wallet-sections>button:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:-3px}
 .wallet-disclosure-body{min-width:0;padding:0 16px 16px}

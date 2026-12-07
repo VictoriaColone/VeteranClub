@@ -387,8 +387,8 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
           if(!['admin','customer_service'].includes(s.role))owner(o,s);check(paid(o)&&o.status!=='cancelled','该订单不可申请退款');check(o.refundStatus==='none'||o.refundStatus==='rejected','该订单已有退款申请');check(!o.settlementId,'订单已进入结算批次，请联系客服处理结算调整');
           check(body.reason==null||(typeof body.reason==='string'&&body.reason.length<=200),'退款原因不能超过 200 字');const amount=Number(body.amount);check(Number.isInteger(amount)&&amount>0&&amount<=o.amount,'退款金额必须大于零，且不能超过实付金额');o.refundStatus='pending';o.refundReason=String(body.reason||'').trim()||'用户申请售后';o.refundAmount=amount;event(o,s,'已申请退款',o.refundReason);audit(db,s,'申请退款',o.id,o.refundReason);data=o;
         }else if(action==='review-refund'){
-          can(s,'admin','finance');check(o.refundStatus==='pending','该退款已被处理');check(body.approve===true||body.approve===false,'请选择审核结果');check(String(body.note||'').trim().length>=2,'请填写审核说明');o.refundReviewNote=String(body.note).slice(0,200);
-          if(body.approve){o.refundStatus='refunded';const left=o.amount-o.refundAmount!;o.earnings=o.memberCommission?totalMemberEarnings(o):Math.floor(left*(10000-o.commissionBps)/10000);if(left===0)o.status='cancelled';event(o,s,'模拟原路退款成功',o.refundReviewNote);}else{o.refundStatus='rejected';event(o,s,'退款申请未通过',o.refundReviewNote);}audit(db,s,body.approve?'批准退款':'拒绝退款',o.id,o.refundReviewNote);data=o;
+          can(s,'admin','finance');check(o.refundStatus==='pending','该退款已被处理');check(body.approve===true||body.approve===false,'请选择审核结果');o.refundReviewNote=String(body.note||'').trim().slice(0,200);
+          if(body.approve){o.refundStatus='refunded';const left=o.amount-o.refundAmount!;o.earnings=o.memberCommission?totalMemberEarnings(o):Math.floor(left*(10000-o.commissionBps)/10000);if(left===0)o.status='cancelled';event(o,s,'模拟原路退款成功',o.refundReviewNote||undefined);}else{o.refundStatus='rejected';event(o,s,'退款申请未通过',o.refundReviewNote||undefined);}audit(db,s,body.approve?'批准退款':'拒绝退款',o.id,o.refundReviewNote);data=o;
         }else throw new ApiError(404,'模拟接口不存在');if(o.memberCommission&&orderMembers(o).length)o.earnings=totalMemberEarnings(o);autoSettle(db);save(db);
       }else throw new ApiError(405,'请求方法不支持');
     }
@@ -404,7 +404,6 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
       const note=body.note??'';
       check(typeof note==='string','审核说明必须为文本');
       const reviewNote=note.trim();
-      check(body.status!=='rejected'||reviewNote.length>=2,'请填写未通过原因');
       check(reviewNote.length<=500&&!reviewNote.includes('\u0000'),'审核说明格式不正确');
       if(body.status==='assessment')check(a.status==='pending','已进入考核');
       if(approved){
@@ -419,7 +418,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
         p.approved=true;
       }
       a.status=body.status;a.score=body.score;a.reviewNote=reviewNote;a.reviewedAt=clock();
-      const auditDetail=approved?`专项考核通过，成绩 ${a.score} 分`:'资料审核通过，安排专项考核';
+      const auditDetail=approved?`专项考核通过，成绩 ${a.score} 分`:body.status==='rejected'?'申请未通过':'资料审核通过，安排专项考核';
       audit(db,s,'审核入驻申请',a.id,reviewNote||auditDetail);
       save(db);data=a;
     }
@@ -447,7 +446,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     else if(route==='/v1/admin/dashboard'&&method==='GET'){
       check(isStaff(s.role),'无权查看运营数据',403);const today=day(clock());const todayOrders=db.orders.filter(o=>day(o.createdAt)===today);
       const revenue=(list:Order[])=>list.filter(paid).reduce((n,o)=>n+o.amount-(o.refundStatus==='refunded'?o.refundAmount||0:0),0);
-      data={todayRevenue:revenue(db.orders.filter(o=>o.paidAt&&day(o.paidAt)===today)),todayOrders:todayOrders.length,liveOrders:db.orders.filter(o=>['accepted','serving','confirming'].includes(o.status)).length,refundPending:db.orders.filter(o=>o.refundStatus==='pending').length,onlinePlayers:db.players.filter(p=>p.approved&&p.available).length,totalPlayers:db.players.filter(p=>p.approved).length,availablePlayers:db.players.filter(p=>p.approved&&p.available&&!db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))).length,unassigned:db.orders.filter(o=>o.status==='waiting'&&o.refundStatus!=='pending').length,pendingPayout:db.orders.filter(unsettled).reduce((n,o)=>n+unsettledAmount(o),0),revenueTrend:Array.from({length:7},(_,i)=>{const d=day(clock()-(6-i)*86400000);const list=db.orders.filter(o=>day(o.createdAt)===d);return {label:d.slice(5).replace('-','/'),revenue:revenue(list),orders:list.length};}),gameDistribution:db.games.map(g=>({name:g.name,orders:db.orders.filter(o=>o.gameId===g.id&&paid(o)).length,color:g.color})),recentOrders:db.orders.slice().sort((a,b)=>b.createdAt-a.createdAt).slice(0,6),activity:db.audit.slice(0,6)} satisfies Dashboard;
+      data={todayRevenue:revenue(db.orders.filter(o=>o.paidAt&&day(o.paidAt)===today)),todayOrders:todayOrders.length,liveOrders:db.orders.filter(o=>['accepted','serving','confirming'].includes(o.status)).length,refundPending:db.orders.filter(o=>o.refundStatus==='pending').length,pendingApplications:db.applications.filter(a=>['pending','assessment'].includes(a.status)).length,pendingWithdrawals:0,onlinePlayers:db.players.filter(p=>p.approved&&p.available).length,totalPlayers:db.players.filter(p=>p.approved).length,availablePlayers:db.players.filter(p=>p.approved&&p.available&&!db.orders.some(o=>orderMembers(o).some(m=>m.playerId===p.id)&&['accepted','serving','confirming'].includes(o.status))).length,unassigned:db.orders.filter(o=>o.status==='waiting'&&o.refundStatus!=='pending').length,pendingPayout:db.orders.filter(unsettled).reduce((n,o)=>n+unsettledAmount(o),0),revenueTrend:Array.from({length:7},(_,i)=>{const d=day(clock()-(6-i)*86400000);const list=db.orders.filter(o=>day(o.createdAt)===d);return {label:d.slice(5).replace('-','/'),revenue:revenue(list),orders:list.length};}),gameDistribution:db.games.map(g=>({name:g.name,orders:db.orders.filter(o=>o.gameId===g.id&&paid(o)).length,color:g.color})),recentOrders:db.orders.slice().sort((a,b)=>b.createdAt-a.createdAt).slice(0,6),activity:db.audit.slice(0,6)} satisfies Dashboard;
     }
     else if(route==='/v1/admin/audit'&&method==='GET'){can(s,'admin');data=db.audit;}
     else if(route==='/v1/admin/products'&&method==='GET'){

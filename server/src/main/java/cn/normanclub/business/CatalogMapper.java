@@ -54,6 +54,7 @@ public interface CatalogMapper {
     @Update("UPDATE product SET title=#{title},description=#{description},task=#{task},price=#{price},active=#{active} WHERE id=#{id} AND seller_type='club'") void updateProduct(Product product);
     @Insert("INSERT INTO product(id,seller_type,seller_name,game_id,service_type,title,description,price,task,active,created_at) VALUES(#{id},'club',#{sellerName},#{gameId},#{serviceType},#{title},#{description},#{price},#{task},#{active},#{createdAt})") void insertProduct(Product p);
     @Select("<script>SELECT * FROM qualification_application <if test='!staff'>WHERE user_id=#{userId}</if> ORDER BY created_at DESC LIMIT 500</script>") List<Application> applications(boolean staff,String userId);
+    @Select("SELECT COUNT(*) FROM qualification_application WHERE status IN ('pending','assessment')") int pendingApplicationCount();
     @Select("SELECT * FROM qualification_application WHERE id=#{id}") Application application(String id);
     @Select("SELECT * FROM qualification_application WHERE id=#{id} FOR UPDATE") Application lockApplication(String id);
     @Insert("INSERT INTO qualification_application(id,user_id,player_id,name,service_type,game_ids,introduction,status,active_key,created_at) VALUES(#{id},#{userId},#{playerId},#{name},#{serviceType},#{gameIds},#{introduction},#{status},#{activeKey},#{createdAt})") void insertApplication(Application a);

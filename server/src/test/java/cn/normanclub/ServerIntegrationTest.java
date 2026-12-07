@@ -637,9 +637,10 @@ class ServerIntegrationTest {
     void approveGame(String id){catalog.review(operator,id,map("status","assessment","note","该项资料审核通过"));catalog.review(operator,id,map("status","approved","score",90,"note","该游戏该服务专项考核通过"));}
     @Test void assessmentSchedulingAndApprovalAllowMissingOrBlankNote(){
         User member=user();
-        String hourly=applyGame(member,"hourly","delta"),escort=applyGame(member,"escort","delta");
+        String hourly=applyGame(member,"hourly","delta"),escort=applyGame(member,"escort","delta"),rejectedApp=applyGame(user(),"escort","delta");
         assertEquals(409,assertThrows(ApiException.class,()->catalog.review(operator,hourly,map("status","approved","score",90))).status);
-        assertEquals(400,assertThrows(ApiException.class,()->catalog.review(operator,escort,map("status","rejected"))).status);
+        var rejected=catalog.review(operator,rejectedApp,map("status","rejected"));
+        assertEquals("rejected",rejected.get("status"));assertEquals("",rejected.get("reviewNote"));
         var scheduled=catalog.review(operator,hourly,map("status","assessment"));
         assertEquals("assessment",scheduled.get("status"));assertEquals("",scheduled.get("reviewNote"));
         assertEquals(409,assertThrows(ApiException.class,()->catalog.review(operator,hourly,map("status","assessment"))).status);
@@ -1430,11 +1431,11 @@ class ServerIntegrationTest {
         assertEquals(0,data(request("GET","/v1/admin/audit",null,adminHeaders)).size());
         assertEquals(0,data(request("GET","/v1/admin/dashboard",null,adminHeaders)).path("activity").size());
     }
-    @Test void withdrawalIsAtomicIdempotentAndCancelRestoresExactlyOnce(){
+    @Test void withdrawalIsAtomicIdempotentAndRejectRestoresExactlyOnce(){
         var f=completedWallet(true,10000);bind(f.member);String key=unique(),id=withdrawal(f.member,5000,key);assertEquals(id,withdrawal(f.member,5000,key));assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
         assertEquals(3000L,wallets.summary(f.member.actor).get("balance"));
-        assertEquals(409,assertThrows(ApiException.class,()->withdrawal(f.member,6000,key)).status);assertEquals(409,assertThrows(ApiException.class,()->bind(f.member)).status);assertEquals(403,assertThrows(ApiException.class,()->wallets.cancel(f.buyer.actor,id)).status);
-        wallets.cancel(f.member.actor,id);assertEquals(8000,available(f.member));assertThrows(ApiException.class,()->wallets.cancel(f.member.actor,id));assertEquals(8000,available(f.member));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE reference_id=?",Integer.class,id));
+        assertEquals(409,assertThrows(ApiException.class,()->withdrawal(f.member,6000,key)).status);assertEquals(409,assertThrows(ApiException.class,()->bind(f.member)).status);assertEquals(409,assertThrows(ApiException.class,()->wallets.cancel(f.member.actor,id)).status);
+        wallets.action(finance(),id,"reject",Map.of());assertEquals(8000,available(f.member));assertEquals("rejected",wallets.action(finance(),id,"reject",Map.of()).get("status"));assertEquals(8000,available(f.member));assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE reference_id=?",Integer.class,id));
     }
     @Test void financeOverviewUsesCompletedVerifiedOrdersAndSeparatesMemberFunds()throws Exception{
         String path="/v1/admin/wallet/overview";
@@ -1455,9 +1456,7 @@ class ServerIntegrationTest {
         bind(cash.member);
         var fin=finance();
         String paidWithdrawal=withdrawal(cash.member,1200,unique());
-        wallets.action(fin,paidWithdrawal,"approve",review("审核通过"));
-        wallets.action(fin,paidWithdrawal,"start",review("开始付款"));
-        wallets.action(fin,paidWithdrawal,"paid",map("note","核对银行流水","password",PASSWORD,"reference",unique(),"confirm",true));
+        wallets.action(fin,paidWithdrawal,"paid",Map.of());
         withdrawal(cash.member,2000,unique());
         catalog.updateProfile(operator,cash.member.actor.playerId(),map("approved",false));
         jdbc.update("""
@@ -1528,20 +1527,24 @@ class ServerIntegrationTest {
     @Test void concurrentWithdrawalsCannotOverspendOneIncome()throws Exception{
         var f=completedWallet(true,10000);bind(f.member);var gate=new CountDownLatch(1);try(var executor=Executors.newFixedThreadPool(2)){var work=new ArrayList<Future<Integer>>();for(int n=0;n<2;n++)work.add(executor.submit(()->{gate.await();try{withdrawal(f.member,5000,unique());return 200;}catch(ApiException e){return e.status;}}));gate.countDown();var result=new ArrayList<Integer>();for(var future:work)result.add(future.get(20,TimeUnit.SECONDS));Collections.sort(result);assertEquals(List.of(200,409),result);}assertEquals(3000,available(f.member));assertEquals(5000L,wallets.summary(f.member.actor).get("frozen"));
     }
-    @Test void manualPaymentRequiresApprovalReauthAndUniqueActualReference(){
+    @Test void simplifiedThreeStateWithdrawalAllowsDirectPaidAndRejectWithoutPasswordOrNote(){
         var f=completedWallet(true,10000);bind(f.member);String id=withdrawal(f.member,4000,unique());Actor fin=finance();
-        assertThrows(ApiException.class,()->wallets.details(fin,id,map("password",PASSWORD)));assertThrows(ApiException.class,()->wallets.action(fin,id,"paid",map("note","已核对流水","password",PASSWORD,"reference",unique(),"confirm",true)));
-        assertThrows(ApiException.class,()->wallets.action(fin,id,"approve",map("note","审核测试","password","wrong")));assertEquals("pending",walletDb.withdrawal(id).status);
-        wallets.action(fin,id,"approve",review("资料人工审核通过"));assertEquals("4111111111111111",wallets.details(fin,id,map("password",PASSWORD)).get("bankNumber"));wallets.action(fin,id,"start",review("开始人工转账处理"));
-        assertThrows(ApiException.class,()->wallets.cancel(f.member.actor,id));assertThrows(ApiException.class,()->wallets.action(fin,id,"reject",review("不得解冻不明付款")));assertThrows(ApiException.class,()->wallets.action(fin,id,"not-paid",review("未确认银行结果")));
-        String ref=unique();var payload=map("note","已对账确认银行付款","password",PASSWORD,"reference",ref,"confirm",true);wallets.action(fin,id,"paid",payload);wallets.action(fin,id,"paid",payload);
+        assertEquals("4111111111111111",wallets.details(fin,id,Map.of()).get("bankNumber"));
+        assertEquals(404,assertThrows(ApiException.class,()->wallets.action(fin,id,"approve",Map.of())).status);
+        assertEquals(404,assertThrows(ApiException.class,()->wallets.action(fin,id,"start",Map.of())).status);
+        assertEquals(404,assertThrows(ApiException.class,()->wallets.action(fin,id,"not-paid",Map.of())).status);
+        wallets.action(fin,id,"paid",Map.of());wallets.action(fin,id,"paid",Map.of());
+        assertEquals("paid",walletDb.withdrawal(id).status);
         assertEquals(4000L,wallets.summary(f.member.actor).get("settled"));assertEquals(4000,available(f.member));assertEquals("credited",ledgerDb.income(f.order.id,f.member.actor.playerId()).status);
-        clock.advance(300001);String second=withdrawal(f.member,4000,unique());wallets.action(fin,second,"approve",review("人工审核通过"));wallets.action(fin,second,"start",review("开始付款处理"));assertThrows(ApiException.class,()->wallets.action(fin,second,"paid",payload));assertEquals(4000L,wallets.summary(f.member.actor).get("frozen"));
-        wallets.action(fin,second,"not-paid",map("note","银行确认没有发生付款","password",PASSWORD,"confirm",true));assertEquals(4000,available(f.member));assertThrows(ApiException.class,()->wallets.action(fin,id,"not-paid",map("note","已付款不得解冻","password",PASSWORD,"confirm",true)));
+        assertEquals(409,assertThrows(ApiException.class,()->wallets.action(fin,id,"reject",Map.of())).status);
+        clock.advance(300001);String second=withdrawal(f.member,4000,unique());
+        wallets.action(fin,second,"reject",Map.of());assertEquals("rejected",walletDb.withdrawal(second).status);
+        assertEquals(4000,available(f.member));
+        assertEquals(409,assertThrows(ApiException.class,()->wallets.action(fin,second,"paid",Map.of())).status);
     }
     @Test void completedRefundFreezesIncomeAndCannotRaceAnAllocatedWithdrawal(){
         var f=completedWallet(true,10000);bind(f.member);String id=withdrawal(f.member,1000,unique());
-        assertEquals(409,assertThrows(ApiException.class,()->orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"))).status);wallets.cancel(f.member.actor,id);
+        assertEquals(409,assertThrows(ApiException.class,()->orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"))).status);wallets.action(finance(),id,"reject",Map.of());
         orders.act(f.buyer.actor,f.order.id,"refund",map("amount",1000,"reason","核实部分服务退款"));assertEquals(0,available(f.member));assertThrows(ApiException.class,()->withdrawal(f.member,100,unique()));
         assertEquals(8000L,wallets.summary(f.member.actor).get("pending"));assertEquals(8000L,wallets.summary(f.member.actor).get("balance"));
         orders.act(operator,f.order.id,"review-refund",map("approve",false,"note","核实服务无需退款"));assertEquals(8000,available(f.member));
@@ -1709,19 +1712,10 @@ class ServerIntegrationTest {
         assertEquals(200,financeLogin.statusCode(),financeLogin::body);
         var financeHeaders=cookieHeaders(financeLogin,true);
         String payoutPath="/v1/admin/withdrawals/"+id;
-        var reviewed=request("POST",payoutPath+"/approve",review("模拟提现审核通过"),financeHeaders);
-        assertEquals(200,reviewed.statusCode(),reviewed::body);
-        assertEquals("approved",data(reviewed).path("status").asText());
-        var started=request("POST",payoutPath+"/start",review("开始模拟付款"),financeHeaders);
-        assertEquals(200,started.statusCode(),started::body);
-        assertEquals("processing",data(started).path("status").asText());
-        String simulatedReference="SIMULATED-"+unique();
-        var receipt=map("note","集成测试模拟到账","password",PASSWORD,"reference",simulatedReference,"confirm",true);
         for(int attempt=0;attempt<2;attempt++){
-            var recorded=request("POST",payoutPath+"/paid",receipt,financeHeaders);
+            var recorded=request("POST",payoutPath+"/paid",Map.of(),financeHeaders);
             assertEquals(200,recorded.statusCode(),recorded::body);
             assertEquals("paid",data(recorded).path("status").asText());
-            assertEquals(simulatedReference,data(recorded).path("paymentReference").asText());
         }
 
         var replay=request("POST",withdrawalPath,amount,memberHeaders);

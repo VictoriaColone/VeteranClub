@@ -11,7 +11,7 @@
 | 产品版本 | **1.0.1**，前后端共用起始版本 |
 | 发布状态 | **未冻结正式发布快照**；公网部署已通过入口与健康检查 |
 | 核对日期 / 初始源码基线 | 2026-12-06（公网部署 `444a723`），Asia/Shanghai / `33695dc` |
-| 数据库结构 | 代码及公网均为 Flyway **V24**，迁移编号和产品版本独立 |
+| 数据库结构 | 代码及公网均为 Flyway **V25**，迁移编号和产品版本独立 |
 | 公网浏览器来源 | `https://www.veteranclub.icu`，H5 和管理后台共用同源 `/api/` |
 | 配套手册 | [前端：页面与入口](FRONTEND.md) · [数据库：表与字段](DATABASE.md) |
 
@@ -845,3 +845,15 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
   - `POST /v1/admin/withdrawals/{id}/bank`（`admin`/`finance` 验证登录密码并记录审计）在 `channel='wechat_qr'` 时返回该笔提现的 `qrCode` 快照供财务扫码人工转账，转账完成后沿用 `paid` 动作登记唯一微信转账单号。
 - 数据库对应 Flyway V24（见数据库手册），`server/openapi.json` 已同步。
 - 验证：Java 21 回归 223 项通过、2 项按条件跳过（含 V24 迁移兼容、后台打手收款码长宽比保持重编码、打手无银行卡提现到微信、收款码快照锁定与财务核对结清用例）。2026-12-07 22:28（上海时间），生产在 RDS 手工快照 `3267532123` 完成后切换至 `20261207-wechat-payee-qr-c8e92f1`（drop-in `99-zj-wechat-payee-qr.conf`），Flyway V24 迁移登记成功。公网核验健康 UP、登录与支付渠道、客服接口与管理后台收款码接口鉴权均正常。
+
+
+### 2026-12-07 管理后台免二次账密/说明、仪表盘待办聚合与提现三态精简（V25）
+
+- **三态提现状态机与免密码/免说明**：
+  - `WalletService` 将提现状态机精简为 `pending`（待付款）→ `paid`（已付款）或 `rejected`（已拒绝）；移除 `approve`、`start`、`not-paid` 与用户端 `cancel`（`POST /v1/wallet/withdrawals/{id}/cancel` 返回 409）。
+  - 管理员/财务调用 `POST /v1/admin/withdrawals/{id}/bank` 查看银行卡或微信收款码快照、调用 `POST /v1/admin/withdrawals/{id}/paid` 或 `reject` 时，已由后台员工会话 Cookie + CSRF 鉴权并保留审计日志，不再要求请求体提供管理员密码、`note`、`reference` 或 `confirm`。
+- **后台其余操作取消必填说明**：
+  - `OrderService` 改派（`assign`）与退款审核（`review-refund`）、`CatalogService` 入驻审核不通过（`rejected`）不再强制要求 `reason`/`note`（保留可选透传）。
+- **仪表盘待办聚合**：
+  - `GET /v1/admin/dashboard` 新增返回 `pendingApplications`（待审入驻申请数）与 `pendingWithdrawals`（待付款提现数），供管理后台轮询刷新全站待办红点气泡。
+- 数据库对应 Flyway **V25**（见数据库手册），`server/openapi.json` 已同步。

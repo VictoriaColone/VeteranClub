@@ -15,7 +15,6 @@ const identity = useIdentity();
 const wallet = ref<MemberWallet | null>(null);
 const loading = ref(true);
 const error = ref('');
-const cancelling = ref('');
 const title = computed(() => props.kind === 'withdrawals' ? '提现记录' : '收支明细');
 const entryLabels: Record<string, string> = {
   credit: '订单收入', refund: '退款调整', freeze: '申请提现', unfreeze: '提现解冻', paid: '提现已付款',
@@ -58,29 +57,9 @@ async function load() {
     }
   }
 }
-async function cancel(id: string) {
-  const owner = identity.session?.userId;
-  if (cancelling.value || !owner || !httpMode) return;
-  cancelling.value = id;
-  const current = () => props.visible && identity.session?.userId === owner && cancelling.value === id;
-  try {
-    const confirmed = await new Promise<boolean>(resolve => uni.showModal({
-      title: '撤销提现', content: '撤销后冻结金额将退回可提现余额。',
-      success: result => resolve(result.confirm), fail: () => resolve(false),
-    }));
-    if (!confirmed || !current()) return;
-    await api.cancelWithdrawal(id);
-    if (current()) await load();
-  } catch (e) {
-    if (current()) error.value = e instanceof Error ? e.message : '撤销失败，请稍后查询。';
-  } finally {
-    if (current()) cancelling.value = '';
-  }
-}
 watch(() => [props.visible, identity.session?.userId] as const, () => {
   revision++;
   clearTimeout(timer);
-  cancelling.value = '';
   wallet.value = null;
   error.value = '';
   if (props.visible) void load();
@@ -111,7 +90,6 @@ onUnmounted(() => { revision++; clearTimeout(timer); });
               <view v-if="w.reviewNote" class="account-subpage-note">审核说明：{{w.reviewNote}}</view>
               <view v-if="w.paymentNote" class="account-subpage-note">付款说明：{{w.paymentNote}}</view>
               <view v-if="w.paymentReference" class="account-subpage-note">付款流水：{{w.paymentReference}}</view>
-              <button v-if="httpMode&&w.status==='pending'" class="secondary cancel-button" :disabled="!!cancelling" hover-class="club-pressed" @tap="cancel(w.id)">撤销申请</button>
             </view>
           </view>
           <view v-else class="account-subpage-group records">

@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码及公网均为 **Flyway V24**，和产品版本独立 |
+| 结构版本 | 代码及公网均为 **Flyway V25**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -1119,3 +1119,11 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 - 旧数据：既有 `withdrawal_request` 记录的 `channel` 自动默认赋值为 `'bank'`，原有银行卡密文、尾号、状态、分配和流水保持不变；所有打手初始无 `member_wechat_payee_qr` 记录（用户端不透出「提现到微信」），待管理员按需在后台配置后自动对应该打手生效。
 - 发布顺序：先创建生产 RDS 手工快照，再由 DBA（或具备表变更权限的账号）执行 `member-wechat-payee-qr-v24.sql` 或由 Flyway 执行 V24 迁移并校验表/列约束，最后切换公网前端与小程序构建。2026-12-07 22:28（上海时间）已在生产完成：以 RDS 手工快照 `3267532123` 建立恢复点，新版应用完成 V24 结构迁移与校验登记（耗时 0.291s），既有银行卡提现记录自动标记为 `channel='bank'` 且数据完整保留。
 - 验证：H2 迁移测试覆盖 V23→V24 预建与自动建表两种路径、历史银行卡提现 `channel='bank'` 默认值兼容及重复迁移幂等。
+
+
+### 2026-12-07 提现状态三态精简 V25
+
+- **V25**（[`V25__Simplify_withdrawal_states.java`](../../server/src/main/java/db/migration/V25__Simplify_withdrawal_states.java)）将 `withdrawal_request.status` 统一收敛为三种状态：`pending`（待付款）、`paid`（已付款）、`rejected`（已拒绝）：
+  - 原 `approved`、`processing` 记录归并为 `pending`（其对应的 `wallet_income.frozen` 冻结分配保持不变）。
+  - 原 `failed`、`cancelled` 记录归并为 `rejected`（其冻结余额已在当时状态变更时完成释放）。
+- 发布顺序：先创建生产 RDS 手工快照，再部署 V25 后端完成数据状态归并与 Flyway 登记，最后切换公网前端与小程序构建。

@@ -120,7 +120,7 @@ class BankVerificationTest {
         assertEquals(request.get("id"),wallets.withdraw(mini,take,"web-sample").get("id"));
         assertEquals(request.get("id"),wallets.withdraw(web,take,"web-sample").get("id"));
         assertEquals(409,assertThrows(ApiException.class,() -> wallets.withdraw(web,take,"fresh-key")).status);
-        wallets.cancel(mini,(String)request.get("id"));
+        wallets.action(new Actor("st_fin","财务","finance",null,"tok_fin","staff",false),(String)request.get("id"),"reject",Map.of());
         assertEquals(100L,wallets.summary(web).get("available"));
     }
 

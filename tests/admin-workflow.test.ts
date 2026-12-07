@@ -19,12 +19,13 @@ test('客户目录包含未下单的注册用户；申请始终关联同一个�
   assert.equal(scheduled.reviewNote,'');
   assert.throws(()=>review(hourly,{status:'approved'}),/60～100/);
   review(hourly,{status:'approved',score:90});
-  assert.throws(()=>review(escort,{status:'rejected'}),/请填写未通过原因/);
+  const rejected=review(escort,{status:'rejected'}).data as Application;
+  assert.equal(rejected.status,'rejected');
   const history=server.dispatch('GET','/v1/applications',{},admin.token).data as Application[];
   assert.equal(history.find(a=>a.id===hourly.id)!.status,'approved');
   assert.equal(history.find(a=>a.id===hourly.id)!.reviewNote,'');
   assert.equal(history.find(a=>a.id===hourly.id)!.score,90);
-  assert.equal(history.find(a=>a.id===escort.id)!.status,'pending');
+  assert.equal(history.find(a=>a.id===escort.id)!.status,'rejected');
   assert.equal(users().filter(u=>u.id===user.userId).length,1);
 });
 

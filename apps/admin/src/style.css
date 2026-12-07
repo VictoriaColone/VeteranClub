@@ -23,3 +23,12 @@
 .main-shell { min-width: 0; }
 
 .auth-loading{min-height:100vh;display:grid;place-items:center;background:var(--club-bg);color:var(--club-secondary);font-size:14px}
+.todo-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;flex-shrink:0}
+.sidebar nav>button .todo-badge{margin-left:auto}
+.table-tabs>button>span.todo-badge{background:#ef4444;color:#fff;border-radius:999px;min-width:18px;height:18px;padding:0 5px;font-size:10px;font-weight:700;line-height:18px}
+.inline-todo-badge{margin-left:4px;min-width:16px;height:16px;padding:0 4px;font-size:10px}
+.bell-todo-badge{position:absolute;top:-6px;right:-8px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;border:1.5px solid #fff;font-variant-numeric:tabular-nums}
+.notification-list{display:grid;gap:8px;margin:10px 0 12px}
+.notification-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:6px;background:#faf9fd;font-size:12px;color:#575b6b}
+.notification-item:hover{background:#f3f0fb}
+.quick-action-count-row{display:flex;align-items:center;gap:6px;margin-top:4px}

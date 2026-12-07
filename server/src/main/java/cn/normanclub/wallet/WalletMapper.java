@@ -46,7 +46,7 @@ public interface WalletMapper {
         SELECT CASE WHEN EXISTS (SELECT 1 FROM wallet_income
             WHERE player_id=#{id} AND fund_mode IN ('real','virtual_pending') AND amount>paid)
         OR EXISTS (SELECT 1 FROM withdrawal_request
-            WHERE player_id=#{id} AND status IN ('pending','approved','processing'))
+            WHERE player_id=#{id} AND status='pending')
         THEN 1 ELSE 0 END
         """) boolean hasWalletObligations(String id);
     @Select("""
@@ -71,7 +71,8 @@ public interface WalletMapper {
     @Select("SELECT * FROM withdrawal_request WHERE user_id=#{user} AND request_key=#{key}") Withdrawal request(String user,String key);
     @Select("SELECT * FROM withdrawal_request WHERE id=#{id}") Withdrawal withdrawal(String id);
     @Select("<script>SELECT * FROM withdrawal_request <where><if test='player!=null'>player_id=#{player}</if></where> ORDER BY created_at DESC,id DESC LIMIT 200</script>") List<Withdrawal> withdrawals(String player);
-    @Select("SELECT COUNT(*) FROM withdrawal_request WHERE player_id=#{id} AND status IN ('pending','approved','processing')") int active(String id);
+    @Select("SELECT COUNT(*) FROM withdrawal_request WHERE player_id=#{id} AND status='pending'") int active(String id);
+    @Select("SELECT COUNT(*) FROM withdrawal_request WHERE status='pending'") int pendingWithdrawalCount();
     @Select("SELECT id FROM withdrawal_request WHERE payment_reference=#{reference}") String referenceOwner(String reference);
     @Insert("INSERT INTO withdrawal_request(id,user_id,player_id,player_name,request_key,channel,amount,status,holder_cipher,number_cipher,bank_name,last_four,created_at,updated_at) VALUES(#{id},#{userId},#{playerId},#{playerName},#{requestKey},#{channel},#{amount},#{status},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{createdAt},#{updatedAt})") void insertWithdrawal(Withdrawal w);
     @Update("UPDATE withdrawal_request SET status=#{status},review_note=#{reviewNote},payment_reference=#{paymentReference},payment_note=#{paymentNote},updated_at=#{updatedAt},paid_at=#{paidAt} WHERE id=#{id}") void updateWithdrawal(Withdrawal w);

@@ -117,7 +117,7 @@ export class ClubApi {
   createProduct(product:ProductCreate){return this.request<Product>('POST','/v1/admin/products',product);}
   updateProduct(id:string,changes:ProductUpdate){return this.request<Product>('PATCH',`/v1/admin/products/${encodeURIComponent(id)}`,changes);}
   apply(input:{serviceType:ServiceType;gameIds:string[];introduction:string}){return this.request<Application>('POST','/v1/applications',input);}
-  reviewApplication(id:string,input:{status:'approved';score:number;note?:string}|{status:'assessment';score?:number;note?:string}|{status:'rejected';score?:number;note:string}){return this.request<Application>('POST',`/v1/admin/applications/${id}/review`,input);}
+  reviewApplication(id:string,input:{status:'approved';score:number;note?:string}|{status:'assessment'|'rejected';score?:number;note?:string}){return this.request<Application>('POST',`/v1/admin/applications/${id}/review`,input);}
   /** @deprecated 接单状态仅由平台管理；旧用户写接口始终返回403。 */
   availability(available:boolean){return this.request<Player>('POST','/v1/player/availability',{available});}
   wallet(){return this.request<Wallet>('GET','/v1/player/wallet');}
@@ -138,8 +138,8 @@ export class ClubApi {
   virtualSettlement(){
     return this.request<VirtualSettlementOverview>('GET','/v1/admin/wallet/virtual-settlement');
   }
-  withdrawalAction(id:string,action:string,input:{note:string;password:string;reference?:string;confirm?:boolean}){return this.request<Withdrawal>('POST',`/v1/admin/withdrawals/${id}/${action}`,input);}
-  withdrawalBank(id:string,password:string){return this.request<WithdrawalPayeeDetails>('POST',`/v1/admin/withdrawals/${id}/bank`,{password});}
+  withdrawalAction(id:string,action:string,input:{note?:string;password?:string;reference?:string;confirm?:boolean}={}){return this.request<Withdrawal>('POST',`/v1/admin/withdrawals/${id}/${action}`,input);}
+  withdrawalBank(id:string){return this.request<WithdrawalPayeeDetails>('POST',`/v1/admin/withdrawals/${id}/bank`,{});}
   dashboard(){return this.request<Dashboard>('GET','/v1/admin/dashboard');}
   updatePlayer(id:string,data:Partial<Pick<Player,'available'|'approved'|'commissionBps'>>){return this.request<Player>('PATCH',`/v1/admin/players/${id}`,data);}
   settlements(){return this.request<Settlement[]>('GET','/v1/admin/settlements');}

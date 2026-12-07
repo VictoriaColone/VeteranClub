@@ -176,7 +176,7 @@ public class CatalogService {
     @Transactional public Map<String,Object> review(Actor actor,String id,Map<String,Object> body){
         actor.roles("admin");Inputs in=new Inputs(body,"status","score","note");String status=in.text("status",1,16);
         require(Set.of("assessment","approved","rejected").contains(status),400,"审核操作无效");
-        String note=status.equals("rejected")?in.text("note",2,500):in.optional("note",500);
+        String note=in.optional("note",500);
         var snapshot=db.application(Inputs.identifier(id));require(snapshot!=null,404,"申请不存在");
         // Account retirement closes applications under the same member lock.
         Profile p=db.lockProfile(snapshot.playerId);require(p!=null&&db.openAccount(p.userId)>0,404,"用户档案不存在");
@@ -188,7 +188,7 @@ public class CatalogService {
             p.approved=true;List<String> games=new ArrayList<>(strings(p.gameIds));games.addAll(strings(a.gameIds));p.gameIds=encode(games.stream().distinct().toList());db.updateProfile(p);
         }else if(in.has("score"))a.score=in.integer("score",0,100);
         a.status=status;a.reviewNote=note;a.reviewedAt=clock.millis();if(!status.equals("assessment"))a.activeKey=null;db.updateApplication(a);
-        String auditDetail=status.equals("approved")?"专项考核通过，成绩 "+a.score+" 分":"资料审核通过，安排专项考核";
+        String auditDetail=status.equals("approved")?"专项考核通过，成绩 "+a.score+" 分":status.equals("rejected")?"申请未通过":"资料审核通过，安排专项考核";
         audit.record(actor.name(),"审核入驻申请",a.id,note.isEmpty()?auditDetail:note);
         updates.changed();return applicationView(a);
     }

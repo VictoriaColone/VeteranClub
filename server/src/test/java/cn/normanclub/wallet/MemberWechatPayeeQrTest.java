@@ -71,6 +71,35 @@ class MemberWechatPayeeQrTest {
     }
 
     @Test
+    void v25SimplifiesWithdrawalStatesToThreeStates() throws Exception {
+        String url = "jdbc:h2:mem:v25_pre_" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE";
+        try (var conn = DriverManager.getConnection(url, "sa", ""); var sql = conn.createStatement()) {
+            var source = new SingleConnectionDataSource(conn, true);
+            Flyway.configure().dataSource(source).target("24").load().migrate();
+            sql.execute("""
+                INSERT INTO withdrawal_request(id,user_id,player_id,player_name,request_key,amount,status,created_at,updated_at) VALUES
+                ('WD_APP','u1','p1','成员','k1',100,'approved',1,1),
+                ('WD_PROC','u1','p1','成员','k2',100,'processing',1,1),
+                ('WD_FAIL','u1','p1','成员','k3',100,'failed',1,1),
+                ('WD_CAN','u1','p1','成员','k4',100,'cancelled',1,1),
+                ('WD_PAID','u1','p1','成员','k5',100,'paid',1,1)
+                """);
+            var flyway = Flyway.configure().dataSource(source).target("25").load();
+            assertEquals(1, flyway.migrate().migrationsExecuted);
+            assertEquals(0, flyway.migrate().migrationsExecuted);
+            try (var rows = sql.executeQuery("SELECT id, status FROM withdrawal_request")) {
+                var statuses = new java.util.HashMap<String, String>();
+                while (rows.next()) statuses.put(rows.getString(1), rows.getString(2));
+                assertEquals("pending", statuses.get("WD_APP"));
+                assertEquals("pending", statuses.get("WD_PROC"));
+                assertEquals("rejected", statuses.get("WD_FAIL"));
+                assertEquals("rejected", statuses.get("WD_CAN"));
+                assertEquals("paid", statuses.get("WD_PAID"));
+            }
+        }
+    }
+
+    @Test
     void adminConfiguresPlayerPayeeQrAndPlayerWithdrawsToWechatWithoutBankCard() throws Exception {
         String staffPass = "AdminPass123";
         String userPass = "PlayerPass123";
@@ -130,14 +159,11 @@ class MemberWechatPayeeQrTest {
         admin.saveWechatPayeeQr(adminActor, "u_pro", Map.of("qrCode", ""));
         assertEquals(Boolean.FALSE, wallets.summary(playerActor).get("wechatQrConfigured"));
 
-        wallets.action(financeActor, withdrawalId, "approve", Map.of("note", "核对无误准予出款", "password", staffPass));
-        var payeeInfo = wallets.details(financeActor, withdrawalId, Map.of("password", staffPass));
+        var payeeInfo = wallets.details(financeActor, withdrawalId, Map.of());
         assertEquals("wechat_qr", payeeInfo.get("channel"));
         assertEquals(saved.wechatPayeeQr(), payeeInfo.get("qrCode"));
 
-        wallets.action(financeActor, withdrawalId, "start", Map.of("note", "财务扫码转账中", "password", staffPass));
-        var paid = wallets.action(financeActor, withdrawalId, "paid",
-            Map.of("note", "微信扫码转账完成", "reference", "WX_TRANSFER_20261207_01", "confirm", true, "password", staffPass));
+        var paid = wallets.action(financeActor, withdrawalId, "paid", Map.of());
         assertEquals("paid", paid.get("status"));
         assertEquals(5000L, wallets.summary(playerActor).get("settled"));
     }

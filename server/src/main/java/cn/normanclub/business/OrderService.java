@@ -83,7 +83,7 @@ public class OrderService {
                 require(o.paidAt!=null&&Set.of("waiting","accepted").contains(o.status)&&!frozen(o),409,"当前订单不可接取或改派");if(!assign)require(o.status.equals("waiting"),409,"订单已被接取");
                 String pid=assign?in.text("playerId",1,48):a.playerId();Profile p=catalog.lockProfile(pid);validMember(o,p);if(!assign)require(o.preferredPlayerId==null||o.preferredPlayerId.equals(pid),403,"这是其他成员的指定邀请");
                 if(Objects.equals(o.playerId,pid)&&o.status.equals("accepted"))return views.view(o,a);
-                String reason=in.optional("reason",200);if(o.playerId!=null)require(reason.length()>=2,400,"改派必须填写原因");require(db.busy(pid)==null,409,"该成员还有未完成订单");
+                String reason=in.optional("reason",200);require(db.busy(pid)==null,409,"该成员还有未完成订单");
                 String previous=o.playerName;db.release(o.id);db.clearMembers(o.id);db.occupy(pid,o.id);add(o,p,0);o.playerId=p.id;o.playerName=p.name;o.status="accepted";event(o,a.name(),previous==null?"成员已接单":"订单已改派",(previous==null?"":previous+" → ")+p.name+(reason.isEmpty()?"":" · "+reason));
             }
             case "add-assistant" -> {Inputs in=new Inputs(body,"playerId");lead(o,a);require(o.serviceType.equals("escort")&&o.status.equals("accepted")&&!frozen(o),409,"仅待开始的护航订单可以添加副手");List<Member> members=db.members(o.id);require(members.size()<8,409,"协作人数已达上限");Profile p=catalog.lockProfile(in.text("playerId",1,48));validMember(o,p);require(members.stream().noneMatch(m->m.playerId.equals(p.id))&&db.busy(p.id)==null,409,"该成员已加入协作或另有未完成订单");db.occupy(p.id,o.id);add(o,p,members.stream().mapToInt(m->m.position).max().orElse(0)+1);event(o,a.name(),"已添加副手",p.name+(o.memberCommission?" · 服务金额均分后按各自比例抽佣":" · 沿用旧订单净报酬均分规则"));}
@@ -125,12 +125,12 @@ public class OrderService {
                     require(r.amount==o.amount,409,"小程序金币订单只支持全额退还原金币");
                 }
                 r.reason=in.optional("reason",200);if(r.reason.isEmpty())r.reason="用户申请售后";r.status="pending";r.createdAt=clock.millis();payments.insertRefund(r);o.refundId=r.id;o.refundAmount=r.amount;o.refundReason=r.reason;o.refundStatus="pending";event(o,a.name(),"已申请退款",r.reason);}
-            case "review-refund" -> {Inputs in=new Inputs(body,"approve","note");a.roles("admin","finance");require(o.refundStatus.equals("pending"),409,"该退款已经处理");Refund r=payments.lockRefund(o.refundId);require(r!=null,409,"退款记录缺失");r.reviewNote=in.text("note",2,500);r.reviewedAt=clock.millis();o.refundReviewNote=r.reviewNote;
+            case "review-refund" -> {Inputs in=new Inputs(body,"approve","note");a.roles("admin","finance");require(o.refundStatus.equals("pending"),409,"该退款已经处理");Refund r=payments.lockRefund(o.refundId);require(r!=null,409,"退款记录缺失");r.reviewNote=in.optional("note",500);r.reviewedAt=clock.millis();o.refundReviewNote=r.reviewNote.isEmpty()?null:r.reviewNote;
                 if(in.bool("approve")){
                     r.status="processing";o.refundStatus="processing";
                     tasks.enqueue("REFUND",r.id,clock.millis());
-                    event(o,a.name(),"退款审核通过，等待渠道处理",r.reviewNote);
-                }else{r.status="rejected";o.refundStatus="rejected";ledger.credit(o);event(o,a.name(),"退款申请未通过",r.reviewNote);}payments.updateRefund(r);}
+                    event(o,a.name(),"退款审核通过，等待渠道处理",o.refundReviewNote);
+                }else{r.status="rejected";o.refundStatus="rejected";ledger.credit(o);event(o,a.name(),"退款申请未通过",o.refundReviewNote);}payments.updateRefund(r);}
             default -> throw new ApiException(404,"接口不存在");
         }
         if(Set.of("refund","review-refund").contains(action))wallets.refundState(o,db);
