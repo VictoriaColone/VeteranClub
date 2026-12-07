@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码为 **Flyway V22**，公网为 V20（V21、V22 待发布），和产品版本独立 |
+| 结构版本 | 代码及公网均为 **Flyway V22**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -1093,12 +1093,12 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 
 - V21 删除 V20 新增的 `wallet_wechat_authorization`、`wallet_wechat_payout`、`wallet_wechat_bill`、`wallet_wechat_merchant_quota` 四张表和 `withdrawal_allocation.settled_amount` 列，并把 `withdrawal_request` 的 `holder_cipher`、`number_cipher`、`bank_name`、`last_four` 改回 NOT NULL。提现申请重新只保存银行卡快照。V20 迁移文件保留不动，避免已登记环境的校验和不一致。
 - 旧数据：零钱收款授权申请记录随表删除。只要存在零钱出款单或转账子单、任一分配有已到账金额，或有提现申请缺少银行卡快照，V21 就中止，不删除任何数据。这种情况先人工核对零钱出款，再执行迁移。银行卡提现申请、分配、收入和流水不改写。
-- 发布顺序：先做 RDS 快照，再只读确认 `wallet_wechat_payout` 和 `wallet_wechat_bill` 为空。由 DBA 执行 [`remove-wechat-balance-withdrawals-v21.sql`](../../server/src/main/resources/db/schema/remove-wechat-balance-withdrawals-v21.sql)，再部署新版后端，由应用核验结构并登记 Flyway V21。不要先部署新版后端：旧版服务仍会读写这些表。本次只改了代码，生产还没执行 V21。
+- 发布顺序：先做 RDS 快照，再只读确认 `wallet_wechat_payout` 和 `wallet_wechat_bill` 为空。由 DBA 执行 [`remove-wechat-balance-withdrawals-v21.sql`](../../server/src/main/resources/db/schema/remove-wechat-balance-withdrawals-v21.sql)，再部署新版后端，由应用核验结构并登记 Flyway V21。不要先部署新版后端：旧版服务仍会读写这些表。2026-12-07 14:48（上海时间）已在生产完成：以 RDS 手工快照 `3267120866` 建立恢复点，只读确认 4 张零钱表均为空、原银行卡提现 1 笔保留，停旧服务后由临时 DDL 账号执行 V21 并立即删除临时账号，新版应用完成 V21 登记。
 - 验证：H2 迁移测试覆盖 V20→V21 删除表和列、保留银行卡申请、恢复 NOT NULL 约束、重复迁移幂等，以及存在零钱出款单时拒绝迁移。
 
 ### 2026-12-07 小程序微信头像昵称 V22
 
 - V22 为 `login_identity` 增加可空的 `wechat_nickname_cipher VARCHAR(512)` 和 `wechat_avatar_jpeg BLOB`，只给 `wechat-mini` 绑定身份写入。账号注销删除登录身份时，这两列随记录删除。
 - 旧数据：已有绑定的两列为 NULL，用户可以在账号安全页补充；`contact_wechat_cipher` 保留，但不再写入。历史订单的联系微信号快照不变。
-- 发布顺序：先做 RDS 快照，由 DBA 执行 [`wechat-profile-v22.sql`](../../server/src/main/resources/db/schema/wechat-profile-v22.sql)，再部署新版后端，由应用核验两列并登记 V22（只有一列存在时迁移中止）。V21 和 V22 一起发布时，先执行 V21 的 DDL，再执行 V22 的 DDL。生产还没执行。
+- 发布顺序：先做 RDS 快照，由 DBA 执行 [`wechat-profile-v22.sql`](../../server/src/main/resources/db/schema/wechat-profile-v22.sql)，再部署新版后端，由应用核验两列并登记 V22（只有一列存在时迁移中止）。V21 和 V22 一起发布时，先执行 V21 的 DDL，再执行 V22 的 DDL。2026-12-07 14:48（上海时间）随 `20261207-bank-wechat-profile-4c92d17` 完成生产预建与 Flyway V22 登记（恢复点 RDS 快照 `3267120866`），临时 DDL 账号已移除。
 - 验证：后端集成测试在 H2 上从空库迁移到 V22，覆盖昵称密文和头像读写。

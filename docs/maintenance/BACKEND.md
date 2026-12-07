@@ -815,7 +815,7 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 
 - 所有者决定不通过微信商家转账向成员付报酬、实现平台抽佣，移除 2026-12-06 加入的微信零钱提现。删除了 `GET /v1/wallet/wechat-withdrawal`、`POST /v1/wallet/wechat-withdrawal/authorize`、`POST /v1/wallet/wechat-withdrawal/requests` 和收款授权通知入口，以及商家转账客户端、凭据、网关、出款任务、零钱提现服务和 Mapper。`CLUB_WECHAT_TRANSFER_*` 配置项不再读取，生产环境文件里的对应变量和出款商户凭据可以在部署后移除。`server/openapi.json` 已同步。
 - 提现恢复为只走银行卡：申请时保存银行卡快照，按 pending→approved→processing→paid 由财务人工办理。银行卡核验开关不再受零钱出款开关影响。成员抽佣比例、收入记账和金币订单、普通微信订单的解冻规则不变。账号关闭不再处理零钱授权记录。
-- 数据库对应 Flyway V21（见数据库手册）。发布时必须先确认生产没有零钱出款单，再执行 V21 DDL，最后部署新版后端。生产这次还没部署。
+- 数据库对应 Flyway V21（见数据库手册）。发布时必须先确认生产没有零钱出款单，再执行 V21 DDL，最后部署新版后端。2026-12-07 14:48（上海时间），生产切换至 `20261207-bank-wechat-profile-4c92d17`（drop-in `99-zg-bank-wechat-profile.conf`，已去掉全部 `--club.wechat-transfer.*` 参数，保持 `--club.bank-verification.enabled=true`），Flyway V21 与 V22 登记成功。公网核验健康 UP、微信支付渠道（JSAPI/Native/虚拟支付）、手机号/微信登录渠道、银行卡核验与微信资料接口鉴权均正常。
 - 验证：Java 21 回归 221 项通过、2 项按条件跳过，包含 V21 迁移专项测试。前端类型检查和 151 项测试通过。
 
 ### 2026-12-07 小程序绑定当前微信改为头像昵称
