@@ -130,7 +130,7 @@ const iconColor=computed(()=>isWorker.value?'#d9fd88':'#baa7f2');
         </button>
         <button class="club-account-menu-row" hover-class="club-pressed" :disabled="busy" @tap="emit('help')">
           <UniIcons type="headphones" :color="iconColor" :size="20"/>
-          <text class="club-account-menu-label">帮助与客服</text>
+          <text class="club-account-menu-label">联系客服</text>
           <UniIcons type="arrow-right" color="#8d98ad" :size="13"/>
         </button>
       </view>

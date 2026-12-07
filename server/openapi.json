@@ -288,6 +288,97 @@
         }
       }
     },
+    "/v1/auth/wechat/customer-service": {
+      "get": {
+        "summary": "查询微信服务号客服跳转与二维码状态",
+        "description": "匿名可读，单 IP 30 次/分钟限流。返回微信服务号「君茂竞技」（gh_6f722840e5c5）标识、微信内 H5 直跳地址（当配置或自动发现 __biz 时）、单用户小程序 URL Link（pages/flow/index?kind=help）及官方服务号永久二维码可用状态。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "name",
+                            "originalId",
+                            "qrCodeAvailable"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "example": "君茂竞技"
+                            },
+                            "originalId": {
+                              "type": "string",
+                              "example": "gh_6f722840e5c5"
+                            },
+                            "profileUrl": {
+                              "type": "string"
+                            },
+                            "miniUrlLink": {
+                              "type": "string"
+                            },
+                            "qrCodeAvailable": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/wechat/customer-service/qrcode": {
+      "get": {
+        "summary": "获取微信服务号官方二维码图片",
+        "description": "匿名可读，单 IP 30 次/分钟限流。返回内存缓存的「君茂竞技」微信服务号永久带参二维码图片（JPEG/PNG）；未配置或暂不可用时返回 404。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "二维码图片",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "服务号二维码暂不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/wechat/bindings": {
       "get": {
         "summary": "查询本人微信绑定",

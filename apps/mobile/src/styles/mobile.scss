@@ -215,3 +215,9 @@ button{margin:0;font:inherit;line-height:1.4;border:0;border-radius:0;padding:0;
 .member-commission{display:inline-block;margin-left:6px;font-size:10px;color:var(--club-muted)}
 
 .identity-menu-status{font-size:12px;color:#939bad;white-space:nowrap}
+
+.cs-qr-card{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;padding:20px 16px;border:1px solid var(--club-border);border-radius:var(--club-radius);background:var(--club-surface)}
+.cs-qr-image{display:block;width:196px;height:196px;padding:8px;border-radius:12px;background:#fff;object-fit:contain;box-sizing:border-box}
+.cs-qr-hint{font-size:12px;line-height:1.7;color:var(--club-secondary);text-align:center}
+.cs-actions{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+.cs-actions>.full{margin-top:0}

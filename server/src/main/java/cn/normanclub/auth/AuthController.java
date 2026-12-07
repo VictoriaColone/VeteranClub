@@ -1,5 +1,6 @@
 package cn.normanclub.auth;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Locale;
 import jakarta.servlet.http.*;
@@ -19,9 +20,12 @@ public class AuthController {
     private final WechatLoginService wechat;
     private final WechatMiniPhoneProvider miniPhone;
     private final ObjectProvider<H5PhoneLoginAvailability> h5Phone;
+    private final WechatCustomerServiceSupport customerService;
     public AuthController(AuthService auth,AbuseService abuse,ClubConfig config,AccountClosureService closure,WechatLoginService wechat,
-            WechatMiniPhoneProvider miniPhone,ObjectProvider<H5PhoneLoginAvailability> h5Phone){
+            WechatMiniPhoneProvider miniPhone,ObjectProvider<H5PhoneLoginAvailability> h5Phone,
+            WechatCustomerServiceSupport customerService){
         this.auth=auth;this.abuse=abuse;this.config=config;this.closure=closure;this.wechat=wechat;this.miniPhone=miniPhone;this.h5Phone=h5Phone;
+        this.customerService=customerService;
     }
     @PostMapping("/sms/send") ApiResponse<?> send(@AuthenticationPrincipal Actor actor,@RequestBody Map<String,Object> body,HttpServletRequest r){
         Inputs in=new Inputs(body,"phone","purpose");String phone=in.text("phone",11,11),purpose=in.has("purpose")?in.text("purpose",1,16):"login",ip=abuse.ip(r);
@@ -63,6 +67,16 @@ public class AuthController {
         return ApiResponse.ok(login.session(),r);
     }
     @GetMapping("/wechat/channels") ApiResponse<?> wechatChannels(HttpServletRequest r){return ApiResponse.ok(wechat.channels(),r);}
+    @GetMapping("/wechat/customer-service") ApiResponse<?> wechatCustomerService(HttpServletRequest r){
+        return ApiResponse.ok(customerService.info(abuse.ip(r)),r);
+    }
+    @GetMapping("/wechat/customer-service/qrcode") ResponseEntity<byte[]> wechatCustomerServiceQr(HttpServletRequest r){
+        var qr=customerService.qrCode(abuse.ip(r));
+        return ResponseEntity.ok()
+            .cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePublic())
+            .contentType(qr.contentType())
+            .body(qr.bytes());
+    }
     @GetMapping("/wechat/bindings") ApiResponse<?> wechatBindings(@AuthenticationPrincipal Actor actor,HttpServletRequest r){return ApiResponse.ok(wechat.bindings(actor),r);}
     @PostMapping("/wechat/mini-program") ApiResponse<?> wechatMiniLogin(@RequestBody Map<String,Object> body,HttpServletRequest r){
         require("mini-program".equals(r.getHeader("X-Client-Type")),400,"请在微信小程序中登录");

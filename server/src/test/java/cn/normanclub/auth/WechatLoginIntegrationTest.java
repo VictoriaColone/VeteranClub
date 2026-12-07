@@ -1,6 +1,7 @@
 package cn.normanclub.auth;
 
 import cn.normanclub.common.ApiException;
+import cn.normanclub.security.AbuseService;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.http.HttpClient;
@@ -79,6 +80,29 @@ class WechatLoginIntegrationTest {
     static class Fixtures {
         @Bean @Primary TestClock changingClock() { return new TestClock(); }
         @Bean @Primary FakeSms recordingSms() { return new FakeSms(); }
+        @Bean @Primary WechatCustomerServiceSupport stubCustomerService(
+                WechatLoginConfig config, AbuseService abuse, JsonMapper json, Clock clock) throws Exception {
+            HttpClient http = mock(HttpClient.class);
+            byte[] png = new byte[96];
+            png[0] = (byte) 0x89; png[1] = 0x50; png[2] = 0x4e; png[3] = 0x47;
+            when(http.<byte[]>send(any(HttpRequest.class), any())).thenAnswer(invocation -> {
+                HttpRequest req = invocation.getArgument(0);
+                @SuppressWarnings("unchecked") HttpResponse<byte[]> res = mock(HttpResponse.class);
+                when(res.statusCode()).thenReturn(200);
+                byte[] body = switch (req.uri().getPath()) {
+                    case "/cgi-bin/stable_token" -> "{\"access_token\":\"fixture-cs-token\",\"expires_in\":7200}".getBytes(StandardCharsets.UTF_8);
+                    case "/cgi-bin/freepublish/batchget" ->
+                        "{\"errcode\":0,\"item\":[{\"content\":{\"news_item\":[{\"url\":\"https://mp.weixin.qq.com/s?__biz=MzAxMjM0NTY3OA==&mid=1\"}]}}]}".getBytes(StandardCharsets.UTF_8);
+                    case "/cgi-bin/qrcode/create" -> "{\"errcode\":0,\"ticket\":\"fixture-qr-ticket\"}".getBytes(StandardCharsets.UTF_8);
+                    case "/cgi-bin/showqrcode" -> png;
+                    case "/wxa/generate_urllink" -> "{\"errcode\":0,\"url_link\":\"https://wxaurl.cn/fixtureHelp\"}".getBytes(StandardCharsets.UTF_8);
+                    default -> "{\"errcode\":40001}".getBytes(StandardCharsets.UTF_8);
+                };
+                when(res.body()).thenReturn(body);
+                return res;
+            });
+            return new WechatCustomerServiceSupport(config, abuse, json, clock, http);
+        }
     }
 
     static class TestClock extends Clock {
@@ -112,6 +136,19 @@ class WechatLoginIntegrationTest {
         var channels = data(request("GET", ROOT + "/phone/channels", null, Map.of()));
         assertTrue(channels.path("wechatMini").asBoolean());
         assertTrue(channels.path("sms").asBoolean());
+
+        var cs = data(request("GET", WECHAT + "/customer-service", null, Map.of()));
+        assertEquals("君茂竞技", cs.path("name").asText());
+        assertEquals("gh_6f722840e5c5", cs.path("originalId").asText());
+        assertEquals("https://mp.weixin.qq.com/mp/profile_ext?action=home&__biz=MzAxMjM0NTY3OA==#wechat_redirect", cs.path("profileUrl").asText());
+        assertEquals("https://wxaurl.cn/fixtureHelp", cs.path("miniUrlLink").asText());
+        assertTrue(cs.path("qrCodeAvailable").asBoolean());
+        var qrRes = HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + WECHAT + "/customer-service/qrcode")).GET().build(),
+            HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, qrRes.statusCode());
+        assertEquals("image/png", qrRes.headers().firstValue("content-type").orElse(""));
+        assertTrue(qrRes.body().length >= 64);
 
         String phone = nextPhone();
         int before = db.queryForObject("SELECT COUNT(*) FROM club_user", Integer.class);

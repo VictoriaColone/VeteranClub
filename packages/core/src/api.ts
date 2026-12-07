@@ -2,7 +2,7 @@ import { createMockTransport, ApiError } from './mock';
 import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
-import type {AdminWalletOverview,MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatProfile,WechatProfileInput,WechatWalletRecharge,Withdrawal} from './types';
+import type {AdminWalletOverview,MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatCustomerService,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatProfile,WechatProfileInput,WechatWalletRecharge,Withdrawal} from './types';
 import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, AdminMemberDetails, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
@@ -31,6 +31,7 @@ export class ClubApi {
   async smsRegister(phone:string,code:string,password:string){const session=await this.request<Session>('POST','/v1/auth/sms/register',{phone,code,password});this.session=session;return session;}
   async passwordLogin(phone:string,password:string){const session=await this.request<Session>('POST','/v1/auth/password/login',{phone,password});this.session=session;return session;}
   wechatLoginChannels(){return this.request<WechatLoginStatus>('GET','/v1/auth/wechat/channels');}
+  wechatCustomerService(){return this.request<WechatCustomerService>('GET','/v1/auth/wechat/customer-service');}
   wechatBindings(){return this.request<WechatLoginStatus>('GET','/v1/auth/wechat/bindings');}
   wechatProfile(){return this.request<WechatProfile>('GET','/v1/account/wechat-profile');}
   saveWechatProfile(profile:WechatProfileInput){return this.request<WechatProfile>('POST','/v1/account/wechat-profile',profile);}

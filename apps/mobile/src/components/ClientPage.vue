@@ -28,8 +28,9 @@ import {subscribeStatusChanges} from '../services/presence';
 import {receivableHallOrders,type HallScope} from '../services/hall-orders';
 import {assistantOptions} from '../services/assistant-options';
 import {currentWechatLoginChannel,restoreWechatCheckout,takeWechatCallback,WECHAT_UNBOUND} from '../services/wechat-login';
+import {OFFICIAL_ACCOUNT_ID,OFFICIAL_ACCOUNT_NAME,customerServiceQrUrl,isWechatUserAgent,openOfficialAccountInMiniProgram,resolveH5CustomerServiceRedirect} from '../services/customer-service';
 import {cashAmount,miniOrderAmount,orderAmount} from '../services/mobile-amounts';
-import { CLUB_NAME, ApiError, CATALOG_TTL_MS, mobileRefreshResources, refreshDelay, canServe, money, statusLabels, serviceLabels, time, orderMembers, participantEarnings, orderSummary, orderUnits, orderCopies, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, type UserIdentity, type Game, type Player, type Order, type Settlement, type ClubSettings, type ServiceType, type Application, type Product } from '@stellar/core';
+import { CLUB_NAME, ApiError, CATALOG_TTL_MS, mobileRefreshResources, refreshDelay, canServe, money, statusLabels, serviceLabels, time, orderMembers, participantEarnings, orderSummary, orderUnits, orderCopies, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, type UserIdentity, type Game, type Player, type Order, type Settlement, type ClubSettings, type ServiceType, type Application, type Product, type WechatCustomerService } from '@stellar/core';
 defineOptions({options:{styleIsolation:'apply-shared'}});
 useButtonKeys('.club-nav-control[role="button"]');
 const props=defineProps<{personalView?:'orders';initialStatus?:string;flow?:ClubFlow}>();
@@ -68,7 +69,7 @@ const serviceType=ref<ServiceType>('hourly'),search=ref(''),statusFilter=ref('al
 const workerView=computed(()=>identity.workspace==='worker');
 const activeMobileView=computed(()=>{
   if(personalView)return 'orders';
-  if(flow)return recruitFlow?'home':flow.kind==='onboarding'?'me':'orders';
+  if(flow)return recruitFlow?'home':(flow.kind==='onboarding'||flow.kind==='help')?'me':'orders';
   return tab.value==='home'&&workerView.value?'hall':tab.value;
 });
 const games=ref<Game[]>([]),players=ref<Player[]>([]),orders=ref<Order[]>([]),hall=ref<Order[]>([]),settlements=ref<Settlement[]>([]),settings=ref<ClubSettings|null>(null),applications=ref<Application[]>([]);
@@ -91,7 +92,7 @@ const wechatNotice=computed(()=>{
 type Sheet='identity-required'|'checkout'|'pay'|'order'|'refund'|'finish'|'help'|'apply'|'assistants'|'onboarding';
 const sheet=ref<Sheet|null>(null),selectedOrder=ref<Order|null>(null);
 const flowTitles:Record<Sheet,string>={'identity-required':'下单资格',checkout:'确认招募',pay:'订单支付',order:'订单详情',
-  refund:'申请售后',finish:'提交完成',help:'帮助与客服',apply:'申请入驻',assistants:'添加副手',onboarding:'护航入驻'};
+  refund:'申请售后',finish:'提交完成',help:'联系客服',apply:'申请入驻',assistants:'添加副手',onboarding:'护航入驻'};
 const pageTitle=computed(()=>recruitFlow?(sheet.value==='checkout'?'确认招募':identity.session?'招募资格':'登录后招募'):
   flow&&flow.kind!=='recruit-entry'?flowTitles[sheet.value??flow.kind]:personalView?
   (workerView.value?'我的接单':'我的订单'):tab.value==='me'?'我的':settings.value?.name||CLUB_NAME);
@@ -166,6 +167,70 @@ let catalogLoadedAt=0,loadedUserId='',refreshAgain=false,refreshVisibleAgain=fal
 let refreshCatalogAgain=false;
 let loadInFlight:Promise<void>|undefined;
 const guestHome=computed(()=>accountServiceAvailable&&!identity.session&&!personalView&&!flow);
+const guestHelpFlow=computed(()=>flow?.kind==='help'&&!identity.session);
+const customerService=ref<WechatCustomerService|null>(null);
+const customerServiceLoading=ref(false);
+const csQrFailed=ref(false);
+const csQrUrl=computed(()=>httpMode&&customerService.value?.qrCodeAvailable&&!csQrFailed.value
+  ?customerServiceQrUrl(import.meta.env.VITE_API_BASE_URL||''):'');
+const h5WechatBrowser=typeof navigator!=='undefined'&&isWechatUserAgent(navigator.userAgent);
+const h5CustomerServiceUrl=computed(()=>!isWeixinMiniProgram&&typeof navigator!=='undefined'
+  ?resolveH5CustomerServiceRedirect(customerService.value,navigator.userAgent):null);
+async function loadCustomerService():Promise<WechatCustomerService|null>{
+  if(!accountServiceAvailable)return customerService.value;
+  customerServiceLoading.value=true;
+  try{
+    const info=await api.wechatCustomerService();
+    csQrFailed.value=false;
+    customerService.value=info;
+    return info;
+  }catch{
+    return customerService.value;
+  }finally{
+    customerServiceLoading.value=false;
+  }
+}
+function openCustomerServiceSheet(){
+  if(flow?.kind==='help'){sheet.value='help';void loadCustomerService();return;}
+  openFlow('help');
+}
+async function contactCustomerServiceH5(){
+  if(!httpMode||typeof window==='undefined'||typeof navigator==='undefined'){
+    openCustomerServiceSheet();
+    return;
+  }
+  if(customerServiceLoading.value)return;
+  const info=await loadCustomerService();
+  const target=resolveH5CustomerServiceRedirect(info,navigator.userAgent);
+  if(target){window.location.assign(target);return;}
+  openCustomerServiceSheet();
+}
+function contactCustomerService(){
+  if(isWeixinMiniProgram){
+    openOfficialAccountInMiniProgram(openCustomerServiceSheet);
+    return;
+  }
+  void contactCustomerServiceH5();
+}
+function openOfficialAccountDirectly(){
+  if(isWeixinMiniProgram){
+    openOfficialAccountInMiniProgram(()=>notify('当前微信版本暂不支持直接打开，请长按识别二维码或微信搜索「'+OFFICIAL_ACCOUNT_NAME+'」'));
+    return;
+  }
+  // #ifdef H5
+  const target=h5CustomerServiceUrl.value;
+  if(target){window.location.assign(target);return;}
+  // #endif
+  copyOfficialAccountName();
+}
+function copyOfficialAccountName(){
+  uni.setClipboardData({
+    data:OFFICIAL_ACCOUNT_NAME,
+    showToast:false,
+    success:()=>notify('已复制微信服务号「'+OFFICIAL_ACCOUNT_NAME+'」，可在微信搜索关注'),
+    fail:()=>notify('请微信搜索服务号「'+OFFICIAL_ACCOUNT_NAME+'」')
+  });
+}
 const profileOwner=computed(()=>!personalView&&!flow&&tab.value==='me'?identity.session?.userId:undefined);
 function refreshDisplayedProfile(){if(profileOwner.value)void identity.refreshProfile().catch(()=>{});}
 watch(profileOwner,refreshDisplayedProfile,{immediate:true});
@@ -197,13 +262,21 @@ function load(silent=false,visibleOnly=false,forceCatalog=false):Promise<void>{
   return loadInFlight;
 }
 async function loadOnce(silent:boolean,visibleOnly:boolean,forceCatalog:boolean){
-  if(!accountServiceAvailable){loading.value=false;return;}
-  if(silent&&!identity.session&&!guestHome.value)return;
+  if(!accountServiceAvailable){
+    if(flow?.kind==='help'){sheet.value='help';flowReady=true;}
+    loading.value=false;return;
+  }
+  if(silent&&!identity.session&&!guestHome.value&&!guestHelpFlow.value)return;
   if(!silent)loading.value=true;let requestSession:typeof identity.session=null;
   const refreshCatalog=forceCatalog||!catalogLoadedAt||!silent||Date.now()-catalogLoadedAt>=CATALOG_TTL_MS;
   try{
     if(!identity.session&&!silent)await identity.restore();
     if(!identity.session){
+      if(flow?.kind==='help'){
+        if(!flowReady){sheet.value='help';flowReady=true;void loadCustomerService();}
+        error.value='';
+        return;
+      }
       if(guestHome.value&&refreshCatalog){
         const [latestGames,latestSettings,latestProducts]=await Promise.all([api.games(),api.settings(),api.products()]);
         if(!identity.session){
@@ -354,7 +427,10 @@ async function initializeFlow(){
     selectedOrder.value=order;
     sheet.value=flow.kind==='pay'&&isMine(order)&&order.status==='unpaid'?'pay':
       flow.assistants&&canEditTeam(order)?'assistants':'order';
-  }else if(flow.kind==='onboarding'||flow.kind==='help')sheet.value=flow.kind;
+  }else if(flow.kind==='onboarding'||flow.kind==='help'){
+    sheet.value=flow.kind;
+    if(flow.kind==='help')void loadCustomerService();
+  }
 }
 function openFlow(kind:ClubFlowKind,id?:string,part?:'assistants',replace=false){
   const url=nativeCheckout&&kind==='pay'&&id?paymentUrl(id):
@@ -530,7 +606,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
 <template>
   <view class="viewport-shell" :style="viewportStyle">
     <view class="mobile-app club-shell" :class="{'is-weixin':isWeixinMiniProgram}" :style="appStyle">
-      <template v-if="!identity.session&&!guestHome">
+      <template v-if="!identity.session&&!guestHome&&!guestHelpFlow">
         <view v-if="personalView||flow" class="club-nav" :style="topbarStyle">
           <button hover-class="club-pressed" class="club-nav-control" aria-label="返回上一页" @tap="leaveScreen">
             <uni-icons type="arrow-left" :size="21" color="#eef0f6"/>
@@ -729,7 +805,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               </view>
               <view class="detail-actions">
                 <button hover-class="club-pressed" v-if="isInvited(selectedOrder)" class="primary" :disabled="busy" @tap="action('accept')">接受邀请</button>
-                <button hover-class="club-pressed" class="secondary" @tap="openFlow('help')">联系客服</button>
+                <button hover-class="club-pressed" class="secondary" @tap="contactCustomerService">联系客服</button>
                 <template v-if="isMine(selectedOrder)">
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="secondary" :disabled="busy" @tap="action('cancel')">取消订单</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="primary" @tap="payOrder(selectedOrder)">{{nativeCheckout?'查看支付':'去付款'}}</button>
@@ -778,7 +854,31 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 :disabled="busy||(selectedOrder.serviceType==='escort'?!taskConfirmed:remaining(selectedOrder)>0)"
                 @tap="action('finish',selectedOrder,selectedOrder.serviceType==='escort'?{taskCompleted:taskConfirmed}:{})">提交完成</button>
             </view>
-            <view v-else-if="sheet==='help'" class="sheet-content flow-section"><view class="sheet-sub">服务遇到问题，可在订单详情申请售后。</view><view class="help-card"><uni-icons type="headphones" :size="35" color="#d9fd88"/><view><view>俱乐部服务支持</view><text>{{httpMode?'可通过俱乐部现有客服渠道联系工作人员。':'当前为交互演示，真实客服尚未接入。'}}</text></view></view><view class="detail-bio">组队订单按约定时长完成；护航订单按指定任务验收。新用户默认尚未入驻。每个游戏的组队与护航分别申请入驻，通过对应考核后即可接取对应订单。</view><view class="sheet-footnote">订单处理进展可在订单详情的售后进度中查看。</view></view>
+            <view v-else-if="sheet==='help'" class="sheet-content flow-section">
+              <view class="sheet-sub">订单咨询、问题反馈与客户服务均通过官方微信服务号受理。</view>
+              <view class="help-card">
+                <uni-icons type="weixin" :size="36" color="#72e2a0"/>
+                <view>
+                  <view>微信服务号：{{OFFICIAL_ACCOUNT_NAME}}</view>
+                  <text>原始 ID：{{OFFICIAL_ACCOUNT_ID}}</text>
+                </view>
+              </view>
+              <view v-if="csQrUrl" class="cs-qr-card">
+                <!-- #ifdef MP-WEIXIN -->
+                <image class="cs-qr-image" :src="csQrUrl" mode="aspectFit" show-menu-by-longpress @error="csQrFailed=true"/>
+                <text class="cs-qr-hint">长按识别二维码可关注「{{OFFICIAL_ACCOUNT_NAME}}」微信服务号</text>
+                <!-- #endif -->
+                <!-- #ifndef MP-WEIXIN -->
+                <img class="cs-qr-image" :src="csQrUrl" :alt="OFFICIAL_ACCOUNT_NAME+'微信服务号二维码'" @error="csQrFailed=true"/>
+                <text class="cs-qr-hint">{{h5WechatBrowser?'长按识别上方二维码，前往「'+OFFICIAL_ACCOUNT_NAME+'」微信服务号':'使用微信扫码关注「'+OFFICIAL_ACCOUNT_NAME+'」微信服务号联系客服'}}</text>
+                <!-- #endif -->
+              </view>
+              <view class="cs-actions">
+                <button v-if="isWeixinMiniProgram||h5CustomerServiceUrl" hover-class="club-pressed" class="primary full" :disabled="customerServiceLoading" @tap="openOfficialAccountDirectly">前往「{{OFFICIAL_ACCOUNT_NAME}}」微信服务号</button>
+                <button hover-class="club-pressed" class="secondary full" @tap="copyOfficialAccountName">复制服务号名称</button>
+              </view>
+              <view class="sheet-footnote">订单售后申请与处理进展也可在订单详情中直接提交和查看。</view>
+            </view>
             <!-- #ifdef MP-WEIXIN -->
             <WechatVirtualPaymentSandbox
               v-if="httpMode&&isWeixinMiniProgram&&selectedOrder&&isMine(selectedOrder)&&(sheet==='pay'||(sheet==='order'&&selectedOrder.status!=='unpaid'))"
@@ -802,7 +902,7 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
             :shortcuts="orderShortcuts" :wallet-visible="walletVisible"
             :identity-status="userIdentity?.status==='self_declared'?'已提交':'未填写'" :busy="busy"
             @select-role="selectWorkspace" @open-orders="openOrders" @onboarding="openOnboarding" @wallet="openWallet"
-            @identity="openRealName" @security="openAccountSecurity" @edit-profile="openAccountProfile" @help="openFlow('help')" @logout="logout"/>
+            @identity="openRealName" @security="openAccountSecurity" @edit-profile="openAccountProfile" @help="contactCustomerService" @logout="logout"/>
           <ClubHall v-else-if="workerView&&identity.session" :scope="hallScope" :orders="displayHall" :receiving="receiving" :busy="busy"
             :unavailable-reason="receivingBlockReason(me)||undefined" @select-scope="hallScope=$event" @accept="action('accept',$event)"/>
           <ClubCatalog v-else ref="catalogComponent" :guest="guestHome" @account="navigate('me')" :service-type="serviceType" :game-id="selectedGame" :search="search" :games="games"

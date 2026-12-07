@@ -12,6 +12,7 @@ export type OrderStatus = 'unpaid' | 'waiting' | 'accepted' | 'serving' | 'confi
 export type RefundStatus = 'none' | 'pending' | 'processing' | 'refunded' | 'rejected';
 export interface Session { token: string; role: Role; userId: string; name: string; playerId?: string; expiresAt?:number }
 export interface WechatLoginStatus { miniProgram: boolean; h5: boolean }
+export interface WechatCustomerService { name: string; originalId: string; profileUrl?: string; miniUrlLink?: string; qrCodeAvailable: boolean }
 export interface UserIdentity { userId:string; status:'missing'|'self_declared'; adult:boolean; onboarded:boolean; maskedName:string; maskedIdNumber:string; submittedAt:number|null; consentVersion:string; verification:'not_verified'; canOrder:boolean }
 export interface UserIdentityInput { name:string; idNumber:string; consent:boolean; consentVersion:string; expectedUserId?:string }
 export interface PaymentAttempt { id:string; orderId:string; channel:string; amount:number; currency:string; status:string; clientParams?:Record<string,unknown>; virtualRefundCoins?:number; virtualAction?:'debit_pending'|'debit_review' }

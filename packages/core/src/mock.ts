@@ -170,6 +170,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     }
     if(route==='/v1/catalog/games'&&method==='GET')return {code:0,message:'ok',data:db.games,requestId:id('req-')};
     if(route==='/v1/club'&&method==='GET')return {code:0,message:'ok',data:db.settings,requestId:id('req-')};
+    if(route==='/v1/auth/wechat/customer-service'&&method==='GET')return {code:0,message:'ok',data:{name:'君茂竞技',originalId:'gh_6f722840e5c5',qrCodeAvailable:false},requestId:id('req-')};
     if(route==='/v1/products'&&method==='GET'){
       const scope=q.get('scope');
       check(!scope||scope==='public','只支持查询平台商品');

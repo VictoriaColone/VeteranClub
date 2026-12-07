@@ -834,3 +834,11 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 个人资料接口（`GET/PATCH /v1/account/profile`）新增 `defaultWechat`（0～64 字，AES-GCM 加密存于 `club_user.default_wechat_cipher`，空字符串清空；注销账号时清空）。下单接口（`POST /v1/orders`）在未传入 `contactWechat` 字段时自动回落使用用户的 `defaultWechat`。
 - 数据库对应 Flyway V23（见数据库手册）。`server/openapi.json` 已同步。
 - 验证：Java 21 回归 221 项通过、2 项按条件跳过（含小程序/H5 绑定同步平台头像昵称、默认微信号加密存储与下单默认值/覆盖用例）。2026-12-07 15:42（上海时间），生产切换至 `20261207-wechat-bind-profile-e47ba68`（drop-in `99-zh-wechat-bind-profile.conf`），Flyway V23 登记成功。公网核验健康 UP，支付、登录渠道以及 `/v1/account/profile`、`/v1/account/wechat-profile`、`/v1/wallet/bank/verification` 鉴权均正常。
+
+### 2026-12-07 微信服务号「君茂竞技」联系客服跳转与二维码接口
+
+- 新增匿名只读接口 `GET /v1/auth/wechat/customer-service` 与 `GET /v1/auth/wechat/customer-service/qrcode`（按 IP 各限流 30 次/分钟，无需数据库迁移，数据库保持 Flyway V23）：
+  - 固定返回微信服务号名称 `君茂竞技` 与原始 ID `gh_6f722840e5c5`。
+  - 当启用 `club.wechat-login.h5-enabled` 时，支持读取可选的 `club.wechat-login.h5-biz`（`WECHAT_LOGIN_H5_BIZ`）或通过服务号 `stable_token` 自动探测已发布图文/草稿/素材中的 `__biz`，拼装微信内 H5 服务号主页直跳链接 `profileUrl`；同时申请永久带参二维码（`QR_LIMIT_STR_SCENE`，`scene_str=junmao_customer_service`）并向 `mp.weixin.qq.com/cgi-bin/showqrcode` 拉取官方二维码图片在内存缓存 6 小时（失败负缓存 5 分钟），由 `/qrcode` 接口输出图片字节（`Cache-Control: public, max-age=3600`，不可用时 404）。
+  - 当启用 `club.wechat-login.mini-enabled` 时，每次请求通过小程序 `stable_token` 调用 `/wxa/generate_urllink` 生成指向 `pages/flow/index?kind=help`（1 天有效）的独立单用户 `miniUrlLink`，不做跨用户共享缓存。
+- `server/openapi.json` 已同步新增上述两个接口定义。
