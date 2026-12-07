@@ -363,6 +363,7 @@ onUnmounted(()=>document.removeEventListener('visibilitychange',recheckBrowserSe
                     {{wechatBusy?'正在绑定…':'绑定当前微信'}}
                   </button>
                   <!-- #endif -->
+                  <text v-if="accountServiceAvailable&&wechatLoad==='ready'&&wechatBound" class="avatar-bound-badge">已绑定微信</text>
                 </view>
               </view>
             </view>
@@ -447,6 +448,7 @@ onUnmounted(()=>document.removeEventListener('visibilitychange',recheckBrowserSe
 .avatar-actions button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; margin:0; padding:0 5px; color:var(--club-secondary); background:transparent; font-size:13px; line-height:1.4; }
 .avatar-actions .avatar-pick { color:var(--club-purple); }
 .avatar-actions .avatar-bind { color:var(--club-primary); }
+.avatar-bound-badge { padding:2px 8px; border-radius:999px; background:var(--club-green-bg); color:var(--club-primary); font-size:12px; font-weight:600; line-height:1.5; }
 .avatar-actions button[disabled] { color:var(--club-muted); background:transparent; opacity:1; }
 .profile-editor .profile-save[disabled],.profile-editor .profile-bind-btn[disabled],.profile-secondary[disabled],.profile-secondary { background:var(--club-raised); color:var(--club-secondary); opacity:1; }
 .avatar-processing { position:fixed; left:-256px; top:0; width:192px; height:192px; pointer-events:none; }
