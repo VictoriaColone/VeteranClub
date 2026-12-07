@@ -34,6 +34,7 @@ public class WechatCustomerServiceSupport {
     public static final String OFFICIAL_ACCOUNT_ID = "gh_6f722840e5c5";
     private static final String API = "https://api.weixin.qq.com";
     private static final URI STABLE_TOKEN_URI = URI.create(API + "/cgi-bin/stable_token");
+    private static final URI PUBLIC_QR_URI = URI.create("https://open.weixin.qq.com/qr/code?username=" + OFFICIAL_ACCOUNT_ID);
     private static final Pattern BIZ_PATTERN = Pattern.compile("[?&]__biz=([A-Za-z0-9+/=]{8,32}(?:%3[Dd]){0,2})");
     private static final Duration CACHE_TTL = Duration.ofHours(6);
     private static final Duration NEGATIVE_TTL = Duration.ofMinutes(5);
@@ -98,16 +99,10 @@ public class WechatCustomerServiceSupport {
             return cachedAssets;
         }
         String token = stableToken(config.h5, true);
-        if (token == null) {
-            cachedAssets = new CachedAccountAssets(
-                cachedAssets == null ? null : cachedAssets.biz(),
-                cachedAssets == null ? null : cachedAssets.qr(),
-                now.plus(NEGATIVE_TTL));
-            return cachedAssets;
-        }
-        String biz = !config.h5Biz.isEmpty() ? config.h5Biz : discoverBiz(token);
+        String biz = !config.h5Biz.isEmpty() ? config.h5Biz : (token == null ? null : discoverBiz(token));
         if (biz == null && cachedAssets != null) biz = cachedAssets.biz();
-        QrImage qr = fetchOfficialQr(token);
+        QrImage qr = token == null ? null : fetchOfficialQr(token);
+        if (qr == null) qr = fetchImageUri(PUBLIC_QR_URI);
         if (qr == null && cachedAssets != null) qr = cachedAssets.qr();
         Duration ttl = qr != null ? CACHE_TTL : NEGATIVE_TTL;
         cachedAssets = new CachedAccountAssets(biz, qr, now.plus(ttl));
@@ -154,8 +149,12 @@ public class WechatCustomerServiceSupport {
         if (ticket.isBlank() || ticket.length() > 512) return null;
         URI showUri = URI.create("https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket="
             + URLEncoder.encode(ticket, StandardCharsets.UTF_8));
+        return fetchImageUri(showUri);
+    }
+
+    private QrImage fetchImageUri(URI uri) {
         try {
-            var res = http.send(HttpRequest.newBuilder(showUri).timeout(Duration.ofSeconds(5)).GET().build(),
+            var res = http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).GET().build(),
                 HttpResponse.BodyHandlers.ofByteArray());
             byte[] bytes = res.body();
             if (res.statusCode() != 200 || bytes == null || bytes.length < 64 || bytes.length > 256 * 1024) return null;

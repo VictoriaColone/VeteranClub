@@ -65,6 +65,29 @@ class WechatCustomerServiceSupportTest {
     }
 
     @Test
+    void fallsBackToPublicOriginalIdQrWhenStableTokenIpWhitelistBlocksApi() throws Exception {
+        HttpClient http = mock(HttpClient.class);
+        byte[] jpeg = new byte[96];
+        jpeg[0] = (byte) 0xff;
+        jpeg[1] = (byte) 0xd8;
+        var whitelistBlocked = jsonResponse("{\"errcode\":40164}");
+        var publicQr = rawResponse(200, jpeg);
+        when(http.<byte[]>send(any(HttpRequest.class), any())).thenAnswer(invocation -> {
+            HttpRequest req = invocation.getArgument(0);
+            if ("open.weixin.qq.com".equals(req.uri().getHost()) && "/qr/code".equals(req.uri().getPath())) {
+                assertEquals("username=gh_6f722840e5c5", req.uri().getQuery());
+                return publicQr;
+            }
+            return whitelistBlocked;
+        });
+
+        WechatCustomerServiceSupport support = createSupport(true, false, "", http);
+        var info = support.info("127.0.0.1");
+        assertEquals(Boolean.TRUE, info.get("qrCodeAvailable"));
+        assertArrayEquals(jpeg, support.qrCode("127.0.0.1").bytes());
+    }
+
+    @Test
     void configuredBizSkipsArticleDiscoveryAndDisabledChannelsReturnBaseIdentityAnd404Qr() throws Exception {
         HttpClient http = mock(HttpClient.class);
         var errResponse = jsonResponse("{\"errcode\":40001}");

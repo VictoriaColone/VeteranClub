@@ -839,6 +839,6 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 
 - 新增匿名只读接口 `GET /v1/auth/wechat/customer-service` 与 `GET /v1/auth/wechat/customer-service/qrcode`（按 IP 各限流 30 次/分钟，无需数据库迁移，数据库保持 Flyway V23）：
   - 固定返回微信服务号名称 `君茂竞技` 与原始 ID `gh_6f722840e5c5`。
-  - 当启用 `club.wechat-login.h5-enabled` 时，支持读取可选的 `club.wechat-login.h5-biz`（`WECHAT_LOGIN_H5_BIZ`）或通过服务号 `stable_token` 自动探测已发布图文/草稿/素材中的 `__biz`，拼装微信内 H5 服务号主页直跳链接 `profileUrl`；同时申请永久带参二维码（`QR_LIMIT_STR_SCENE`，`scene_str=junmao_customer_service`）并向 `mp.weixin.qq.com/cgi-bin/showqrcode` 拉取官方二维码图片在内存缓存 6 小时（失败负缓存 5 分钟），由 `/qrcode` 接口输出图片字节（`Cache-Control: public, max-age=3600`，不可用时 404）。
+  - 当启用 `club.wechat-login.h5-enabled` 时，支持读取可选的 `club.wechat-login.h5-biz`（`WECHAT_LOGIN_H5_BIZ`）或通过服务号 `stable_token` 自动探测已发布图文/草稿/素材中的 `__biz`，拼装微信内 H5 服务号主页直跳链接 `profileUrl`；同时优先申请永久带参二维码（`QR_LIMIT_STR_SCENE`，`scene_str=junmao_customer_service`）向 `mp.weixin.qq.com/cgi-bin/showqrcode` 拉取二维码，若服务号 `stable_token` 受 IP 白名单限制则自动回退拉取微信官方公开二维码 `open.weixin.qq.com/qr/code?username=gh_6f722840e5c5`，在内存缓存 6 小时（失败负缓存 5 分钟），由 `/qrcode` 接口输出图片字节（`Cache-Control: public, max-age=3600`，不可用时 404）。
   - 当启用 `club.wechat-login.mini-enabled` 时，每次请求通过小程序 `stable_token` 调用 `/wxa/generate_urllink` 生成指向 `pages/flow/index?kind=help`（1 天有效）的独立单用户 `miniUrlLink`，不做跨用户共享缓存。
 - `server/openapi.json` 已同步新增上述两个接口定义。
