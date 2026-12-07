@@ -11,6 +11,8 @@ import cn.normanclub.business.Rows.*;
 import cn.normanclub.common.Inputs;
 import cn.normanclub.jobs.TaskMapper;
 import cn.normanclub.security.*;
+import cn.normanclub.wallet.PayeeQrImage;
+import cn.normanclub.wallet.WalletMapper;
 import cn.normanclub.wallet.WalletService;
 import static cn.normanclub.common.ApiException.require;
 import static cn.normanclub.business.Rows.map;
@@ -18,11 +20,16 @@ import static cn.normanclub.business.Rows.map;
 @Service
 public class AdminService {
     private final AdminMapper db;private final AuthMapper auth;private final OrderMapper orders;private final CatalogMapper catalog;private final LedgerMapper ledger;private final OrderViews views;private final AuditService audit;private final Clock clock;private final SecurityMapper security;private final AbuseService abuse;private final TaskMapper tasks;
-    private final Crypto crypto;private final WechatLoginService wechat;
-    public AdminService(AdminMapper db,AuthMapper auth,OrderMapper orders,CatalogMapper catalog,LedgerMapper ledger,OrderViews views,AuditService audit,Clock clock,SecurityMapper security,AbuseService abuse,TaskMapper tasks,Crypto crypto,WechatLoginService wechat){this.db=db;this.auth=auth;this.orders=orders;this.catalog=catalog;this.ledger=ledger;this.views=views;this.audit=audit;this.clock=clock;this.security=security;this.abuse=abuse;this.tasks=tasks;this.crypto=crypto;this.wechat=wechat;}
+    private final Crypto crypto;private final WechatLoginService wechat;private final WalletMapper wallets;
+    public AdminService(AdminMapper db,AuthMapper auth,OrderMapper orders,CatalogMapper catalog,LedgerMapper ledger,OrderViews views,AuditService audit,Clock clock,SecurityMapper security,AbuseService abuse,TaskMapper tasks,Crypto crypto,WechatLoginService wechat,WalletMapper wallets){this.db=db;this.auth=auth;this.orders=orders;this.catalog=catalog;this.ledger=ledger;this.views=views;this.audit=audit;this.clock=clock;this.security=security;this.abuse=abuse;this.tasks=tasks;this.crypto=crypto;this.wechat=wechat;this.wallets=wallets;}
     public List<AdminMapper.UserView> users(Actor a){a.roles("admin","finance","customer_service");return db.users();}
     public record BankDetails(String bankName,String lastFour,String verification){}
-    public record UserDetails(String id,String phone,BankDetails bank,boolean wechatBound,String wechatNickname,String contactWechat){}
+    public record UserDetails(String id,String phone,BankDetails bank,boolean wechatBound,String wechatNickname,String contactWechat,
+        boolean isPlayer,String wechatPayeeQr,Long wechatPayeeQrUpdatedAt){}
+    public record PayeeQrStatus(String wechatPayeeQr,Long wechatPayeeQrUpdatedAt){}
+    private boolean qualifiedPlayer(Profile profile){
+        return profile!=null&&profile.approved&&!catalog.qualifications(profile.id).isEmpty();
+    }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public UserDetails userDetails(Actor operator,String id){
         operator.roles("admin");
@@ -30,11 +37,42 @@ public class AdminService {
         require(user!=null&&user.closedAt==null,404,"用户不存在");
         var phone=auth.phoneByUser(id);var bank=db.bankDetail(id);var contact=wechat.miniBindingStatus(id);
         String contactWechat=user.defaultWechatCipher!=null?crypto.decrypt(user.defaultWechatCipher):contact.contactWechat();
+        var profile=catalog.byUser(id);
+        var payeeQr=profile==null?null:wallets.wechatPayeeQr(profile.id);
+        boolean isPlayer=qualifiedPlayer(profile)||payeeQr!=null;
         var details=new UserDetails(id,phone==null?null:crypto.decrypt(phone.subjectCipher),
             bank==null?null:new BankDetails(bank.bankName,bank.lastFour,WalletService.bankVerificationStatus(bank.verificationProvider)),
-            contact.bound(),contact.nickname(),contactWechat);
+            contact.bound(),contact.nickname(),contactWechat,isPlayer,
+            payeeQr==null?null:PayeeQrImage.view(payeeQr.qrImage),payeeQr==null?null:payeeQr.updatedAt);
         audit.record(operator.name(),"查看成员详情",id,"查看注册联系及脱敏银行卡信息");
         return details;
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public PayeeQrStatus saveWechatPayeeQr(Actor operator,String id,Map<String,Object> body){
+        operator.roles("admin");
+        Inputs in=new Inputs(body,"qrCode");
+        String raw=in.text("qrCode",0,PayeeQrImage.MAX_TEXT);
+        byte[] encoded=PayeeQrImage.decode(raw);
+        var user=auth.lockUser(Inputs.identifier(id));
+        require(user!=null&&user.closedAt==null,404,"用户不存在");
+        var profile=catalog.byUser(id);
+        require(profile!=null,409,"仅已入驻的打手成员可配置收款二维码");
+        profile=catalog.lockProfile(profile.id);
+        if(encoded==null){
+            wallets.deleteWechatPayeeQr(profile.id);
+            audit.record(operator.name(),"移除打手微信收款码",profile.id,"成员详情移除微信收款二维码");
+            return new PayeeQrStatus(null,null);
+        }
+        require(qualifiedPlayer(profile),409,"仅已入驻的打手成员可配置收款二维码");
+        var row=new WalletMapper.PayeeQr();
+        row.playerId=profile.id;
+        row.qrImage=encoded;
+        row.updatedBy=operator.name();
+        row.updatedAt=clock.millis();
+        wallets.deleteWechatPayeeQr(profile.id);
+        wallets.insertWechatPayeeQr(row);
+        audit.record(operator.name(),"配置打手微信收款码",profile.id,"成员详情更新微信收款二维码");
+        return new PayeeQrStatus(PayeeQrImage.view(encoded),row.updatedAt);
     }
     @Transactional public void disableUser(Actor a,String id,boolean disabled){a.roles("admin");require(db.disable(Inputs.identifier(id),disabled)==1,404,"用户不存在");auth.revoke(id,"user");audit.record(a.name(),disabled?"停用用户":"启用用户",id,"用户会话已撤销");}
     public List<Map<String,Object>> settlements(Actor a){a.roles("admin","finance");return ledger.incomes(null).stream().map(OrderViews::income).toList();}

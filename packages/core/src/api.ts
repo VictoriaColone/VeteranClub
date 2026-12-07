@@ -2,7 +2,7 @@ import { createMockTransport, ApiError } from './mock';
 import { currentClubName, currentClubProduct, currentWelcomeSubtitle } from './brand';
 import { isClubProduct } from './types';
 import type {AccountProfile,AccountProfileInput,EscortProfile} from './types';
-import type {AdminWalletOverview,MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatCustomerService,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatProfile,WechatProfileInput,WechatWalletRecharge,Withdrawal} from './types';
+import type {AdminWalletOverview,MemberWallet,ProductCreate,ProductUpdate,VirtualSettlementOverview,WalletBank,WalletBankInput,WechatCustomerService,WechatLoginStatus,WechatSandboxPayment,WechatSandboxPaymentStatus,WechatProfile,WechatProfileInput,WechatWalletRecharge,Withdrawal,WithdrawalChannel,WithdrawalPayeeDetails} from './types';
 import type { UserIdentity, UserIdentityInput, PaymentAttempt, ClubUser, AdminMemberDetails, Product, Application, ServiceType, ClubSettings, Dashboard, Game, Order, OrderFilters, OrderInput, Player, Role, Session, Settlement, Transport, Wallet, Audit } from './types';
 export class ClubApi {
   constructor(private transport:Transport=createMockTransport(),public session:Session|null=null){}
@@ -98,6 +98,10 @@ export class ClubApi {
     if(!/^[A-Za-z0-9_-]{1,48}$/.test(id))return Promise.reject(new ApiError(400,'用户编号无效'));
     return this.request<AdminMemberDetails>('GET',`/v1/admin/users/${id}/details`);
   }
+  saveMemberWechatPayeeQr(id:string,qrCode:string){
+    if(!/^[A-Za-z0-9_-]{1,48}$/.test(id))return Promise.reject(new ApiError(400,'用户编号无效'));
+    return this.request<{wechatPayeeQr:string|null;wechatPayeeQrUpdatedAt:number|null}>('POST',`/v1/admin/users/${id}/wechat-payee-qr`,{qrCode});
+  }
   deleteUser(id:string){return this.request<null>('DELETE',`/v1/admin/users/${id}`,{confirm:true});}
   orders(filters:OrderFilters={}){const qs=Object.entries(filters).filter(([,v])=>v).map(([k,v])=>`${encodeURIComponent(k)}=${encodeURIComponent(v!)}`).join('&');return this.request<Order[]>('GET',`/v1/orders?${qs}`);}
   order(id:string){return this.request<Order>('GET',`/v1/orders/${id}`);}
@@ -127,7 +131,7 @@ export class ClubApi {
   }
   wechatWalletRecharges(){return this.request<WechatWalletRecharge[]>('GET','/v1/wallet/wechat-coins/recharges');}
   wechatWalletRecharge(id:string){return this.request<WechatWalletRecharge>('GET',`/v1/wallet/wechat-coins/recharges/${id}`);}
-  withdraw(amount:number,password:string,key:string){return this.request<Withdrawal>('POST','/v1/wallet/withdrawals',{amount,password},key);}
+  withdraw(amount:number,password:string,key:string,channel:WithdrawalChannel='bank'){return this.request<Withdrawal>('POST','/v1/wallet/withdrawals',channel==='bank'?{amount,password}:{amount,password,channel},key);}
   cancelWithdrawal(id:string){return this.request<Withdrawal>('POST',`/v1/wallet/withdrawals/${id}/cancel`);}
   withdrawals(){return this.request<Withdrawal[]>('GET','/v1/admin/withdrawals');}
   adminWalletOverview(page=1){return this.request<AdminWalletOverview>('GET',`/v1/admin/wallet/overview?page=${page}`);}
@@ -135,7 +139,7 @@ export class ClubApi {
     return this.request<VirtualSettlementOverview>('GET','/v1/admin/wallet/virtual-settlement');
   }
   withdrawalAction(id:string,action:string,input:{note:string;password:string;reference?:string;confirm?:boolean}){return this.request<Withdrawal>('POST',`/v1/admin/withdrawals/${id}/${action}`,input);}
-  withdrawalBank(id:string,password:string){return this.request<{holder:string;bankName:string;bankNumber:string;amount:number}>('POST',`/v1/admin/withdrawals/${id}/bank`,{password});}
+  withdrawalBank(id:string,password:string){return this.request<WithdrawalPayeeDetails>('POST',`/v1/admin/withdrawals/${id}/bank`,{password});}
   dashboard(){return this.request<Dashboard>('GET','/v1/admin/dashboard');}
   updatePlayer(id:string,data:Partial<Pick<Player,'available'|'approved'|'commissionBps'>>){return this.request<Player>('PATCH',`/v1/admin/players/${id}`,data);}
   settlements(){return this.request<Settlement[]>('GET','/v1/admin/settlements');}

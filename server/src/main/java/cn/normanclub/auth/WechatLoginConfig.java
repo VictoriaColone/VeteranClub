@@ -23,7 +23,6 @@ class WechatLoginConfig {
     final App miniPhone;
     final App h5;
     final String h5Origin;
-    final String h5Biz;
 
     WechatLoginConfig(Environment env, ClubConfig club) {
         boolean miniEnabled = env.getProperty(PREFIX + "mini-enabled", Boolean.class, false);
@@ -33,10 +32,6 @@ class WechatLoginConfig {
         miniPhone = new App(phoneEnabled, miniCredentials.id(), miniCredentials.secret());
         h5 = app(env, "h5", env.getProperty(PREFIX + "h5-enabled", Boolean.class, false));
         h5Origin = env.getProperty(PREFIX + "h5-origin", "").trim();
-        h5Biz = env.getProperty(PREFIX + "h5-biz", "").trim();
-        if (!h5Biz.isEmpty() && !h5Biz.matches("[A-Za-z0-9+/=]{8,32}")) {
-            throw new IllegalStateException("微信服务号 __biz 格式无效");
-        }
         if (h5.enabled() && (!club.cookieSecure || !club.allowedOrigins.contains(h5Origin)
                 || !"https".equals(URI.create(h5Origin).getScheme()))) {
             throw new IllegalStateException("微信网页登录要求安全 Cookie 和已列入 ALLOWED_ORIGINS 的 HTTPS 用户站点");

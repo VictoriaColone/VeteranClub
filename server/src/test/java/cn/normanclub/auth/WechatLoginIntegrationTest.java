@@ -91,10 +91,7 @@ class WechatLoginIntegrationTest {
                 when(res.statusCode()).thenReturn(200);
                 byte[] body = switch (req.uri().getPath()) {
                     case "/cgi-bin/stable_token" -> "{\"access_token\":\"fixture-cs-token\",\"expires_in\":7200}".getBytes(StandardCharsets.UTF_8);
-                    case "/cgi-bin/freepublish/batchget" ->
-                        "{\"errcode\":0,\"item\":[{\"content\":{\"news_item\":[{\"url\":\"https://mp.weixin.qq.com/s?__biz=MzAxMjM0NTY3OA==&mid=1\"}]}}]}".getBytes(StandardCharsets.UTF_8);
-                    case "/cgi-bin/qrcode/create" -> "{\"errcode\":0,\"ticket\":\"fixture-qr-ticket\"}".getBytes(StandardCharsets.UTF_8);
-                    case "/cgi-bin/showqrcode" -> png;
+                    case "/wxa/getwxacodeunlimit" -> png;
                     case "/wxa/generate_urllink" -> "{\"errcode\":0,\"url_link\":\"https://wxaurl.cn/fixtureHelp\"}".getBytes(StandardCharsets.UTF_8);
                     default -> "{\"errcode\":40001}".getBytes(StandardCharsets.UTF_8);
                 };
@@ -139,8 +136,7 @@ class WechatLoginIntegrationTest {
 
         var cs = data(request("GET", WECHAT + "/customer-service", null, Map.of()));
         assertEquals("君茂竞技", cs.path("name").asText());
-        assertEquals("gh_6f722840e5c5", cs.path("originalId").asText());
-        assertEquals("https://mp.weixin.qq.com/mp/profile_ext?action=home&__biz=MzAxMjM0NTY3OA==#wechat_redirect", cs.path("profileUrl").asText());
+        assertFalse(cs.has("profileUrl"));
         assertEquals("https://wxaurl.cn/fixtureHelp", cs.path("miniUrlLink").asText());
         assertTrue(cs.path("qrCodeAvailable").asBoolean());
         var qrRes = HttpClient.newHttpClient().send(

@@ -170,7 +170,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     }
     if(route==='/v1/catalog/games'&&method==='GET')return {code:0,message:'ok',data:db.games,requestId:id('req-')};
     if(route==='/v1/club'&&method==='GET')return {code:0,message:'ok',data:db.settings,requestId:id('req-')};
-    if(route==='/v1/auth/wechat/customer-service'&&method==='GET')return {code:0,message:'ok',data:{name:'君茂竞技',originalId:'gh_6f722840e5c5',qrCodeAvailable:false},requestId:id('req-')};
+    if(route==='/v1/auth/wechat/customer-service'&&method==='GET')return {code:0,message:'ok',data:{name:'君茂竞技',qrCodeAvailable:false},requestId:id('req-')};
     if(route==='/v1/products'&&method==='GET'){
       const scope=q.get('scope');
       check(!scope||scope==='public','只支持查询平台商品');
@@ -179,6 +179,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     const s=db.sessions.find(v=>v.token===token);
     const avatarDb=db.profileAvatars??(db.profileAvatars={});
     const defaultWechatDb=db.defaultWechats??(db.defaultWechats={});
+    const payeeQrDb=db.payeeQrs??(db.payeeQrs={});
     if(method==='GET'&&(route==='/v1/catalog/escorts'||/^\/v1\/catalog\/escorts\/[\w-]+$/.test(route))){
       const requestedId=route.split('/')[4],game=q.get('gameId'),type=q.get('serviceType') as Order['serviceType']|null;
       check(!game||db.games.some(entry=>entry.id===game),'请选择有效游戏');
@@ -246,9 +247,33 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     else if(/^\/v1\/admin\/users\/[A-Za-z0-9_-]+\/details$/.test(route)&&method==='GET'){
       can(s,'admin');
       const userId=route.split('/')[4];
-      check(!closedAccounts.includes(userId)&&(db.players.some(p=>p.userId===userId)
-        ||db.orders.some(o=>o.bossId===userId)),'用户不存在',404);
-      data={id:userId,phone:null,bank:null,contactWechat:null};
+      const member=db.players.find(p=>p.userId===userId);
+      check(!closedAccounts.includes(userId)&&(member||db.orders.some(o=>o.bossId===userId)),'用户不存在',404);
+      const savedQr=member?payeeQrDb[member.id]:undefined;
+      const isPlayer=!!member&&(hasQualification(member)||!!savedQr);
+      data={id:userId,phone:null,bank:null,contactWechat:defaultWechatDb[userId]||null,isPlayer,wechatPayeeQr:savedQr?.qrCode||null,wechatPayeeQrUpdatedAt:savedQr?.updatedAt||null};
+    }
+    else if(/^\/v1\/admin\/users\/[A-Za-z0-9_-]+\/wechat-payee-qr$/.test(route)&&method==='POST'){
+      can(s,'admin');
+      const userId=route.split('/')[4];
+      const member=db.players.find(p=>p.userId===userId);
+      check(!closedAccounts.includes(userId)&&(member||db.orders.some(o=>o.bossId===userId)),'用户不存在',404);
+      check(body&&typeof body==='object'&&!Array.isArray(body)&&typeof body.qrCode==='string','请提供有效的收款二维码图片');
+      check(member,'仅已入驻的打手成员可配置收款二维码',409);
+      if(body.qrCode===''){
+        delete payeeQrDb[member.id];
+        audit(db,s,'移除打手微信收款码',member.id,'成员详情移除微信收款二维码');
+        save(db);
+        data={wechatPayeeQr:null,wechatPayeeQrUpdatedAt:null};
+      }else{
+        check(hasQualification(member),'仅已入驻的打手成员可配置收款二维码',409);
+        check(/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]{16,60000}$/.test(body.qrCode),'收款二维码需使用不超过 44 KiB 的 JPG 或 PNG 图片');
+        const updatedAt=clock();
+        payeeQrDb[member.id]={qrCode:body.qrCode,updatedAt};
+        audit(db,s,'配置打手微信收款码',member.id,'成员详情更新微信收款二维码');
+        save(db);
+        data={wechatPayeeQr:body.qrCode,wechatPayeeQrUpdatedAt:updatedAt};
+      }
     }
     else if(/^\/v1\/admin\/users\/[A-Za-z0-9_-]+$/.test(route)&&method==='DELETE'){
       can(s,'admin');
@@ -276,6 +301,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
           application.reviewNote='账号已删除';
         }
         delete avatarDb[userId];
+        if(member)delete payeeQrDb[member.id];
         if(db.demoIdentityAdults)delete db.demoIdentityAdults[userId];
         db.sessions=db.sessions.filter(session=>session.userId!==userId);
         db.demoClosedAccounts=[...closedAccounts,userId];

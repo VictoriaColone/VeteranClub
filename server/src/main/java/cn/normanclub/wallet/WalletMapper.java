@@ -6,9 +6,11 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 public interface WalletMapper {
     class Bank {public String playerId,holderCipher,numberCipher,bankName,lastFour,verificationProvider;public long updatedAt;}
+    class PayeeQr {public String playerId,updatedBy;public byte[] qrImage;public long updatedAt;}
+    class WithdrawalQr {public byte[] qrImage;}
     class Balance {public long total,pending,available,frozen,paid,simulation,virtualPending,virtualHolding;}
     class Income {public String incomeId,orderId,playerId,fundMode;public long amount,frozen,paid,releaseAt;public boolean blocked;}
-    class Withdrawal {public String id,userId,playerId,playerName,requestKey,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
+    class Withdrawal {public String id,userId,playerId,playerName,requestKey,channel,status,holderCipher,numberCipher,bankName,lastFour,reviewNote,paymentReference,paymentNote;public long amount,createdAt,updatedAt;public Long paidAt;}
     class Allocation {public String incomeId;public long amount;}
     class Entry {public String id,playerId,fundMode,kind,referenceId;public long amount,createdAt;}
     class PlatformFunds {public long orderNet,memberCost;}
@@ -34,6 +36,12 @@ public interface WalletMapper {
     @Select("SELECT * FROM member_bank_account WHERE player_id=#{id}") Bank bank(String id);
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{id}") void deleteBank(String id);
     @Insert("INSERT INTO member_bank_account(player_id,holder_cipher,number_cipher,bank_name,last_four,updated_at,verification_provider) VALUES(#{playerId},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{updatedAt},#{verificationProvider})") void insertBank(Bank b);
+    @Select("SELECT CASE WHEN EXISTS (SELECT 1 FROM member_wechat_payee_qr WHERE player_id=#{id}) THEN 1 ELSE 0 END") boolean hasWechatPayeeQr(String id);
+    @Select("SELECT * FROM member_wechat_payee_qr WHERE player_id=#{id}") PayeeQr wechatPayeeQr(String id);
+    @Delete("DELETE FROM member_wechat_payee_qr WHERE player_id=#{id}") void deleteWechatPayeeQr(String id);
+    @Insert("INSERT INTO member_wechat_payee_qr(player_id,qr_image,updated_by,updated_at) VALUES(#{playerId},#{qrImage},#{updatedBy},#{updatedAt})") void insertWechatPayeeQr(PayeeQr qr);
+    @Insert("INSERT INTO withdrawal_wechat_qr(withdrawal_id,qr_image) VALUES(#{withdrawalId},#{qrImage})") void insertWithdrawalWechatQr(@Param("withdrawalId") String withdrawalId,@Param("qrImage") byte[] qrImage);
+    @Select("SELECT qr_image FROM withdrawal_wechat_qr WHERE withdrawal_id=#{id}") WithdrawalQr withdrawalWechatQr(String id);
     @Select("""
         SELECT CASE WHEN EXISTS (SELECT 1 FROM wallet_income
             WHERE player_id=#{id} AND fund_mode IN ('real','virtual_pending') AND amount>paid)
@@ -65,7 +73,7 @@ public interface WalletMapper {
     @Select("<script>SELECT * FROM withdrawal_request <where><if test='player!=null'>player_id=#{player}</if></where> ORDER BY created_at DESC,id DESC LIMIT 200</script>") List<Withdrawal> withdrawals(String player);
     @Select("SELECT COUNT(*) FROM withdrawal_request WHERE player_id=#{id} AND status IN ('pending','approved','processing')") int active(String id);
     @Select("SELECT id FROM withdrawal_request WHERE payment_reference=#{reference}") String referenceOwner(String reference);
-    @Insert("INSERT INTO withdrawal_request(id,user_id,player_id,player_name,request_key,amount,status,holder_cipher,number_cipher,bank_name,last_four,created_at,updated_at) VALUES(#{id},#{userId},#{playerId},#{playerName},#{requestKey},#{amount},#{status},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{createdAt},#{updatedAt})") void insertWithdrawal(Withdrawal w);
+    @Insert("INSERT INTO withdrawal_request(id,user_id,player_id,player_name,request_key,channel,amount,status,holder_cipher,number_cipher,bank_name,last_four,created_at,updated_at) VALUES(#{id},#{userId},#{playerId},#{playerName},#{requestKey},#{channel},#{amount},#{status},#{holderCipher},#{numberCipher},#{bankName},#{lastFour},#{createdAt},#{updatedAt})") void insertWithdrawal(Withdrawal w);
     @Update("UPDATE withdrawal_request SET status=#{status},review_note=#{reviewNote},payment_reference=#{paymentReference},payment_note=#{paymentNote},updated_at=#{updatedAt},paid_at=#{paidAt} WHERE id=#{id}") void updateWithdrawal(Withdrawal w);
     @Insert("INSERT INTO withdrawal_allocation(withdrawal_id,income_id,amount) VALUES(#{withdrawal},#{income},#{amount})") void allocate(String withdrawal,String income,long amount);
     @Select("SELECT income_id,amount FROM withdrawal_allocation WHERE withdrawal_id=#{id} ORDER BY income_id") List<Allocation> allocations(String id);

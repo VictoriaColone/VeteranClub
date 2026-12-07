@@ -107,7 +107,7 @@ onUnmounted(() => { revision++; clearTimeout(timer); });
             <view v-if="!wallet.withdrawals.length" class="account-subpage-feedback" role="status">暂无提现记录</view>
             <view v-for="w in wallet.withdrawals" :key="w.id" class="record">
               <view class="record-head"><text>{{miniCashAmount(w.amount)}}</text><text class="badge">{{withdrawalLabels[w.status]}}</text></view>
-              <view class="account-subpage-note">{{w.bankName}} · 尾号{{w.lastFour}} · {{time(w.createdAt)}}</view>
+              <view class="account-subpage-note">{{w.channel==='wechat_qr'?'提现到微信':(w.bankName+' · 尾号'+w.lastFour)}} · {{time(w.createdAt)}}</view>
               <view v-if="w.reviewNote" class="account-subpage-note">审核说明：{{w.reviewNote}}</view>
               <view v-if="w.paymentNote" class="account-subpage-note">付款说明：{{w.paymentNote}}</view>
               <view v-if="w.paymentReference" class="account-subpage-note">付款流水：{{w.paymentReference}}</view>

@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码及公网均为 **Flyway V23**，和产品版本独立 |
+| 结构版本 | 代码及公网均为 **Flyway V24**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -1109,3 +1109,12 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 - 旧数据：对于未注销且 `default_wechat_cipher` 为空的账号，V23 自动将 `login_identity` 中最近一条 V16 留存的小程序 `contact_wechat_cipher` 回填到 `club_user.default_wechat_cipher`。
 - 发布顺序：先做 RDS 快照，由 DBA 执行 [`default-contact-wechat-v23.sql`](../../server/src/main/resources/db/schema/default-contact-wechat-v23.sql)，再部署新版后端，由应用校验列并完成旧数据回填及 Flyway V23 登记。2026-12-07 15:42（上海时间）已在生产完成：以 RDS 手工快照 `3267165842` 建立恢复点，由临时 DDL 账号预建 `default_wechat_cipher` 列及回填并立即删除临时账号，新版应用完成 Flyway V23 登记。
 - 验证：Java 21 集成测试在 H2 上迁移至 V23，并验证加密写入、下单默认带入及清空逻辑。
+
+### 2026-12-07 打手微信收款二维码与提现快照 V24
+
+- V24（[`member-wechat-payee-qr-v24.sql`](../../server/src/main/resources/db/schema/member-wechat-payee-qr-v24.sql)）包含三部分结构变更：
+  1. `withdrawal_request` 新增非空列 `channel VARCHAR(16) NOT NULL DEFAULT 'bank'`（取值 `'bank'` 或 `'wechat_qr'`），并将银行卡快照列 `holder_cipher`、`number_cipher`、`bank_name`、`last_four` 改为可空（`wechat_qr` 渠道无需银行卡，`bank_name` 记为 `'微信收款码'`）。
+  2. 新增 `member_wechat_payee_qr(player_id VARCHAR(48) PRIMARY KEY, qr_image BLOB NOT NULL, updated_by VARCHAR(60) NOT NULL, updated_at BIGINT NOT NULL)`，外键关联 `service_profile(id)`，保存管理员在后台成员详情中为打手配置的当前微信收款二维码（重编码后的干净 RGB JPEG）。账号注销或删除时随银行卡一并清理。
+  3. 新增 `withdrawal_wechat_qr(withdrawal_id VARCHAR(48) PRIMARY KEY, qr_image BLOB NOT NULL)`，外键关联 `withdrawal_request(id)`，保存打手发起「提现到微信」时的收款码不可变快照，供财务审核与扫码转账核对；历史提现快照在账号注销后继续保留。
+- 旧数据：既有 `withdrawal_request` 记录的 `channel` 自动默认赋值为 `'bank'`，原有银行卡密文、尾号、状态、分配和流水保持不变；所有打手初始无 `member_wechat_payee_qr` 记录（用户端不透出「提现到微信」），待管理员按需在后台配置后自动对应该打手生效。
+- 发布顺序：先创建生产 RDS 手工快照，再由 DBA（或临时 DDL 账号）执行 `member-wechat-payee-qr-v24.sql`，随后部署新版后端由应用校验表/列约束并登记 Flyway V24（应用账号保持 DML 权限），最后切换公网前端与小程序构建。

@@ -10,8 +10,8 @@ test('成员列表不返回敏感资料，专用详情接口只允许管理员�
   await operator.login('customer_service');
   const user=(await admin.users()).find(user=>user.id==='u-boss');
   assert.ok(user);
-  assert.ok(!('phone' in user)&&!('bank' in user)&&!('contactWechat' in user));
-  assert.deepEqual(await admin.memberDetails(user.id),{id:user.id,phone:null,bank:null,contactWechat:null});
+  assert.ok(!('phone' in user)&&!('bank' in user)&&!('contactWechat' in user)&&!('wechatPayeeQr' in user));
+  assert.deepEqual(await admin.memberDetails(user.id),{id:user.id,phone:null,bank:null,contactWechat:null,isPlayer:false,wechatPayeeQr:null,wechatPayeeQrUpdatedAt:null});
   await assert.rejects(operator.memberDetails(user.id),(error:unknown)=>error instanceof ApiError&&error.code===403);
   await assert.rejects(admin.memberDetails('u-boss/details'),(error:unknown)=>error instanceof ApiError&&error.code===400);
 });

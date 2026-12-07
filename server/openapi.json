@@ -290,8 +290,8 @@
     },
     "/v1/auth/wechat/customer-service": {
       "get": {
-        "summary": "查询微信服务号客服跳转与二维码状态",
-        "description": "匿名可读，单 IP 30 次/分钟限流。返回微信服务号「君茂竞技」（gh_6f722840e5c5）标识、微信内 H5 直跳地址（当配置或自动发现 __biz 时）、单用户小程序 URL Link（pages/flow/index?kind=help）及官方服务号永久二维码可用状态。",
+        "summary": "查询微信小程序客服跳转与小程序码状态",
+        "description": "匿名可读，单 IP 30 次/分钟限流。返回微信小程序「君茂竞技」标识、单用户小程序客服页 URL Link（pages/flow/index?kind=help，小程序正式发布后可用）及小程序客服码可用状态。",
         "security": [],
         "responses": {
           "200": {
@@ -310,20 +310,12 @@
                           "type": "object",
                           "required": [
                             "name",
-                            "originalId",
                             "qrCodeAvailable"
                           ],
                           "properties": {
                             "name": {
                               "type": "string",
                               "example": "君茂竞技"
-                            },
-                            "originalId": {
-                              "type": "string",
-                              "example": "gh_6f722840e5c5"
-                            },
-                            "profileUrl": {
-                              "type": "string"
                             },
                             "miniUrlLink": {
                               "type": "string"
@@ -345,12 +337,12 @@
     },
     "/v1/auth/wechat/customer-service/qrcode": {
       "get": {
-        "summary": "获取微信服务号官方二维码图片",
-        "description": "匿名可读，单 IP 30 次/分钟限流。返回内存缓存的「君茂竞技」微信服务号永久带参二维码图片（JPEG/PNG）；未配置或暂不可用时返回 404。",
+        "summary": "获取微信小程序客服页小程序码图片",
+        "description": "匿名可读，单 IP 30 次/分钟限流。返回内存缓存的「君茂竞技」小程序客服页小程序码（JPEG/PNG，正式发布后可用）；未发布或暂不可用时返回 404。",
         "security": [],
         "responses": {
           "200": {
-            "description": "二维码图片",
+            "description": "小程序码图片",
             "content": {
               "image/jpeg": {
                 "schema": {
@@ -367,7 +359,7 @@
             }
           },
           "404": {
-            "description": "服务号二维码暂不可用",
+            "description": "小程序客服码暂不可用",
             "content": {
               "application/json": {
                 "schema": {
@@ -6455,6 +6447,23 @@
                                   ]
                                 }
                               }
+                            },
+                            "isPlayer": {
+                              "type": "boolean",
+                              "description": "是否为已入驻打手成员"
+                            },
+                            "wechatPayeeQr": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "管理员为该打手配置的微信收款二维码 JPEG data URL"
+                            },
+                            "wechatPayeeQrUpdatedAt": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
                             }
                           }
                         }
@@ -6473,6 +6482,86 @@
           },
           "404": {
             "description": "在册账号不存在"
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/wechat-payee-qr": {
+      "post": {
+        "summary": "配置或移除打手成员微信收款二维码",
+        "description": "仅限管理员 StaffCookie + CSRF。仅已入驻打手可配置收款码（最长边不超过 960 像素、原始图片不超过 44 KiB 的 JPG/PNG data URL，服务端保持长宽比重新编码为干净 JPEG）；传入空字符串时移除已配置收款码。",
+        "security": [
+          {
+            "StaffCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Audience",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "staff"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "qrCode": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "qrCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "图片格式或尺寸无效"
+          },
+          "403": {
+            "description": "非管理员无权操作"
+          },
+          "404": {
+            "description": "用户不存在"
+          },
+          "409": {
+            "description": "非已入驻打手成员"
           }
         }
       }
@@ -8831,7 +8920,7 @@
     "/v1/wallet/withdrawals": {
       "post": {
         "summary": "幂等申请提现并原子冻结",
-        "description": "H5 和小程序的新提现均要求本人已核验银行卡。",
+        "description": "支持 bank（默认，要求本人已核验银行卡）与 wechat_qr（提现到微信，要求管理员已在成员管理中为该打手配置微信收款二维码，无需绑定银行卡或用户端前置开通）。",
         "responses": {
           "200": {
             "description": "成功",
@@ -8962,6 +9051,14 @@
                     "minLength": 1,
                     "maxLength": 72,
                     "writeOnly": true
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": [
+                      "bank",
+                      "wechat_qr"
+                    ],
+                    "default": "bank"
                   }
                 },
                 "required": [
@@ -9233,7 +9330,7 @@
     },
     "/v1/admin/withdrawals/{id}/bank": {
       "post": {
-        "summary": "审核后临时查看完整付款账户，二次验证并审计",
+        "summary": "审核后临时查看完整付款账户或打手微信收款码快照，二次验证并审计",
         "description": "",
         "responses": {
           "200": {
@@ -9355,6 +9452,14 @@
                     "minLength": 1,
                     "maxLength": 72,
                     "writeOnly": true
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": [
+                      "bank",
+                      "wechat_qr"
+                    ],
+                    "default": "bank"
                   }
                 },
                 "required": [

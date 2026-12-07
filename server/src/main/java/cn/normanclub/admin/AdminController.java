@@ -15,6 +15,7 @@ public class AdminController {
     public AdminController(AdminService admin,StaffService staff,AbuseService abuse,AccountClosureService closure){this.admin=admin;this.staff=staff;this.abuse=abuse;this.closure=closure;}
     @GetMapping("/users") ApiResponse<?> users(@AuthenticationPrincipal Actor a,HttpServletRequest r){return ApiResponse.ok(admin.users(a),r);}
     @GetMapping("/users/{id}/details") ApiResponse<?> userDetails(@AuthenticationPrincipal Actor a,@PathVariable String id,HttpServletRequest r){return ApiResponse.ok(admin.userDetails(a,id),r);}
+    @PostMapping("/users/{id}/wechat-payee-qr") ApiResponse<?> saveWechatPayeeQr(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody Map<String,Object> body,HttpServletRequest r){return ApiResponse.ok(admin.saveWechatPayeeQr(a,id,body),r);}
     @PatchMapping("/users/{id}") ApiResponse<?> user(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody Map<String,Object> body,HttpServletRequest r){admin.disableUser(a,id,new Inputs(body,"disabled").bool("disabled"));return ApiResponse.ok(null,r);}
     @DeleteMapping("/users/{id}") ApiResponse<?> deleteUser(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody Map<String,Object> body,HttpServletRequest r){closure.deleteUser(a,id,body);return ApiResponse.ok(null,r);}
     @GetMapping("/dashboard") ApiResponse<?> dashboard(@AuthenticationPrincipal Actor a,HttpServletRequest r){return ApiResponse.ok(admin.dashboard(a),r);}

@@ -19,6 +19,7 @@ public interface AccountClosureMapper {
     @Delete("DELETE FROM wechat_oauth_state WHERE user_id=#{userId}") void wechatState(String userId);
     @Delete("DELETE FROM wechat_login_state WHERE account_id=#{userId}") void wechatLoginStates(String userId);
     @Delete("DELETE FROM member_bank_account WHERE player_id=#{playerId}") void bank(String playerId);
+    @Delete("DELETE FROM member_wechat_payee_qr WHERE player_id=#{playerId}") void wechatPayeeQr(String playerId);
     @Select("SELECT COUNT(*) FROM withdrawal_request WHERE player_id=#{playerId} AND status IN ('pending','approved','processing')") int withdrawals(String playerId);
     @Delete("DELETE FROM login_identity WHERE user_id=#{userId}") void identities(String userId);
     @Update("UPDATE service_profile SET approved=FALSE,available=FALSE,bio='' WHERE user_id=#{userId}") void profile(String userId);

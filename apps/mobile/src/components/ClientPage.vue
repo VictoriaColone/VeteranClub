@@ -28,7 +28,7 @@ import {subscribeStatusChanges} from '../services/presence';
 import {receivableHallOrders,type HallScope} from '../services/hall-orders';
 import {assistantOptions} from '../services/assistant-options';
 import {currentWechatLoginChannel,restoreWechatCheckout,takeWechatCallback,WECHAT_UNBOUND} from '../services/wechat-login';
-import {OFFICIAL_ACCOUNT_ID,OFFICIAL_ACCOUNT_NAME,customerServiceQrUrl,isWechatUserAgent,openOfficialAccountInMiniProgram,resolveH5CustomerServiceRedirect} from '../services/customer-service';
+import {MINI_PROGRAM_NAME,customerServiceQrUrl,isWechatUserAgent,resolveH5CustomerServiceRedirect} from '../services/customer-service';
 import {cashAmount,miniOrderAmount,orderAmount} from '../services/mobile-amounts';
 import { CLUB_NAME, ApiError, CATALOG_TTL_MS, mobileRefreshResources, refreshDelay, canServe, money, statusLabels, serviceLabels, time, orderMembers, participantEarnings, orderSummary, orderUnits, orderCopies, totalOrderHours, MAX_ORDER_COPIES, validContactPhone, type UserIdentity, type Game, type Player, type Order, type Settlement, type ClubSettings, type ServiceType, type Application, type Product, type WechatCustomerService } from '@stellar/core';
 defineOptions({options:{styleIsolation:'apply-shared'}});
@@ -207,28 +207,24 @@ async function contactCustomerServiceH5(){
 }
 function contactCustomerService(){
   if(isWeixinMiniProgram){
-    openOfficialAccountInMiniProgram(openCustomerServiceSheet);
+    openCustomerServiceSheet();
     return;
   }
   void contactCustomerServiceH5();
 }
-function openOfficialAccountDirectly(){
-  if(isWeixinMiniProgram){
-    openOfficialAccountInMiniProgram(()=>notify('当前微信版本暂不支持直接打开，请长按识别二维码或微信搜索「'+OFFICIAL_ACCOUNT_NAME+'」'));
-    return;
-  }
+function openMiniCustomerServiceDirectly(){
   // #ifdef H5
   const target=h5CustomerServiceUrl.value;
   if(target){window.location.assign(target);return;}
   // #endif
-  copyOfficialAccountName();
+  copyMiniProgramName();
 }
-function copyOfficialAccountName(){
+function copyMiniProgramName(){
   uni.setClipboardData({
-    data:OFFICIAL_ACCOUNT_NAME,
+    data:MINI_PROGRAM_NAME,
     showToast:false,
-    success:()=>notify('已复制微信服务号「'+OFFICIAL_ACCOUNT_NAME+'」，可在微信搜索关注'),
-    fail:()=>notify('请微信搜索服务号「'+OFFICIAL_ACCOUNT_NAME+'」')
+    success:()=>notify('已复制「'+MINI_PROGRAM_NAME+'」，可在微信搜索打开小程序联系客服'),
+    fail:()=>notify('请在微信搜索「'+MINI_PROGRAM_NAME+'」小程序联系客服')
   });
 }
 const profileOwner=computed(()=>!personalView&&!flow&&tab.value==='me'?identity.session?.userId:undefined);
@@ -805,7 +801,12 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
               </view>
               <view class="detail-actions">
                 <button hover-class="club-pressed" v-if="isInvited(selectedOrder)" class="primary" :disabled="busy" @tap="action('accept')">接受邀请</button>
+                <!-- #ifdef MP-WEIXIN -->
+                <button open-type="contact" hover-class="club-pressed" class="secondary" :session-from="'order:'+selectedOrder.id">联系客服</button>
+                <!-- #endif -->
+                <!-- #ifndef MP-WEIXIN -->
                 <button hover-class="club-pressed" class="secondary" @tap="contactCustomerService">联系客服</button>
+                <!-- #endif -->
                 <template v-if="isMine(selectedOrder)">
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="secondary" :disabled="busy" @tap="action('cancel')">取消订单</button>
                   <button hover-class="club-pressed" v-if="selectedOrder.status==='unpaid'" class="primary" @tap="payOrder(selectedOrder)">{{nativeCheckout?'查看支付':'去付款'}}</button>
@@ -855,27 +856,33 @@ onUnmounted(()=>{listenWebViewport(false);hidePage();clearTimeout(toastTimer);})
                 @tap="action('finish',selectedOrder,selectedOrder.serviceType==='escort'?{taskCompleted:taskConfirmed}:{})">提交完成</button>
             </view>
             <view v-else-if="sheet==='help'" class="sheet-content flow-section">
-              <view class="sheet-sub">订单咨询、问题反馈与客户服务均通过官方微信服务号受理。</view>
+              <view class="sheet-sub">订单咨询、问题反馈与售后服务均通过小程序在线客服受理。</view>
               <view class="help-card">
-                <uni-icons type="weixin" :size="36" color="#72e2a0"/>
+                <uni-icons type="headphones" :size="35" color="#d9fd88"/>
                 <view>
-                  <view>微信服务号：{{OFFICIAL_ACCOUNT_NAME}}</view>
-                  <text>原始 ID：{{OFFICIAL_ACCOUNT_ID}}</text>
+                  <view>{{MINI_PROGRAM_NAME}} · 小程序在线客服</view>
+                  <!-- #ifdef MP-WEIXIN -->
+                  <text>点击下方按钮即可进入小程序官方客服会话。</text>
+                  <!-- #endif -->
+                  <!-- #ifndef MP-WEIXIN -->
+                  <text>{{csQrUrl?'微信扫码或长按识别下方小程序码进入客服，也可在微信搜索「'+MINI_PROGRAM_NAME+'」小程序联系客服。':'请在微信中打开「'+MINI_PROGRAM_NAME+'」小程序，点击「联系客服」与在线客服沟通。'}}</text>
+                  <!-- #endif -->
                 </view>
               </view>
+              <!-- #ifndef MP-WEIXIN -->
               <view v-if="csQrUrl" class="cs-qr-card">
+                <img class="cs-qr-image" :src="csQrUrl" :alt="MINI_PROGRAM_NAME+'小程序客服码'" @error="csQrFailed=true"/>
+                <text class="cs-qr-hint">{{h5WechatBrowser?'长按识别上方小程序码，进入「'+MINI_PROGRAM_NAME+'」联系在线客服':'使用微信扫描上方小程序码，进入「'+MINI_PROGRAM_NAME+'」联系在线客服'}}</text>
+              </view>
+              <!-- #endif -->
+              <view class="cs-actions">
                 <!-- #ifdef MP-WEIXIN -->
-                <image class="cs-qr-image" :src="csQrUrl" mode="aspectFit" show-menu-by-longpress @error="csQrFailed=true"/>
-                <text class="cs-qr-hint">长按识别二维码可关注「{{OFFICIAL_ACCOUNT_NAME}}」微信服务号</text>
+                <button open-type="contact" hover-class="club-pressed" class="primary full">进入在线客服</button>
                 <!-- #endif -->
                 <!-- #ifndef MP-WEIXIN -->
-                <img class="cs-qr-image" :src="csQrUrl" :alt="OFFICIAL_ACCOUNT_NAME+'微信服务号二维码'" @error="csQrFailed=true"/>
-                <text class="cs-qr-hint">{{h5WechatBrowser?'长按识别上方二维码，前往「'+OFFICIAL_ACCOUNT_NAME+'」微信服务号':'使用微信扫码关注「'+OFFICIAL_ACCOUNT_NAME+'」微信服务号联系客服'}}</text>
+                <button v-if="h5CustomerServiceUrl" hover-class="club-pressed" class="primary full" :disabled="customerServiceLoading" @tap="openMiniCustomerServiceDirectly">前往「{{MINI_PROGRAM_NAME}}」小程序客服</button>
+                <button hover-class="club-pressed" class="secondary full" @tap="copyMiniProgramName">复制小程序名称</button>
                 <!-- #endif -->
-              </view>
-              <view class="cs-actions">
-                <button v-if="isWeixinMiniProgram||h5CustomerServiceUrl" hover-class="club-pressed" class="primary full" :disabled="customerServiceLoading" @tap="openOfficialAccountDirectly">前往「{{OFFICIAL_ACCOUNT_NAME}}」微信服务号</button>
-                <button hover-class="club-pressed" class="secondary full" @tap="copyOfficialAccountName">复制服务号名称</button>
               </view>
               <view class="sheet-footnote">订单售后申请与处理进展也可在订单详情中直接提交和查看。</view>
             </view>

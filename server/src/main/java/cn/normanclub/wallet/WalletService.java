@@ -27,6 +27,8 @@ import static cn.normanclub.business.Rows.map;
 /** Order-related money mutations lock the order before member profiles. */
 @Service
 public class WalletService {
+    public static final String CHANNEL_BANK="bank";
+    public static final String CHANNEL_WECHAT_QR="wechat_qr";
     private static final int MEMBER_FUNDS_PAGE_SIZE=20;
     private static final int VIRTUAL_HOLD_DAYS=3;
     private static final Duration VIRTUAL_HOLD=Duration.ofDays(VIRTUAL_HOLD_DAYS);
@@ -71,6 +73,7 @@ public class WalletService {
         long balance=b.pending+b.available;
         return map("total",b.total,"balance",balance,"pending",b.pending,"available",b.available,"frozen",b.frozen,"settled",b.paid,"simulation",b.simulation,
             "virtualPending",b.virtualPending,"virtualHolding",b.virtualHolding,"holdHours",0L,"virtualHoldDays",VIRTUAL_HOLD_DAYS,
+            "wechatQrConfigured",db.hasWechatPayeeQr(a.playerId()),
             "bank",bankView(db.bank(a.playerId())),"withdrawals",db.withdrawals(a.playerId()).stream().map(this::view).toList(),"entries",db.entries(a.playerId()));
     }
     Map<String,Object> verificationStatus(Actor actor) {
@@ -148,22 +151,53 @@ public class WalletService {
         return bankView(bank);
     }
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> withdraw(Actor a,Map<String,Object> body,String key){
-        a.user();Inputs in=new Inputs(body,"amount","password");password(a,in.secret("password",1,72));Profile p=member(a);
+        a.user();Inputs in=new Inputs(body,"amount","password","channel");
+        String channel=in.has("channel")?in.text("channel",1,16):CHANNEL_BANK;
+        require(CHANNEL_BANK.equals(channel)||CHANNEL_WECHAT_QR.equals(channel),400,"不支持的提现方式");
+        password(a,in.secret("password",1,72));Profile p=member(a);
         require(key!=null&&key.matches("[A-Za-z0-9_-]{8,80}"),400,"提现需要有效的 Idempotency-Key");long amount=in.integer("amount",100,5_000_000);
-        var prior=db.request(a.id(),key);if(prior!=null){require(prior.amount==amount,409,"同一请求号不能用于不同提现金额");return view(prior);}
-        abuse.limit("wallet-withdraw",a.id(),20,86_400_000);var bank=db.bank(a.playerId());require(bank!=null,409,"请先设置本人收款银行卡");
-        require(BankVerificationProvider.SOURCE.equals(bank.verificationProvider), 409, "请先核验本人收款银行卡再申请提现");
+        var prior=db.request(a.id(),key);if(prior!=null){String priorCh=prior.channel==null?CHANNEL_BANK:prior.channel;require(prior.amount==amount&&priorCh.equals(channel),409,"同一请求号不能用于不同提现金额");return view(prior);}
+        abuse.limit("wallet-withdraw",a.id(),20,86_400_000);
+        WalletMapper.Withdrawal w=new WalletMapper.Withdrawal();w.id=Crypto.id("WD_");w.userId=a.id();w.playerId=p.id;w.playerName=p.name;w.requestKey=key;w.channel=channel;w.amount=amount;w.status="pending";
+        byte[] snapshotQr=null;
+        if(CHANNEL_WECHAT_QR.equals(channel)){
+            var payeeQr=db.wechatPayeeQr(p.id);
+            require(payeeQr!=null&&payeeQr.qrImage!=null&&payeeQr.qrImage.length>0,409,"未配置微信收款二维码，暂不支持提现到微信");
+            snapshotQr=payeeQr.qrImage;
+            w.bankName="微信收款码";
+        }else{
+            var bank=db.bank(a.playerId());require(bank!=null,409,"请先设置本人收款银行卡");
+            require(BankVerificationProvider.SOURCE.equals(bank.verificationProvider), 409, "请先核验本人收款银行卡再申请提现");
+            w.holderCipher=bank.holderCipher;w.numberCipher=bank.numberCipher;w.bankName=bank.bankName;w.lastFour=bank.lastFour;
+        }
         require(db.balance(a.playerId(),clock.millis()).available>=amount,409,"可提现余额不足，待结算与模拟收入不能提现");
-        WalletMapper.Withdrawal w=new WalletMapper.Withdrawal();w.id=Crypto.id("WD_");w.userId=a.id();w.playerId=p.id;w.playerName=p.name;w.requestKey=key;w.amount=amount;w.status="pending";w.holderCipher=bank.holderCipher;w.numberCipher=bank.numberCipher;w.bankName=bank.bankName;w.lastFour=bank.lastFour;w.createdAt=clock.millis();w.updatedAt=w.createdAt;db.insertWithdrawal(w);
+        w.createdAt=clock.millis();w.updatedAt=w.createdAt;db.insertWithdrawal(w);
+        if(snapshotQr!=null)db.insertWithdrawalWechatQr(w.id,snapshotQr);
         long left=amount;for(var i:db.available(p.id,clock.millis())){long part=Math.min(left,i.amount-i.frozen-i.paid);if(part<=0)continue;i.frozen+=part;db.updateIncome(i);db.allocate(w.id,i.incomeId,part);left-=part;if(left==0)break;}require(left==0,409,"钱包余额已更新，请重试");
-        entry(p.id,"real","freeze",w.id,amount);audit.record(a.name(),"申请提现",w.id,amount+" 分；余额已冻结");return view(w);
+        entry(p.id,"real","freeze",w.id,amount);audit.record(a.name(),CHANNEL_WECHAT_QR.equals(channel)?"申请提现到微信":"申请提现",w.id,amount+" 分；余额已冻结");return view(w);
     }
-    public Map<String,Object> view(WalletMapper.Withdrawal w){return map("id",w.id,"playerId",w.playerId,"playerName",w.playerName,"amount",w.amount,"status",w.status,"bankName",w.bankName,"lastFour",w.lastFour,"maskedHolder",ResidentIdentity.maskedName(crypto.decrypt(w.holderCipher)),"reviewNote",w.reviewNote,"paymentReference",w.paymentReference,"paymentNote",w.paymentNote,"createdAt",w.createdAt,"updatedAt",w.updatedAt,"paidAt",w.paidAt);}
+    public Map<String,Object> view(WalletMapper.Withdrawal w){
+        String channel=w.channel==null?CHANNEL_BANK:w.channel;
+        boolean wechatQr=CHANNEL_WECHAT_QR.equals(channel);
+        return map("id",w.id,"playerId",w.playerId,"playerName",w.playerName,"channel",channel,"amount",w.amount,"status",w.status,
+            "bankName",wechatQr?"微信收款码":w.bankName,"lastFour",w.lastFour==null?"":w.lastFour,
+            "maskedHolder",w.holderCipher==null?"":ResidentIdentity.maskedName(crypto.decrypt(w.holderCipher)),
+            "reviewNote",w.reviewNote,"paymentReference",w.paymentReference,"paymentNote",w.paymentNote,"createdAt",w.createdAt,"updatedAt",w.updatedAt,"paidAt",w.paidAt);
+    }
     public List<Map<String,Object>> list(Actor a){a.roles("admin","finance");return db.withdrawals(null).stream().map(this::view).toList();}
     private WalletMapper.Withdrawal locked(String id){var snapshot=db.withdrawal(Inputs.identifier(id));require(snapshot!=null,404,"提现记录不存在");require(profiles.lockProfile(snapshot.playerId)!=null,409,"成员档案缺失");return db.withdrawal(id);}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> cancel(Actor a,String id){a.user();var w=locked(id);require(w.userId.equals(a.id()),403,"无权撤销该提现");require(w.status.equals("pending"),409,"仅待审核提现可以撤销");release(w,"cancelled");audit.record(a.name(),"撤销提现",w.id,"余额已解冻");return view(w);}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> details(Actor a,String id,Map<String,Object> body){
-        a.roles("admin","finance");Inputs in=new Inputs(body,"password");password(a,in.secret("password",1,72));var w=locked(id);require(Set.of("approved","processing").contains(w.status),409,"审核通过后可核对付款账户");audit.record(a.name(),"查看提现付款账户",w.id,"敏感账户信息仅本次展示，不记入日志");return map("holder",crypto.decrypt(w.holderCipher),"bankNumber",crypto.decrypt(w.numberCipher),"bankName",w.bankName,"amount",w.amount);
+        a.roles("admin","finance");Inputs in=new Inputs(body,"password");password(a,in.secret("password",1,72));var w=locked(id);require(Set.of("approved","processing").contains(w.status),409,"审核通过后可核对付款账户");audit.record(a.name(),"查看提现付款账户",w.id,"敏感账户信息仅本次展示，不记入日志");
+        String channel=w.channel==null?CHANNEL_BANK:w.channel;
+        if(CHANNEL_WECHAT_QR.equals(channel)){
+            var snapshot=db.withdrawalWechatQr(w.id);
+            byte[] qr=snapshot==null?null:snapshot.qrImage;
+            if(qr==null){var current=db.wechatPayeeQr(w.playerId);qr=current==null?null:current.qrImage;}
+            require(qr!=null&&qr.length>0,409,"该提现缺少微信收款二维码记录");
+            return map("channel",CHANNEL_WECHAT_QR,"playerName",w.playerName,"qrCode",PayeeQrImage.view(qr),"amount",w.amount);
+        }
+        return map("channel",CHANNEL_BANK,"holder",crypto.decrypt(w.holderCipher),"bankNumber",crypto.decrypt(w.numberCipher),"bankName",w.bankName,"amount",w.amount);
     }
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> action(Actor a,String id,String action,Map<String,Object> body){
         a.roles("admin","finance");Inputs in=new Inputs(body,"note","password","reference","confirm");password(a,in.secret("password",1,72));var w=locked(id);String note=plain(in,"note",2,500);

@@ -11,7 +11,7 @@ import {httpMode} from '../../store';
 import {requestWechatLoginCode} from '../../services/wechat-login';
 // #endif
 import {ApiError,money,requestKey,type MemberWallet} from '@stellar/core';
-const identity=useIdentity(),layout=ref(getPlatformLayout()),wallet=ref<MemberWallet|null>(null),error=ref(''),busy=ref(false),loading=ref(true),sheet=ref<'bank'|'withdraw'|null>(null);
+const identity=useIdentity(),layout=ref(getPlatformLayout()),wallet=ref<MemberWallet|null>(null),error=ref(''),busy=ref(false),loading=ref(true),sheet=ref<'bank'|'withdraw'|'withdraw-wechat'|null>(null);
 const pageStyle=computed(()=>accountPageStyle(layout.value)),headerStyle=computed(()=>accountHeaderStyle(layout.value));
 const sheetStyle=computed(()=>layout.value?{height:layout.value.sheetHeight+'px'}:{});
 const demoMode=!accountServiceAvailable;
@@ -30,6 +30,7 @@ const bankFormAvailable=computed(()=>bankCheck.value==='ready');
 const canSubmit=computed(()=>{
   if(busy.value || !password.value || !sheet.value)return false;
   if(sheet.value==='withdraw')return wallet.value?.bank?.verification==='verified';
+  if(sheet.value==='withdraw-wechat')return !!wallet.value?.wechatQrConfigured;
   return bankFormAvailable.value && bankConsent.value && !!holder.value.trim()
     && !!bankName.value && /^\d{16,19}$/.test(bankNumber.value.replace(/\s/g,''));
 });
@@ -102,7 +103,16 @@ function openWithdraw(){
   error.value='';
   sheet.value='withdraw';
 }
-let timer:ReturnType<typeof setTimeout>|undefined,alive=false,key=requestKey(),keyAmount=0;
+function openWechatWithdraw(){
+  if(busy.value || !canAccessWallet())return;
+  if(demoMode){uni.showToast({title:'演示钱包无法提现',icon:'none'});return;}
+  if(!wallet.value?.wechatQrConfigured)return;
+  if(wallet.value.available<100){uni.showToast({title:'可提现金额不足 1 元',icon:'none'});return;}
+  clear();
+  error.value='';
+  sheet.value='withdraw-wechat';
+}
+let timer:ReturnType<typeof setTimeout>|undefined,alive=false,key=requestKey(),keySignature='';
 function clear(){holder.value='';bankName.value='';bankNumber.value='';password.value='';amount.value='';bankConsent.value=false;}
 function close(){
   bankRevision++;submitRevision++;
@@ -165,10 +175,12 @@ async function submit(){
       const cents=Math.round(Number(value)*100);
       if(!Number.isSafeInteger(cents)||cents<100||cents>5000000)throw new Error('单次提现范围为1至50000元');
       if(!wallet.value||cents>wallet.value.available)throw new Error('提现金额超过可提现余额');
-      if(cents!==keyAmount){key=requestKey();keyAmount=cents;}
-      await api.withdraw(cents,password.value,key);
+      const channel=action==='withdraw-wechat'?'wechat_qr':'bank';
+      const sig=channel+':'+cents;
+      if(sig!==keySignature){key=requestKey();keySignature=sig;}
+      await api.withdraw(cents,password.value,key,channel);
       if(!current())return;
-      key=requestKey();keyAmount=0;
+      key=requestKey();keySignature='';
     }
     if(!current())return;
     close();
@@ -181,7 +193,7 @@ async function submit(){
   }
 }
 watch(()=>identity.session?.userId,(owner,previous)=>{
-  close();wallet.value=null;memberUnavailable.value=false;error.value='';key=requestKey();keyAmount=0;
+  close();wallet.value=null;memberUnavailable.value=false;error.value='';key=requestKey();keySignature='';
   // #ifdef MP-WEIXIN
   coinRevision++;coinBalance.value=null;coinHint.value=owner?'正在查询':'登录后可查看';
   // #endif
@@ -268,6 +280,11 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
             <view class="wallet-bank-copy"><text>余额提现</text><text class="account-subpage-note">提现至已核验的本人银行卡</text></view>
             <UniIcons type="arrow-right" :size="16" color="#9299aa"/>
           </button>
+          <button v-if="wallet&&wallet.wechatQrConfigured" hover-class="club-pressed" class="wallet-bank" @tap="openWechatWithdraw">
+            <view class="wallet-bank-icon wallet-wechat-icon"><UniIcons type="weixin" :size="20" color="#72e2a0"/></view>
+            <view class="wallet-bank-copy"><text>提现到微信</text><text class="account-subpage-note">由平台财务转账至已登记收款码</text></view>
+            <UniIcons type="arrow-right" :size="16" color="#9299aa"/>
+          </button>
           <!-- #ifdef MP-WEIXIN -->
           <button hover-class="club-pressed" class="wallet-bank" @tap="openRecharge">
             <view class="wallet-bank-icon wallet-coin-icon"><UniIcons type="plusempty" :size="20" color="#f1cb83"/></view>
@@ -294,10 +311,10 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 
     <view v-if="!demoMode&&sheet" class="wallet-mask">
       <view class="wallet-backdrop" @tap="!busy&&close()" @touchmove.stop.prevent/>
-      <view class="wallet-sheet" :style="sheetStyle" role="dialog" :aria-label="sheet==='bank'?'收款银行卡':'申请提现'">
+      <view class="wallet-sheet" :style="sheetStyle" role="dialog" :aria-label="sheet==='bank'?'收款银行卡':sheet==='withdraw-wechat'?'提现到微信':'申请提现'">
         <view class="wallet-sheet-handle"/>
         <view class="wallet-sheet-head">
-          <text class="account-subpage-heading">{{sheet==='bank'?'收款银行卡':'申请提现'}}</text>
+          <text class="account-subpage-heading">{{sheet==='bank'?'收款银行卡':sheet==='withdraw-wechat'?'提现到微信':'申请提现'}}</text>
           <button hover-class="club-pressed" class="wallet-close" aria-label="关闭" :disabled="busy" @tap="close">×</button>
         </view>
         <scroll-view scroll-y class="wallet-form" :show-scrollbar="false">
@@ -318,7 +335,7 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
             <template v-else>
               <view class="form-label">提现金额（元）</view>
               <input v-model="amount" class="form-input" aria-label="提现金额" type="digit" :maxlength="9" placeholder="最低1元，不超过可提现余额" placeholder-class="field-placeholder" :disabled="busy"/>
-              <view class="account-subpage-note">可提现 {{cashAmount(wallet?.available||0)}}，提交后冻结相应金额。状态不明时请勿重复发起不同金额的申请。</view>
+              <view class="account-subpage-note">{{sheet==='withdraw-wechat'?'可提现 '+cashAmount(wallet?.available||0)+'，提交后冻结相应金额，由平台财务核对后转账至微信。':'可提现 '+cashAmount(wallet?.available||0)+'，提交后冻结相应金额。状态不明时请勿重复发起不同金额的申请。'}}</view>
             </template>
             <template v-if="sheet!=='bank'||bankFormAvailable">
               <view class="form-label">登录密码</view>
@@ -379,6 +396,7 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
 .wallet-bank { display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 16px; text-align: left; }
 .wallet-bank-icon { display: flex; flex: 0 0 36px; align-items: center; justify-content: center; height: 36px; border-radius: 9px; background: var(--club-purple-bg); }
 .wallet-bank-icon.wallet-income-icon { background: #313c27; }
+.wallet-bank-icon.wallet-wechat-icon { background: #1e382b; }
 .wallet-bank-copy { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; color: var(--club-text); font-size: 13px; overflow-wrap: anywhere; }
 .wallet-simulation { margin-top: 14px; padding: 12px 14px; border-radius: var(--club-radius-sm); background: var(--club-purple-bg); color: var(--club-purple); }
 .wallet-simulation > text { display: block; margin-top: 3px; }

@@ -11,7 +11,7 @@
 | 产品版本 | **1.0.1**，前后端共用起始版本 |
 | 发布状态 | **未冻结正式发布快照**；公网部署已通过入口与健康检查 |
 | 核对日期 / 初始源码基线 | 2026-12-06（公网部署 `444a723`），Asia/Shanghai / `33695dc` |
-| 数据库结构 | 代码及公网均为 Flyway **V17**，迁移编号和产品版本独立 |
+| 数据库结构 | 代码及公网均为 Flyway **V24**，迁移编号和产品版本独立 |
 | 公网浏览器来源 | `https://www.veteranclub.icu`，H5 和管理后台共用同源 `/api/` |
 | 配套手册 | [前端：页面与入口](FRONTEND.md) · [数据库：表与字段](DATABASE.md) |
 
@@ -835,11 +835,12 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 数据库对应 Flyway V23（见数据库手册）。`server/openapi.json` 已同步。
 - 验证：Java 21 回归 221 项通过、2 项按条件跳过（含小程序/H5 绑定同步平台头像昵称、默认微信号加密存储与下单默认值/覆盖用例）。2026-12-07 15:42（上海时间），生产切换至 `20261207-wechat-bind-profile-e47ba68`（drop-in `99-zh-wechat-bind-profile.conf`），Flyway V23 登记成功。公网核验健康 UP，支付、登录渠道以及 `/v1/account/profile`、`/v1/account/wechat-profile`、`/v1/wallet/bank/verification` 鉴权均正常。
 
-### 2026-12-07 微信服务号「君茂竞技」联系客服跳转与二维码接口
+### 2026-12-07 小程序客服引导接口与打手微信收款码提现（V24）
 
-- 新增匿名只读接口 `GET /v1/auth/wechat/customer-service` 与 `GET /v1/auth/wechat/customer-service/qrcode`（按 IP 各限流 30 次/分钟，无需数据库迁移，数据库保持 Flyway V23）：
-  - 固定返回微信服务号名称 `君茂竞技` 与原始 ID `gh_6f722840e5c5`。
-  - 当启用 `club.wechat-login.h5-enabled` 时，支持读取可选的 `club.wechat-login.h5-biz`（`WECHAT_LOGIN_H5_BIZ`）或通过服务号 `stable_token` 自动探测已发布图文/草稿/素材中的 `__biz`，拼装微信内 H5 服务号主页直跳链接 `profileUrl`；同时优先申请永久带参二维码（`QR_LIMIT_STR_SCENE`，`scene_str=junmao_customer_service`）向 `mp.weixin.qq.com/cgi-bin/showqrcode` 拉取二维码，若服务号 `stable_token` 受 IP 白名单限制则自动回退拉取微信官方公开二维码 `open.weixin.qq.com/qr/code?username=gh_6f722840e5c5`，在内存缓存 6 小时（失败负缓存 5 分钟），由 `/qrcode` 接口输出图片字节（`Cache-Control: public, max-age=3600`，不可用时 404）。
-  - 当启用 `club.wechat-login.mini-enabled` 时，每次请求通过小程序 `stable_token` 调用 `/wxa/generate_urllink` 生成指向 `pages/flow/index?kind=help`（1 天有效）的独立单用户 `miniUrlLink`，不做跨用户共享缓存。
-- `server/openapi.json` 已同步新增上述两个接口定义。
-- 验证：Java 21 回归 221 项通过、2 项按条件跳过（含服务号 `__biz` 探测、公开二维码回退、单用户 `miniUrlLink` 与匿名接口集成测试）。2026-12-07 18:09（上海时间），生产切换至 `20261207-customer-service-e718a6b`（drop-in `99-zi-customer-service.conf`，数据库保持 Flyway V23）。公网核验健康 UP，`/api/v1/auth/wechat/customer-service` 返回 `qrCodeAvailable=true`，`/api/v1/auth/wechat/customer-service/qrcode` 正常输出官方服务号二维码 JPEG（39,682 字节），登录与支付渠道均正常。
+- **小程序官方客服引导接口**：匿名只读接口 `GET /v1/auth/wechat/customer-service` 与 `GET /v1/auth/wechat/customer-service/qrcode`（按 IP 各限流 30 次/分钟）改为引导至「君茂竞技」微信小程序客服承接页（`pages/flow/index?kind=help`，小程序内通过原生 `open-type="contact"` 打开官方客服会话）。启用 `club.wechat-login.mini-enabled` 且小程序已有线上正式版时，每次请求生成单用户 `miniUrlLink`（`/wxa/generate_urllink`）并缓存小程序码（`/wxa/getwxacodeunlimit`，`scene=help`，缓存 6 小时、负缓存 5 分钟）；小程序未发布正式版前优雅降级返回 `qrCodeAvailable=false`。
+- **后台配置打手微信收款二维码与提现到微信**：
+  - `GET /v1/admin/users/{id}/details`（仅 `admin`）新增 `isPlayer`、`wechatPayeeQr`、`wechatPayeeQrUpdatedAt`；新增 `POST /v1/admin/users/{id}/wechat-payee-qr`（仅 `admin`），仅允许为已入驻打手上传或移除收款二维码。`PayeeQrImage` 校验 JPG/PNG（原始不超过 44 KiB、宽高 32～960 像素），保持原图长宽比重新编码为无元数据的 RGB JPEG（不超过 48 KiB）存入 `member_wechat_payee_qr`。账号注销或删除时自动清理 `member_wechat_payee_qr`。
+  - `GET /v1/wallet` 新增布尔字段 `wechatQrConfigured`（不向用户端下发二维码图片字节，也不提供任何用户端上传/开通接口）。
+  - `POST /v1/wallet/withdrawals` 新增可选 `channel`（默认 `bank`，可选 `wechat_qr`）。当 `channel='wechat_qr'` 时无需绑定银行卡，校验该打手已在后台配置收款二维码（未配置返回 409），原子冻结可提现余额并将当前收款码字节快照写入 `withdrawal_wechat_qr`，后续后台更换或移除打手收款码不影响已提交提现单。
+  - `POST /v1/admin/withdrawals/{id}/bank`（`admin`/`finance` 验证登录密码并记录审计）在 `channel='wechat_qr'` 时返回该笔提现的 `qrCode` 快照供财务扫码人工转账，转账完成后沿用 `paid` 动作登记唯一微信转账单号。
+- 数据库对应 Flyway V24（见数据库手册），`server/openapi.json` 已同步。

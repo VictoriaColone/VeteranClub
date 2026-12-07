@@ -21,6 +21,7 @@ export function recruitmentUrl(productId:string,memberId?:string,requiresLogin=f
 export function readClubFlow(options:Record<string,string|undefined>|undefined):ClubFlow|null {
   const kind=options?.kind;
   if(kind==='onboarding'||kind==='help')return {kind};
+  if(!kind&&options?.scene==='help')return {kind:'help'};
   const id=options?.id;
   if((kind==='checkout'||kind==='recruit-entry'||kind==='order'||kind==='pay')&&id&&/^[A-Za-z0-9_-]{1,80}$/.test(id)){
     if(kind==='checkout'||kind==='recruit-entry'){

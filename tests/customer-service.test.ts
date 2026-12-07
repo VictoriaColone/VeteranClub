@@ -1,15 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ClubApi } from '../packages/core/src/api';
+import { ClubApi, createMockTransport, MemoryStorage } from '../packages/core/src';
 import {
-  OFFICIAL_ACCOUNT_ID,
-  OFFICIAL_ACCOUNT_NAME,
+  MINI_PROGRAM_NAME,
   customerServiceQrUrl,
-  openOfficialAccountInMiniProgram,
   resolveH5CustomerServiceRedirect,
   validMiniProgramUrlLink,
-  validOfficialAccountProfileUrl,
 } from '../apps/mobile/src/services/customer-service';
+import { readClubFlow } from '../apps/mobile/src/services/club-flow';
+import { decodedBase64Bytes, scaledPayeeQrSize } from '../apps/admin/src/payee-qr';
 
 const WECHAT_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.50';
@@ -18,83 +17,73 @@ const MOBILE_SAFARI_UA =
 const DESKTOP_CHROME_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 
-test('未登录状态也可获取君茂竞技微信服务号客服信息', async () => {
-  const api = new ClubApi();
+test('小程序与 H5 联系客服路由至小程序客服承接页并拦截非官方域名', async () => {
+  const api = new ClubApi(createMockTransport(new MemoryStorage(), 0));
   const info = await api.wechatCustomerService();
   assert.equal(info.name, '君茂竞技');
-  assert.equal(info.originalId, 'gh_6f722840e5c5');
   assert.equal(info.qrCodeAvailable, false);
-});
 
-test('H5 联系客服按运行环境选择微信服务号直跳链接并拦截非官方域名', () => {
-  const validProfile =
-    'https://mp.weixin.qq.com/mp/profile_ext?action=home&__biz=MzAxMjM0NTY3OA==#wechat_redirect';
+  assert.deepEqual(readClubFlow({ kind: 'help' }), { kind: 'help' });
+  assert.deepEqual(readClubFlow({ scene: 'help' }), { kind: 'help' });
+
   const validMini = 'https://wxaurl.cn/jmHelp01';
-
-  assert.equal(validOfficialAccountProfileUrl(validProfile), true);
-  assert.equal(validOfficialAccountProfileUrl('https://evil.example.com/mp/profile_ext?action=home&__biz=MzAxMjM0NTY3OA==#wechat_redirect'), false);
   assert.equal(validMiniProgramUrlLink(validMini), true);
   assert.equal(validMiniProgramUrlLink('https://evil.example.com/jmHelp01'), false);
 
-  const fullInfo = {
-    name: OFFICIAL_ACCOUNT_NAME,
-    originalId: OFFICIAL_ACCOUNT_ID,
-    profileUrl: validProfile,
-    miniUrlLink: validMini,
-    qrCodeAvailable: true,
-  };
-  assert.equal(resolveH5CustomerServiceRedirect(fullInfo, WECHAT_UA), validProfile);
+  const released = { name: MINI_PROGRAM_NAME, miniUrlLink: validMini, qrCodeAvailable: true };
+  assert.equal(resolveH5CustomerServiceRedirect(released, WECHAT_UA), validMini);
+  assert.equal(resolveH5CustomerServiceRedirect(released, MOBILE_SAFARI_UA), validMini);
+  assert.equal(resolveH5CustomerServiceRedirect(released, DESKTOP_CHROME_UA), null);
   assert.equal(
-    resolveH5CustomerServiceRedirect({ ...fullInfo, profileUrl: undefined }, WECHAT_UA),
-    validMini,
-  );
-  assert.equal(resolveH5CustomerServiceRedirect(fullInfo, MOBILE_SAFARI_UA), validMini);
-  assert.equal(resolveH5CustomerServiceRedirect(fullInfo, DESKTOP_CHROME_UA), null);
-  assert.equal(
-    resolveH5CustomerServiceRedirect(
-      { ...fullInfo, profileUrl: 'https://evil.example.com/x', miniUrlLink: 'https://evil.example.com/y' },
-      WECHAT_UA,
-    ),
+    resolveH5CustomerServiceRedirect({ name: MINI_PROGRAM_NAME, miniUrlLink: 'https://evil.example.com/x', qrCodeAvailable: false }, WECHAT_UA),
     null,
   );
-});
-
-test('小程序联系客服同步调用 openOfficialAccountProfile 打开 gh_6f722840e5c5 并在失败时回退', () => {
-  const opened: string[] = [];
-  let fallbackCount = 0;
-
-  openOfficialAccountInMiniProgram(
-    () => {
-      fallbackCount++;
-    },
-    (options) => {
-      opened.push(options.username);
-    },
-  );
-  assert.deepEqual(opened, ['gh_6f722840e5c5']);
-  assert.equal(fallbackCount, 0);
-
-  openOfficialAccountInMiniProgram(
-    () => {
-      fallbackCount++;
-    },
-    (options) => {
-      options.fail?.();
-    },
-  );
-  assert.equal(fallbackCount, 1);
-
-  openOfficialAccountInMiniProgram(
-    () => {
-      fallbackCount++;
-    },
-    null,
-  );
-  assert.equal(fallbackCount, 2);
 
   assert.equal(customerServiceQrUrl('/api'), '/api/v1/auth/wechat/customer-service/qrcode');
   assert.equal(
     customerServiceQrUrl('https://www.veteranclub.icu/api'),
     'https://www.veteranclub.icu/api/v1/auth/wechat/customer-service/qrcode',
   );
+});
+
+test('管理后台仅允许为已入驻打手配置微信收款二维码，且保持收款码长宽比不裁切', async () => {
+  assert.deepEqual(scaledPayeeQrSize(720, 1080), { width: 373, height: 560 });
+  assert.deepEqual(scaledPayeeQrSize(320, 420), { width: 320, height: 420 });
+  assert.equal(decodedBase64Bytes('data:image/jpeg;base64,AAAA'), 3);
+
+  const api = new ClubApi(createMockTransport(new MemoryStorage(), 0));
+  await api.login('admin');
+
+  // u-boss (林序) has no approved player qualifications; isPlayer must be false and QR upload rejected.
+  const bossDetails = await api.memberDetails('u-boss');
+  assert.equal(bossDetails.isPlayer, false);
+  const sampleQr = 'data:image/jpeg;base64,' + 'A'.repeat(64);
+  await assert.rejects(() => api.saveMemberWechatPayeeQr('u-boss', sampleQr), /已入驻的打手成员/);
+
+  // u-player (岚) is an approved qualified player; admin can configure and remove their payee QR.
+  const playerBefore = await api.memberDetails('u-player');
+  assert.equal(playerBefore.isPlayer, true);
+  assert.equal(playerBefore.wechatPayeeQr, null);
+
+  const saved = await api.saveMemberWechatPayeeQr('u-player', sampleQr);
+  assert.equal(saved.wechatPayeeQr, sampleQr);
+  const playerAfter = await api.memberDetails('u-player');
+  assert.equal(playerAfter.wechatPayeeQr, sampleQr);
+
+  const cleared = await api.saveMemberWechatPayeeQr('u-player', '');
+  assert.equal(cleared.wechatPayeeQr, null);
+});
+
+test('提现接口在银行卡默认方式下保持原载荷，提现到微信显式携带 wechat_qr 渠道', async () => {
+  const bodies: unknown[] = [];
+  const api = new ClubApi(async (_method, _path, body) => {
+    bodies.push(body);
+    return {} as never;
+  });
+  await api.withdraw(5000, 'Pass1234', 'req_bank_0001');
+  await api.withdraw(5000, 'Pass1234', 'req_wx_00001', 'wechat_qr');
+  assert.deepEqual(bodies, [
+    { amount: 5000, password: 'Pass1234' },
+    { amount: 5000, password: 'Pass1234', channel: 'wechat_qr' },
+  ]);
 });

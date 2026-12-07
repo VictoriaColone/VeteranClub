@@ -63,7 +63,6 @@ club:
     h5-app-id: ${WECHAT_LOGIN_H5_APP_ID:}
     h5-app-secret-file: ${WECHAT_LOGIN_H5_APP_SECRET_FILE:}
     h5-origin: ${WECHAT_LOGIN_H5_ORIGIN:}
-    h5-biz: ${WECHAT_LOGIN_H5_BIZ:}
   aliyun-phone-h5:
     enabled: ${ALIYUN_PHONE_H5_ENABLED:false}
     origin: ${ALIYUN_PHONE_H5_ORIGIN:}
