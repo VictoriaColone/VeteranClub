@@ -644,4 +644,5 @@ H5、PC 管理后台及微信小程序的中文品牌更正为「君茂竞技」
 
 - H5 与微信小程序「我的」功能菜单及独立流程页标题统一将「帮助与客服」改为「联系客服」（与订单详情底部的「联系客服」入口统一），`pages/flow/index?kind=help` 支持未登录访客直接访问。
 - 小程序端点击「联系客服」时，在用户手势上下文中同步调用 `wx.openOfficialAccountProfile({ username: 'gh_6f722840e5c5' })` 直接拉起同主体微信服务号「君茂竞技」主页；若低版本微信客户端不支持或调用失败，自动回退打开「联系客服」页（提供再次打开按钮、支持长按识别的官方服务号二维码及一键复制服务号名称）。
-- H5 端点击「联系客服」时调用匿名接口 `GET /v1/auth/wechat/customer-service`（严格校验仅允许 `mp.weixin.qq.com/mp/profile_ext` 与 `wxaurl.cn` 官方域名）：微信内置浏览器优先直跳服务号主页 `profileUrl`，未配置/未发现 `__biz` 时通过单用户 `miniUrlLink` 拉起小程序「联系客服」页跳转服务号；手机外部浏览器通过 `miniUrlLink` 唤起微信进入小程序「联系客服」页；电脑端浏览器或回退场景打开「联系客服」页展示官方服务号二维码（`/v1/auth/wechat/customer-service/qrcode`）供微信扫码关注及复制名称。
+- H5 端点击「联系客服」时调用匿名接口 `GET /v1/auth/wechat/customer-service`（严格校验仅允许 `mp.weixin.qq.com/mp/profile_ext` 与 `wxaurl.cn` 官方域名）：微信内置浏览器优先直跳服务号主页 `profileUrl`，未配置/未发现 `__biz` 时通过单用户 `miniUrlLink` 拉起小程序「联系客服」页跳转服务号；手机外部浏览器通过 `miniUrlLink` 唤起微信进入小程序「联系客服」页；电脑端浏览器或回退场景打开「联系客服」页展示官方服务号二维码（`/v1/auth/wechat/customer-service/qrcode`）供微信扫码或微信内长按识别关注及复制名称。
+- 验证：前端类型检查通过，155 项前端测试通过。小程序开发版 **1.0.1** 已在原 `apps/mobile/dist/build/mp-weixin` 目录重新构建并生成新预览码。2026-12-07 18:09（上海时间），公网 H5 与管理后台已随 `20261207-customer-service-e718a6b` 发布并核验入口资源 SHA-256 哈希一致。
