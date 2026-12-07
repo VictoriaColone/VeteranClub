@@ -1117,4 +1117,5 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
   2. 新增 `member_wechat_payee_qr(player_id VARCHAR(48) PRIMARY KEY, qr_image BLOB NOT NULL, updated_by VARCHAR(60) NOT NULL, updated_at BIGINT NOT NULL)`，外键关联 `service_profile(id)`，保存管理员在后台成员详情中为打手配置的当前微信收款二维码（重编码后的干净 RGB JPEG）。账号注销或删除时随银行卡一并清理。
   3. 新增 `withdrawal_wechat_qr(withdrawal_id VARCHAR(48) PRIMARY KEY, qr_image BLOB NOT NULL)`，外键关联 `withdrawal_request(id)`，保存打手发起「提现到微信」时的收款码不可变快照，供财务审核与扫码转账核对；历史提现快照在账号注销后继续保留。
 - 旧数据：既有 `withdrawal_request` 记录的 `channel` 自动默认赋值为 `'bank'`，原有银行卡密文、尾号、状态、分配和流水保持不变；所有打手初始无 `member_wechat_payee_qr` 记录（用户端不透出「提现到微信」），待管理员按需在后台配置后自动对应该打手生效。
-- 发布顺序：先创建生产 RDS 手工快照，再由 DBA（或临时 DDL 账号）执行 `member-wechat-payee-qr-v24.sql`，随后部署新版后端由应用校验表/列约束并登记 Flyway V24（应用账号保持 DML 权限），最后切换公网前端与小程序构建。
+- 发布顺序：先创建生产 RDS 手工快照，再由 DBA（或具备表变更权限的账号）执行 `member-wechat-payee-qr-v24.sql` 或由 Flyway 执行 V24 迁移并校验表/列约束，最后切换公网前端与小程序构建。2026-12-07 22:28（上海时间）已在生产完成：以 RDS 手工快照 `3267532123` 建立恢复点，新版应用完成 V24 结构迁移与校验登记（耗时 0.291s），既有银行卡提现记录自动标记为 `channel='bank'` 且数据完整保留。
+- 验证：H2 迁移测试覆盖 V23→V24 预建与自动建表两种路径、历史银行卡提现 `channel='bank'` 默认值兼容及重复迁移幂等。

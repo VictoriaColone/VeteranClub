@@ -844,3 +844,4 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
   - `POST /v1/wallet/withdrawals` 新增可选 `channel`（默认 `bank`，可选 `wechat_qr`）。当 `channel='wechat_qr'` 时无需绑定银行卡，校验该打手已在后台配置收款二维码（未配置返回 409），原子冻结可提现余额并将当前收款码字节快照写入 `withdrawal_wechat_qr`，后续后台更换或移除打手收款码不影响已提交提现单。
   - `POST /v1/admin/withdrawals/{id}/bank`（`admin`/`finance` 验证登录密码并记录审计）在 `channel='wechat_qr'` 时返回该笔提现的 `qrCode` 快照供财务扫码人工转账，转账完成后沿用 `paid` 动作登记唯一微信转账单号。
 - 数据库对应 Flyway V24（见数据库手册），`server/openapi.json` 已同步。
+- 验证：Java 21 回归 223 项通过、2 项按条件跳过（含 V24 迁移兼容、后台打手收款码长宽比保持重编码、打手无银行卡提现到微信、收款码快照锁定与财务核对结清用例）。2026-12-07 22:28（上海时间），生产在 RDS 手工快照 `3267532123` 完成后切换至 `20261207-wechat-payee-qr-c8e92f1`（drop-in `99-zj-wechat-payee-qr.conf`），Flyway V24 迁移登记成功。公网核验健康 UP、登录与支付渠道、客服接口与管理后台收款码接口鉴权均正常。
