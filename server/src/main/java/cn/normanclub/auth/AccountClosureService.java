@@ -43,7 +43,7 @@ public class AccountClosureService {
         long now=clock.millis();
         require(db.close(userId,now)==1,409,"账号状态已更新，请重试");
         users.revoke(userId,"user");
-        db.identities(userId);db.wechatIdentity(userId);db.wechatWithdrawalAuthorization(userId);db.wechatState(userId);db.wechatLoginStates(userId);
+        db.identities(userId);db.wechatIdentity(userId);db.wechatState(userId);db.wechatLoginStates(userId);
         db.bank(playerId);db.avatars(userId);db.profile(userId);db.qualifications(playerId);db.applications(userId,now);
         audit.record(operator.name(),action,userId,confirmation+"，解除手机号和微信登录及清除账号身份资料，保留历史交易记录");
         presence.changed();

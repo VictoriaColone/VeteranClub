@@ -75,7 +75,8 @@ onBeforeUnmount(clearDetails);
           </dd>
           <dd v-else>未绑定</dd>
         </div>
-        <div><dt>微信号</dt><dd>{{details.contactWechat||(details.wechatBound?'已绑定，待填写':details.wechatBound===false?'未绑定':'未填写')}}</dd></div>
+        <div><dt>小程序微信</dt><dd>{{details.wechatBound?(details.wechatNickname||'已绑定'):details.wechatBound===false?'未绑定':'—'}}</dd></div>
+        <div v-if="details.contactWechat"><dt>历史微信号</dt><dd>{{details.contactWechat}}</dd></div>
       </dl>
     </template>
     <template #footer><el-button @click="close">关闭</el-button></template>

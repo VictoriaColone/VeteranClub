@@ -71,12 +71,12 @@ public class AuthController {
     }
     @PostMapping("/wechat/mini-program/bind") ApiResponse<?> wechatMiniBind(@AuthenticationPrincipal Actor actor,@RequestBody Map<String,Object> body,HttpServletRequest r){
         require("mini-program".equals(r.getHeader("X-Client-Type")),400,"请在微信小程序中绑定");
-        Inputs in=new Inputs(body,"code","smsCode","phoneCode","contactWechat");
+        Inputs in=new Inputs(body,"code","smsCode","phoneCode","nickname","avatar");
         require(in.has("smsCode")!=in.has("phoneCode"),400,"请选择一种手机号验证方式");
         wechat.miniBind(actor,in.text("code",1,256),
             in.has("smsCode")?in.text("smsCode",6,6):null,
             in.has("phoneCode")?in.text("phoneCode",1,256):null,
-            in.has("contactWechat")?WechatLoginService.contactFrom(in):null,abuse.ip(r));
+            in.has("nickname")?WechatLoginService.profileFrom(in):null,abuse.ip(r));
         return ApiResponse.ok(null,r);
     }
     @PostMapping("/wechat/h5/authorize") ApiResponse<?> wechatH5Authorize(@RequestBody Map<String,Object> body,HttpServletRequest r,HttpServletResponse response){

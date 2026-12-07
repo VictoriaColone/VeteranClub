@@ -422,7 +422,7 @@
     "/v1/auth/wechat/mini-program/bind": {
       "post": {
         "summary": "为正在登录的账号绑定小程序微信",
-        "description": "使用一次性微信登录 code。手机号验证任选其一：注册手机号的 bind-wechat 短信，或与注册手机号匹配的微信手机号授权凭证。本人填写的联系微信号与绑定在同一事务保存。",
+        "description": "使用一次性微信登录 code。手机号验证任选其一：注册手机号的 bind-wechat 短信，或与注册手机号匹配的微信手机号授权凭证。可同时提交用户通过微信头像昵称组件选择的昵称和头像，与绑定在同一事务加密保存。微信不提供微信号，绑定不再填写微信号。",
         "security": [
           {
             "BearerAuth": []
@@ -497,10 +497,16 @@
                     "pattern": "^[A-Za-z0-9_-]{1,256}$",
                     "writeOnly": true
                   },
-                  "contactWechat": {
+                  "nickname": {
                     "type": "string",
-                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{5,19}$",
-                    "description": "本人填写的联系微信号。兼容旧客户端，可省略。"
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "description": "微信昵称（用户通过 type=nickname 输入框选择），可省略。"
+                  },
+                  "avatar": {
+                    "type": "string",
+                    "pattern": "^data:image/jpeg;base64,",
+                    "description": "微信头像（chooseAvatar）压缩后的方形 JPEG，最长边不超过 256 像素、不超过 20 KiB；需同时提交 nickname。"
                   }
                 },
                 "required": ["code"],
@@ -2389,7 +2395,7 @@
                   "contactWechat": {
                     "type": "string",
                     "maxLength": 64,
-                    "description": "H5 选填微信号。小程序使用绑定后保存的联系微信号。订单联系快照加密保存。"
+                    "description": "选填微信号（H5 与小程序一致，下单时手动填写）。订单联系快照加密保存。"
                   },
                   "playerId": {
                     "type": "string",
@@ -6325,11 +6331,19 @@
                             "wechatBound": {
                               "type": "boolean"
                             },
+                            "wechatNickname": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "小程序绑定时保存的微信昵称"
+                            },
                             "contactWechat": {
                               "type": [
                                 "string",
                                 "null"
-                              ]
+                              ],
+                              "description": "2026-12-07 前绑定时填写的历史微信号"
                             },
                             "bank": {
                               "type": [
@@ -7523,10 +7537,10 @@
         "description": "同意当前处理说明版本后，服务端校验证件格式、校验码和出生日期，满14岁才保存姓名与证件密文。每个账号每天最多尝试10次，成功填报一次；不同账号各自提交、各自读取本人状态。返回 verification=not_verified。"
       }
     },
-    "/v1/account/wechat-contact": {
+    "/v1/account/wechat-profile": {
       "get": {
-        "summary": "查询本人绑定微信的联系微信号",
-        "description": "当前 AppID 的小程序绑定存在时返回；未填写时 contactWechat 为空。",
+        "summary": "读取绑定微信的头像和昵称",
+        "description": "当前 AppID 的小程序绑定存在时返回微信昵称和头像；未保存时省略 nickname，avatar 为空字符串。",
         "parameters": [
           {
             "name": "X-Session-Audience",
@@ -7568,15 +7582,16 @@
                         "data": {
                           "type": "object",
                           "required": [
-                            "contactWechat"
+                            "avatar"
                           ],
                           "properties": {
-                            "contactWechat": {
-                              "type": [
-                                "string",
-                                "null"
-                              ],
-                              "maxLength": 20
+                            "nickname": {
+                              "type": "string",
+                              "maxLength": 32
+                            },
+                            "avatar": {
+                              "type": "string",
+                              "description": "data:image/jpeg;base64 头像，未保存时为空字符串"
                             }
                           }
                         }
@@ -7602,8 +7617,8 @@
         }
       },
       "post": {
-        "summary": "设置绑定微信的联系微信号",
-        "description": "本人填写公开微信号供招募联系。微信登录授权服务不返回公开微信号。",
+        "summary": "更新绑定微信的头像和昵称",
+        "description": "重新提交微信头像昵称组件选择的昵称和头像；省略 avatar 时保留原头像。",
         "parameters": [
           {
             "name": "X-Session-Audience",
@@ -7645,15 +7660,16 @@
                         "data": {
                           "type": "object",
                           "required": [
-                            "contactWechat"
+                            "avatar"
                           ],
                           "properties": {
-                            "contactWechat": {
-                              "type": [
-                                "string",
-                                "null"
-                              ],
-                              "maxLength": 20
+                            "nickname": {
+                              "type": "string",
+                              "maxLength": 32
+                            },
+                            "avatar": {
+                              "type": "string",
+                              "description": "data:image/jpeg;base64 头像，未保存时为空字符串"
                             }
                           }
                         }
@@ -7688,12 +7704,17 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "contactWechat"
+                  "nickname"
                 ],
                 "properties": {
-                  "contactWechat": {
+                  "nickname": {
                     "type": "string",
-                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{5,19}$"
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "avatar": {
+                    "type": "string",
+                    "pattern": "^data:image/jpeg;base64,"
                   }
                 }
               }
@@ -8719,73 +8740,10 @@
         }
       }
     },
-    "/v1/wallet/wechat-withdrawal": {
-      "get": {
-        "summary": "查询成员的微信零钱提现能力",
-        "description": "两端查询同一小程序 AppID 下的微信绑定和免确认收款授权。限额单位为分。渠道关闭时 enabled=false。",
-        "security": [{ "UserCookie": [] }, { "BearerAuth": [] }],
-        "responses": {
-          "200": {
-            "description": "本人提现能力",
-            "content": { "application/json": { "schema": { "allOf": [
-              { "$ref": "#/components/schemas/Envelope" },
-              { "type": "object", "required": ["data"], "properties": { "data": {
-                "type": "object", "required": ["enabled", "wechatBound", "authorized", "singleLimit", "dailyLimit"],
-                "properties": { "enabled": { "type": "boolean" }, "wechatBound": { "type": "boolean" },
-                  "authorized": { "type": "boolean" }, "singleLimit": { "type": "integer", "minimum": 0 },
-                  "dailyLimit": { "type": "integer", "minimum": 0 } }
-              } } }
-            ] } } }
-          },
-          "401": { "description": "请先登录" },
-          "403": { "description": "需要成员资格" }
-        }
-      }
-    },
-    "/v1/wallet/wechat-withdrawal/authorize": {
-      "post": {
-        "summary": "已绑定的成员在小程序发起免确认收款授权",
-        "description": "首次在原生小程序页面授权。若授权已生效则返回 authorized=true，否则返回 appId、mchId 和用于调起微信授权的 packageInfo。实际状态由微信验签通知或可信查单确认。",
-        "security": [{ "BearerAuth": [] }],
-        "responses": {
-          "200": { "description": "已授权或可调起授权", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Envelope" } } } },
-          "403": { "description": "需在绑定本人微信的小程序中操作" },
-          "409": { "description": "绑定或实名状态不适用，或正在处理授权" },
-          "503": { "description": "渠道未启用或微信暂不可用" }
-        }
-      }
-    },
-    "/v1/wallet/wechat-withdrawal/requests": {
-      "post": {
-        "summary": "申请将可提现余额转入本人微信零钱",
-        "description": "小程序和 H5 共用已生效的收款授权。冻结一笔提现申请，财务审核后按商户审批的单笔及日累计限额发起转账。日期按 Asia/Shanghai。金额单位为分，响应中的 payoutChannel 为 wechat，paidAmount 表示已确认到账金额。H5 Cookie 会话写请求还需通过 CSRF 和来源校验。",
-        "security": [{ "UserCookie": [] }, { "BearerAuth": [] }],
-        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,80}$" } }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": {
-          "type": "object", "required": ["amount", "password"], "additionalProperties": false,
-          "properties": { "amount": { "type": "integer", "minimum": 100, "maximum": 5000000 }, "password": { "type": "string", "writeOnly": true } }
-        } } } },
-        "responses": {
-          "200": { "description": "已受理或返回原申请", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Envelope" } } } },
-          "401": { "description": "请先登录" },
-          "403": { "description": "无权限或未通过操作校验" },
-          "409": { "description": "余额、收款授权或请求号状态不符合条件" },
-          "503": { "description": "渠道未启用或微信暂不可用" }
-        }
-      }
-    },
-    "/v1/payments/notify/wechat-transfer-authorization": {
-      "post": {
-        "summary": "接收微信免确认收款授权通知",
-        "description": "校验微信支付签名及授权资源加密，核对原授权单和收款身份。仅处理授权状态。",
-        "security": [],
-        "responses": { "204": { "description": "成功处理" }, "400": { "description": "通知格式或签名无效" }, "503": { "description": "渠道未启用" } }
-      }
-    },
     "/v1/wallet/withdrawals": {
       "post": {
-        "summary": "兼容银行卡提现申请及请求重放",
-        "description": "银行卡提现要求本人已核验银行卡。小程序和 H5 钱包已隐藏该入口，零钱提现开启后新的银行卡申请返回 409。",
+        "summary": "幂等申请提现并原子冻结",
+        "description": "H5 和小程序的新提现均要求本人已核验银行卡。",
         "responses": {
           "200": {
             "description": "成功",

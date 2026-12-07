@@ -320,7 +320,7 @@ stateDiagram-v2
 | `GET /v1/admin/users` | 任一员工 | 注册用户目录、档案和脱敏手机号，供成员管理使用。已关闭账号不出现在目录中 |
 | `DELETE /v1/admin/users/{id}` | 管理员 | `confirm:true`；关闭账号并清理资料，保留历史交易 |
 | `PATCH /v1/admin/users/{id}` | 管理员；`disabled` | 停用/启用用户并撤销用户会话；当前无对应按钮 |
-| `GET /v1/admin/users/{id}/details` | 管理员 | 注册手机号、核验银行卡尾号和联系微信号；成员详情弹窗 |
+| `GET /v1/admin/users/{id}/details` | 管理员 | 注册手机号、核验银行卡尾号、小程序微信绑定状态与微信昵称（`wechatNickname`），以及历史联系微信号；成员详情弹窗 |
 | `GET /v1/admin/dashboard` | 任一员工 | 实收、订单、成员、7 日趋势和游戏分布；概览页 |
 | `GET /v1/admin/settlements` | 管理员/财务 | 收入记账记录，只读；没有独立结算菜单 |
 | `GET /v1/admin/audit` | 管理员 | 旧后台兼容入口，返回空列表 |
@@ -802,7 +802,7 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - `GET /v1/wallet` 的 `holdHours` 保留兼容字段并返回 0，代替此前的普通支付等待期配置 `club.wallet-hold-hours`。金币订单继续独立执行满 3 天及微信结算核验条件。V19 调整既有正式普通微信收入的最早提现时间。提现审核与实际银行到账登记沿用原流程。
 - Java 21 回归 215 项通过、2 项跳过，覆盖买家确认、到期自动确认、售后暂停、银行卡核验和金币订单解冻条件。21:53（上海时间）公网切换至 `20261206-wallet-direct-2659189`，健康、支付渠道及后台鉴权均通过。以只读方式复核既有普通微信收入按确认时间可提现。
 
-### 2026-12-06 微信零钱提现与额度内拆单
+### 2026-12-06 微信零钱提现与额度内拆单（已于 2026-12-07 移除）
 
 - `GET /v1/wallet/wechat-withdrawal` 提供出款开关、本人小程序微信绑定、收款授权和分单位限额。`POST /v1/wallet/wechat-withdrawal/authorize` 仅小程序 Bearer 成员可发起原生收款授权，授权通知经服务端验签解密并匹配 AppID、收款人和原单。`POST /v1/wallet/wechat-withdrawal/requests` 接受 H5 或小程序的已授权成员，使用原有可提现金额、密码、幂等请求号和入账分配约束。
 - 独立的 `CLUB_WECHAT_TRANSFER_*` 出款配置默认关闭。出款商户、商户已绑定的小程序 AppID、凭据和运营账户额度独立指定。普通微信收款和小程序虚拟支付按自己的入款配置结算。零钱出款须获批「佣金报酬」场景（1005），配好可信 HTTPS 授权通知，并验证实际授权、查单和到账。[微信商家转账接入](https://pay.wechatpay.cn/doc/v3/merchant/4013740645) · [佣金报酬场景](https://pay.wechatpay.cn/doc/v3/merchant/4013774590)
@@ -810,3 +810,19 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - 变更出款商户或 AppID 前应核对尚在处理的原出款单。出款申请保存原商户及收款授权，任务按该身份执行。开发和回归在隔离环境完成，生产开通和真实付款验收单独进行。
 - Java 21 回归 225 项通过、2 项按条件跳过。专项覆盖商户凭据隔离、授权通知、实名加密、不同申请共用日限额、部分失败和未知状态按原单查验。账号关闭清除零钱收款授权申请资料，保留已完成的出款关联记录。
 - 23:09（上海时间），服务端切换至 `20261206-wallet-cashout-4dbedab`，Flyway V20 登记成功。根据所有者确认的商家转账权限配置专用出款商户，核对了生效的 AppID 和限额、授权通知验签入口、普通微信 JSAPI 与 Native 状态、虚拟支付状态。部署期间无已创建的零钱出款申请，真实授权及到账仍待首笔业务核验。
+
+### 2026-12-07 移除微信零钱提现与商家转账出款
+
+- 所有者决定不通过微信商家转账向成员付报酬、实现平台抽佣，移除 2026-12-06 加入的微信零钱提现。删除了 `GET /v1/wallet/wechat-withdrawal`、`POST /v1/wallet/wechat-withdrawal/authorize`、`POST /v1/wallet/wechat-withdrawal/requests` 和收款授权通知入口，以及商家转账客户端、凭据、网关、出款任务、零钱提现服务和 Mapper。`CLUB_WECHAT_TRANSFER_*` 配置项不再读取，生产环境文件里的对应变量和出款商户凭据可以在部署后移除。`server/openapi.json` 已同步。
+- 提现恢复为只走银行卡：申请时保存银行卡快照，按 pending→approved→processing→paid 由财务人工办理。银行卡核验开关不再受零钱出款开关影响。成员抽佣比例、收入记账和金币订单、普通微信订单的解冻规则不变。账号关闭不再处理零钱授权记录。
+- 数据库对应 Flyway V21（见数据库手册）。发布时必须先确认生产没有零钱出款单，再执行 V21 DDL，最后部署新版后端。生产这次还没部署。
+- 验证：Java 21 回归 221 项通过、2 项按条件跳过，包含 V21 迁移专项测试。前端类型检查和 151 项测试通过。
+
+### 2026-12-07 小程序绑定当前微信改为头像昵称
+
+- `POST /v1/auth/wechat/mini-program/bind` 不再接受 `contactWechat`，改为可选的 `nickname`（1～32 字）和 `avatar`（与个人头像同规则的方形 JPEG data URL，不超过 20 KiB）。昵称加密、头像原样存入当前小程序绑定身份，和绑定在同一事务提交。手机号验证仍二选一：微信手机号授权，或注册手机号的 `bind-wechat` 短信。微信不提供微信号的接口，服务端只通过一次性 code 取得 OpenID。
+- `GET/POST /v1/account/wechat-contact` 换成 `GET/POST /v1/account/wechat-profile`，要求本人小程序 Bearer 会话和当前 AppID 的真实绑定。GET 返回 `nickname` 和 `avatar`；POST 接受 `nickname` 和可选的 `avatar`，省略头像时保留原头像。
+- 下单（`POST /v1/orders`）不再要求小程序账号先保存联系微信号，也不再改用绑定时保存的号码。小程序和 H5 一样，`contactWechat` 选填，最长 64 字符，加密存入订单联系快照。已有订单的联系快照不变。
+- 管理员成员详情新增 `wechatNickname`；`contactWechat` 只用于显示 2026-12-07 前填写的历史微信号。`OrderService` 不再依赖 `WechatLoginService`。
+- 数据库对应 Flyway V22（见数据库手册），需要先于新版后端执行。
+- 验证：Java 21 回归 221 项通过、2 项按条件跳过。专项覆盖绑定时保存和加密昵称、头像格式校验、未绑定返回 409、H5 会话返回 403、只改昵称时保留头像、小程序不带微信号也能下单。

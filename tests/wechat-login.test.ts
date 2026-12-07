@@ -43,7 +43,7 @@ test('回跳提示只读取固定状态，重复或冲突标记不会被使用',
   assert.equal(read('wechatLogin=arbitrary'),null);
 });
 
-test('微信登录与绑定复用平台会话，小程序提交所选手机号凭证和联系微信号',async()=>{
+test('微信登录与绑定复用平台会话，小程序提交所选手机号凭证和微信头像昵称',async()=>{
   const user:Session={userId:'u-same',name:'同一账号',role:'user',token:'native-token',playerId:'p-same'};
   const calls:{method:string;path:string;body:unknown;token?:string}[]=[];
   const transport:Transport=async <T>(method:string,path:string,body?:unknown,token?:string)=>{
@@ -61,8 +61,8 @@ test('微信登录与绑定复用平台会话，小程序提交所选手机号�
   await api.wechatBindings();
   await api.sendSms('13800000000','bind-wechat');
   await api.bindWechatMiniProgram('bind-code','123456');
-  await api.bindWechatMiniProgram('bind-sms','123456','Captain_Sms');
-  await api.bindWechatMiniProgram('bind-phone',{phoneCode:'phone-proof'},'Captain_Phone');
+  await api.bindWechatMiniProgram('bind-sms','123456',{nickname:'队长'});
+  await api.bindWechatMiniProgram('bind-phone',{phoneCode:'phone-proof'},{nickname:'队长',avatar:'data:image/jpeg;base64,AA=='});
   await api.bindWechatH5('654321');
   const browser=new ClubApi(transport,null);
   await browser.wechatLoginChannels();
@@ -73,8 +73,8 @@ test('微信登录与绑定复用平台会话，小程序提交所选手机号�
     {method:'GET',path:'/v1/auth/wechat/bindings',body:undefined,token:'native-token'},
     {method:'POST',path:'/v1/auth/sms/send',body:{phone:'13800000000',purpose:'bind-wechat'},token:'native-token'},
     {method:'POST',path:'/v1/auth/wechat/mini-program/bind',body:{code:'bind-code',smsCode:'123456'},token:'native-token'},
-    {method:'POST',path:'/v1/auth/wechat/mini-program/bind',body:{code:'bind-sms',smsCode:'123456',contactWechat:'Captain_Sms'},token:'native-token'},
-    {method:'POST',path:'/v1/auth/wechat/mini-program/bind',body:{code:'bind-phone',phoneCode:'phone-proof',contactWechat:'Captain_Phone'},token:'native-token'},
+    {method:'POST',path:'/v1/auth/wechat/mini-program/bind',body:{smsCode:'123456',code:'bind-sms',nickname:'队长'},token:'native-token'},
+    {method:'POST',path:'/v1/auth/wechat/mini-program/bind',body:{phoneCode:'phone-proof',code:'bind-phone',nickname:'队长',avatar:'data:image/jpeg;base64,AA=='},token:'native-token'},
     {method:'POST',path:'/v1/auth/wechat/h5/bind',body:{smsCode:'654321'},token:'native-token'},
     {method:'GET',path:'/v1/auth/wechat/channels',body:undefined,token:undefined},
     {method:'POST',path:'/v1/auth/wechat/h5/authorize',body:{},token:undefined}

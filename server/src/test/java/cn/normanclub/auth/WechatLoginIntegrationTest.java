@@ -198,11 +198,15 @@ class WechatLoginIntegrationTest {
         when(provider.miniProgram("bind-code")).thenReturn(new WechatLoginProvider.MiniSession(OPEN_ID, SESSION_KEY));
         String smsCode=bindCode(owner);
         assertEquals(400, request("POST", WECHAT + "/mini-program/bind",
-            Map.of("code","bind-code","smsCode",smsCode,"contactWechat","123456"), headers(owner)).statusCode());
-        assertEquals(200, request("POST", WECHAT + "/mini-program/bind",
             Map.of("code","bind-code","smsCode",smsCode,"contactWechat","Fixture_SMS"), headers(owner)).statusCode());
+        assertEquals(400, request("POST", WECHAT + "/mini-program/bind",
+            Map.of("code","bind-code","smsCode",smsCode,"nickname","  "), headers(owner)).statusCode());
+        assertEquals(200, request("POST", WECHAT + "/mini-program/bind",
+            Map.of("code","bind-code","smsCode",smsCode,"nickname","测试微信"), headers(owner)).statusCode());
         assertTrue(data(request("GET", WECHAT + "/bindings", null, headers(owner))).path("miniProgram").asBoolean());
-        assertEquals("Fixture_SMS",data(request("GET","/v1/account/wechat-contact",null,headers(owner))).path("contactWechat").asText());
+        var boundProfile=data(request("GET","/v1/account/wechat-profile",null,headers(owner)));
+        assertEquals("测试微信",boundProfile.path("nickname").asText());
+        assertEquals("",boundProfile.path("avatar").asText());
         String cipher = db.queryForObject("SELECT subject_cipher FROM login_identity WHERE provider='wechat-mini' AND user_id=?",
             String.class, owner.login.session().get("userId"));
         assertNotNull(cipher);
@@ -259,13 +263,14 @@ class WechatLoginIntegrationTest {
     }
 
     @Test
-    void miniBindingWithWechatPhoneGrantSavesContactOnlyForTheRegisteredPhone() throws Exception {
+    void miniBindingWithWechatPhoneGrantSavesProfileOnlyForTheRegisteredPhone() throws Exception {
         var owner=register(true);
         String bindPath=WECHAT+"/mini-program/bind";
-        String contactPath="/v1/account/wechat-contact";
-        String contact="Fixture_Grant";
+        String profilePath="/v1/account/wechat-profile";
+        String nickname="授权昵称";
+        String avatar=jpeg();
         String openId="fixture_phone_grant_openid";
-        Map<String,Object> grant=Map.of("code","phone-grant-bind","phoneCode","phone-grant","contactWechat"," "+contact+" ");
+        Map<String,Object> grant=Map.of("code","phone-grant-bind","phoneCode","phone-grant","nickname"," "+nickname+" ","avatar",avatar);
         var twoProofs=new HashMap<>(grant);
         twoProofs.put("smsCode","123456");
         assertEquals(400,request("POST",bindPath,twoProofs,headers(owner)).statusCode());
@@ -275,18 +280,20 @@ class WechatLoginIntegrationTest {
         when(miniPhone.verifiedPhone("phone-grant")).thenReturn(nextPhone(),owner.phone);
         when(provider.miniProgram("phone-grant-bind")).thenReturn(new WechatLoginProvider.MiniSession(openId,SESSION_KEY));
         assertEquals(403,request("POST",bindPath,grant,headers(owner)).statusCode());
-        assertEquals(409,request("GET",contactPath,null,headers(owner)).statusCode());
+        assertEquals(409,request("GET",profilePath,null,headers(owner)).statusCode());
         var bound=request("POST",bindPath,grant,headers(owner));
         assertEquals(200,bound.statusCode());
         assertFalse(bound.body().contains(openId));
-        assertEquals(contact,data(request("GET",contactPath,null,headers(owner))).path("contactWechat").asText());
-        var status=login.miniContactStatus((String)owner.login.session().get("userId"));
+        var profile=data(request("GET",profilePath,null,headers(owner)));
+        assertEquals(nickname,profile.path("nickname").asText());
+        assertTrue(profile.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+        var status=login.miniBindingStatus((String)owner.login.session().get("userId"));
         assertTrue(status.bound());
-        assertEquals(contact,status.contactWechat());
-        String ciphertext=db.queryForObject("SELECT contact_wechat_cipher FROM login_identity WHERE provider='wechat-mini' AND user_id=?",
+        assertEquals(nickname,status.nickname());
+        String ciphertext=db.queryForObject("SELECT wechat_nickname_cipher FROM login_identity WHERE provider='wechat-mini' AND user_id=?",
             String.class,owner.login.session().get("userId"));
         assertNotNull(ciphertext);
-        assertNotEquals(contact,ciphertext);
+        assertNotEquals(nickname,ciphertext);
     }
 
     @Test
@@ -326,53 +333,55 @@ class WechatLoginIntegrationTest {
             Integer.class, revoked.login.session().get("userId")));
     }
 
-    @Test void nativeOrderDerivesEncryptedContactFromOwnersBoundWechat() throws Exception {
-        String contactPath="/v1/account/wechat-contact";
+    @Test void boundWechatProfileCanBeRefreshedAndOrdersTakeAnOptionalContact() throws Exception {
+        String profilePath="/v1/account/wechat-profile";
         var owner=register(true);var other=register(true);var mobileWeb=register(false);
-        assertEquals(401,request("GET",contactPath,null,Map.of()).statusCode());
-        assertEquals(403,request("GET",contactPath,null,headers(mobileWeb)).statusCode());
-        assertEquals(409,request("GET",contactPath,null,headers(owner)).statusCode());
+        assertEquals(401,request("GET",profilePath,null,Map.of()).statusCode());
+        assertEquals(403,request("GET",profilePath,null,headers(mobileWeb)).statusCode());
+        assertEquals(409,request("GET",profilePath,null,headers(owner)).statusCode());
         var identity=Map.of("name","虚构测试","idNumber","999999199001010016","consent",true,
             "consentVersion",UserIdentityService.CONSENT_VERSION);
         assertEquals(200,request("POST","/v1/account/identity",identity,headers(owner)).statusCode());
-        assertEquals(200,request("POST","/v1/account/identity",identity,headers(mobileWeb)).statusCode());
-        var order=Map.of("productId","club-escort-delta","serviceType","escort","gameId","delta","region","国服",
-            "contactPhone","13800000000","quantity",1);
+        var order=new HashMap<String,Object>(Map.of("productId","club-escort-delta","serviceType","escort","gameId","delta","region","国服",
+            "contactPhone","13800000000","quantity",1));
         var nativeOrderHeaders=new HashMap<>(headers(owner));
         nativeOrderHeaders.remove("X-Client-Type");
-        nativeOrderHeaders.put("Idempotency-Key","wechat-contact-order-same-key");
-        assertEquals(409,request("POST","/v1/orders",order,nativeOrderHeaders).statusCode());
+        nativeOrderHeaders.put("Idempotency-Key","wechat-profile-order-no-contact");
+        var withoutContact=request("POST","/v1/orders",order,nativeOrderHeaders);
+        assertEquals(200,withoutContact.statusCode());
+        assertTrue(data(withoutContact).path("contactWechat").isMissingNode()||data(withoutContact).path("contactWechat").isNull());
 
-        String openId="fixture_contact_owner_openid";
-        when(provider.miniProgram("contact-bind")).thenReturn(new WechatLoginProvider.MiniSession(openId,SESSION_KEY));
+        String openId="fixture_profile_owner_openid";
+        when(provider.miniProgram("profile-bind")).thenReturn(new WechatLoginProvider.MiniSession(openId,SESSION_KEY));
         assertEquals(200,request("POST",WECHAT+"/mini-program/bind",
-            Map.of("code","contact-bind","smsCode",bindCode(owner)),headers(owner)).statusCode());
-        assertTrue(data(request("GET",contactPath,null,headers(owner))).path("contactWechat").isNull());
-        assertEquals(409,request("POST","/v1/orders",order,nativeOrderHeaders).statusCode());
-        assertEquals(400,request("POST",contactPath,Map.of("contactWechat","123456"),headers(owner)).statusCode());
-        assertEquals(409,request("POST",contactPath,Map.of("contactWechat","Fixture_Contact"),headers(other)).statusCode());
-        assertEquals(403,request("POST",contactPath,Map.of("contactWechat","Fixture_Contact"),headers(mobileWeb)).statusCode());
-        String contact="Fixture_Contact";
-        var saved=request("POST",contactPath,Map.of("contactWechat",contact),headers(owner));
+            Map.of("code","profile-bind","smsCode",bindCode(owner)),headers(owner)).statusCode());
+        var empty=data(request("GET",profilePath,null,headers(owner)));
+        assertTrue(empty.path("nickname").isMissingNode()||empty.path("nickname").isNull());
+        assertEquals(400,request("POST",profilePath,Map.of("nickname",""),headers(owner)).statusCode());
+        assertEquals(400,request("POST",profilePath,Map.of("nickname","昵称","avatar","data:image/png;base64,AAAA"),headers(owner)).statusCode());
+        assertEquals(400,request("POST",profilePath,Map.of("contactWechat","Fixture_Contact"),headers(owner)).statusCode());
+        assertEquals(409,request("POST",profilePath,Map.of("nickname","别人"),headers(other)).statusCode());
+        assertEquals(403,request("POST",profilePath,Map.of("nickname","网页"),headers(mobileWeb)).statusCode());
+        var saved=request("POST",profilePath,Map.of("nickname","新昵称","avatar",jpeg()),headers(owner));
         assertEquals(200,saved.statusCode());
-        assertEquals(contact,data(saved).path("contactWechat").asText());
+        assertEquals("新昵称",data(saved).path("nickname").asText());
         assertFalse(saved.body().contains(openId));
-        assertEquals(contact,data(request("GET",contactPath,null,headers(owner))).path("contactWechat").asText());
-        String cipher=db.queryForObject("SELECT contact_wechat_cipher FROM login_identity WHERE user_id=? AND provider='wechat-mini'",
-            String.class,owner.login.session().get("userId"));
-        assertNotEquals(contact,cipher);
-        var wrong=new HashMap<String,Object>(order);
-        wrong.put("contactWechat","Fixture_Spoof");
-        assertEquals(409,request("POST","/v1/orders",wrong,nativeOrderHeaders).statusCode());
+        var kept=data(request("POST",profilePath,Map.of("nickname","只改昵称"),headers(owner)));
+        assertEquals("只改昵称",kept.path("nickname").asText());
+        assertTrue(kept.path("avatar").asText().startsWith("data:image/jpeg;base64,"));
+
+        order.put("contactWechat","Typed_Contact");
+        nativeOrderHeaders.put("Idempotency-Key","wechat-profile-order-typed-contact");
         var placed=request("POST","/v1/orders",order,nativeOrderHeaders);
         assertEquals(200,placed.statusCode());
-        assertEquals(contact,data(placed).path("contactWechat").asText());
-        assertEquals(200,request("POST",contactPath,Map.of("contactWechat","Changed_Contact"),headers(owner)).statusCode());
-        assertEquals(contact,data(request("POST","/v1/orders",order,nativeOrderHeaders)).path("contactWechat").asText());
+        assertEquals("Typed_Contact",data(placed).path("contactWechat").asText());
+    }
 
-        var webOrderHeaders=new HashMap<>(headers(mobileWeb));
-        webOrderHeaders.put("Idempotency-Key","wechat-contact-order-web-key");
-        assertEquals(200,request("POST","/v1/orders",order,webOrderHeaders).statusCode());
+    private static String jpeg() throws Exception {
+        var image=new java.awt.image.BufferedImage(16,16,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var bytes=new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image,"jpg",bytes);
+        return "data:image/jpeg;base64,"+java.util.Base64.getEncoder().encodeToString(bytes.toByteArray());
     }
 
     private User register(boolean bearer) {

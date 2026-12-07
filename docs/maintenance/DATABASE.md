@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码及公网均为 **Flyway V17**，和产品版本独立 |
+| 结构版本 | 代码为 **Flyway V22**，公网为 V20（V21、V22 待发布），和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -207,6 +207,9 @@ flowchart LR
 | `subject_hash` | `VARCHAR(64)` | 非空；未设默认 | — | 登录标识的 HMAC-SHA256，用于索引查找；不能当手机号明文。 |
 | `subject_cipher` | `TEXT` | 非空；未设默认 | — | 登录标识的 AES-GCM 密文；当前加密手机号，依赖服务器密钥。 |
 | `masked_value` | `VARCHAR(32)` | 非空；未设默认 | — | 可显示的脱敏值，例如手机号掩码。 |
+| `contact_wechat_cipher` | `VARCHAR(512)` | 可空；默认 NULL | — | V16：小程序绑定时本人填写的联系微信号密文。2026-12-07 起不再写入，只保留历史值供管理员查看。 |
+| `wechat_nickname_cipher` | `VARCHAR(512)` | 可空；默认 NULL | — | V22：小程序「绑定当前微信」时通过微信昵称组件选择的昵称，AES-GCM 加密。 |
+| `wechat_avatar_jpeg` | `BLOB` | 可空；默认 NULL | — | V22：通过微信头像组件选择、裁剪后的方形 JPEG，最长边不超过 256 像素、不超过 20 KiB。 |
 | `created_at` | `BIGINT` | 非空；未设默认 | — | 绑定/创建时间。 |
 
 数据库约束与索引：
@@ -1079,9 +1082,23 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 - 部署顺序为完成生产备份、由应用以 DML 权限执行 V19、只读复核符合条件的历史期限，再开放新服务流量。版本号仍为 1.0.1。
 - 21:53（上海时间），生产以 RDS 快照 `3266205735` 为迁移前恢复点完成 V19。只读校验确认符合条件的普通收款收入已应用新期限，并复核了 V18 的金币解冻日期。
 
-### 2026-12-06 微信零钱提现 V20
+### 2026-12-06 微信零钱提现 V20（已由 V21 移除）
 
 - `wallet_wechat_authorization` 记录成员在指定小程序 AppID 和出款商户下的授权申请编号、微信授权编号、状态、收款和实名的带密钥摘要。`wallet_wechat_payout` 记录提现关联的出款身份、加密实名快照、已实际到账金额、任务时间和租约。`wallet_wechat_bill` 记录每个子转账的固定单号、金额、额度日期和微信单号。`wallet_wechat_merchant_quota` 提供每个出款商户的额度预占事务锁。
 - `withdrawal_request` 的银行账户快照字段允许为空，供零钱申请使用。`withdrawal_allocation.settled_amount` 记录该分配中已确认的分笔到账金额。旧申请按照关联记录区分渠道，既有银行卡账户、金额、提现流水和历史结算不回填重算。
 - RDS 先做快照，再由 DBA 执行 [`wechat-balance-withdrawals-v20.sql`](../../server/src/main/resources/db/schema/wechat-balance-withdrawals-v20.sql)。部署后由应用核验表、列和索引并登记 Flyway V20。应用账号沿用 DML 权限。核对出款商户、权限、AppID、凭据及限额后可开启 `CLUB_WECHAT_TRANSFER_ENABLED`，实际到账由微信转账查单确认。
 - 生产通过 RDS 快照 `3266266802` 建立恢复点，预建后的新增表为空，原提现申请及流转数据保留，临时 DDL 账号已移除。23:09（上海时间）生产 Flyway 完成 V20 核验和登记。
+
+### 2026-12-07 移除微信零钱提现 V21
+
+- V21 删除 V20 新增的 `wallet_wechat_authorization`、`wallet_wechat_payout`、`wallet_wechat_bill`、`wallet_wechat_merchant_quota` 四张表和 `withdrawal_allocation.settled_amount` 列，并把 `withdrawal_request` 的 `holder_cipher`、`number_cipher`、`bank_name`、`last_four` 改回 NOT NULL。提现申请重新只保存银行卡快照。V20 迁移文件保留不动，避免已登记环境的校验和不一致。
+- 旧数据：零钱收款授权申请记录随表删除。只要存在零钱出款单或转账子单、任一分配有已到账金额，或有提现申请缺少银行卡快照，V21 就中止，不删除任何数据。这种情况先人工核对零钱出款，再执行迁移。银行卡提现申请、分配、收入和流水不改写。
+- 发布顺序：先做 RDS 快照，再只读确认 `wallet_wechat_payout` 和 `wallet_wechat_bill` 为空。由 DBA 执行 [`remove-wechat-balance-withdrawals-v21.sql`](../../server/src/main/resources/db/schema/remove-wechat-balance-withdrawals-v21.sql)，再部署新版后端，由应用核验结构并登记 Flyway V21。不要先部署新版后端：旧版服务仍会读写这些表。本次只改了代码，生产还没执行 V21。
+- 验证：H2 迁移测试覆盖 V20→V21 删除表和列、保留银行卡申请、恢复 NOT NULL 约束、重复迁移幂等，以及存在零钱出款单时拒绝迁移。
+
+### 2026-12-07 小程序微信头像昵称 V22
+
+- V22 为 `login_identity` 增加可空的 `wechat_nickname_cipher VARCHAR(512)` 和 `wechat_avatar_jpeg BLOB`，只给 `wechat-mini` 绑定身份写入。账号注销删除登录身份时，这两列随记录删除。
+- 旧数据：已有绑定的两列为 NULL，用户可以在账号安全页补充；`contact_wechat_cipher` 保留，但不再写入。历史订单的联系微信号快照不变。
+- 发布顺序：先做 RDS 快照，由 DBA 执行 [`wechat-profile-v22.sql`](../../server/src/main/resources/db/schema/wechat-profile-v22.sql)，再部署新版后端，由应用核验两列并登记 V22（只有一列存在时迁移中止）。V21 和 V22 一起发布时，先执行 V21 的 DDL，再执行 V22 的 DDL。生产还没执行。
+- 验证：后端集成测试在 H2 上从空库迁移到 V22，覆盖昵称密文和头像读写。

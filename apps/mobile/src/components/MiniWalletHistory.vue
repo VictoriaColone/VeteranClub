@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
-import { ApiError, time, withdrawalStatusLabel, type MemberWallet } from '@stellar/core';
+import { ApiError, time, withdrawalLabels, type MemberWallet } from '@stellar/core';
 import { api, httpMode, useIdentity } from '../store';
 import { accountHeaderStyle, accountPageStyle, getPlatformLayout } from '../services/platform';
 import { miniCashAmount } from '../services/mobile-amounts';
@@ -106,9 +106,8 @@ onUnmounted(() => { revision++; clearTimeout(timer); });
           <view v-if="kind==='withdrawals'" class="account-subpage-group records">
             <view v-if="!wallet.withdrawals.length" class="account-subpage-feedback" role="status">暂无提现记录</view>
             <view v-for="w in wallet.withdrawals" :key="w.id" class="record">
-              <view class="record-head"><text>{{miniCashAmount(w.amount)}}</text><text class="badge">{{withdrawalStatusLabel(w)}}</text></view>
-              <view class="account-subpage-note"><text v-if="w.payoutChannel==='wechat'">微信零钱 · </text>{{time(w.createdAt)}}</view>
-              <view v-if="w.payoutChannel==='wechat'&&w.paidAmount&&w.paidAmount<w.amount" class="account-subpage-note">已到账 {{miniCashAmount(w.paidAmount)}}</view>
+              <view class="record-head"><text>{{miniCashAmount(w.amount)}}</text><text class="badge">{{withdrawalLabels[w.status]}}</text></view>
+              <view class="account-subpage-note">{{w.bankName}} · 尾号{{w.lastFour}} · {{time(w.createdAt)}}</view>
               <view v-if="w.reviewNote" class="account-subpage-note">审核说明：{{w.reviewNote}}</view>
               <view v-if="w.paymentNote" class="account-subpage-note">付款说明：{{w.paymentNote}}</view>
               <view v-if="w.paymentReference" class="account-subpage-note">付款流水：{{w.paymentReference}}</view>

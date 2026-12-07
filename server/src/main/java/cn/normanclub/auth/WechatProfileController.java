@@ -7,20 +7,21 @@ import java.util.Map;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+/** Nickname and avatar of the WeChat account bound to the current mini-program user. */
 @RestController
-@RequestMapping("/v1/account/wechat-contact")
-class WechatContactController {
+@RequestMapping("/v1/account/wechat-profile")
+class WechatProfileController {
     private final WechatLoginService login;
 
-    WechatContactController(WechatLoginService login) {
+    WechatProfileController(WechatLoginService login) {
         this.login=login;
     }
 
     @GetMapping ApiResponse<?> get(@AuthenticationPrincipal Actor actor,HttpServletRequest request) {
-        return ApiResponse.ok(login.contact(actor),request);
+        return ApiResponse.ok(login.profile(actor),request);
     }
 
     @PostMapping ApiResponse<?> save(@AuthenticationPrincipal Actor actor,@RequestBody Map<String,Object> body,HttpServletRequest request) {
-        return ApiResponse.ok(login.saveContact(actor,body),request);
+        return ApiResponse.ok(login.saveProfile(actor,body),request);
     }
 }

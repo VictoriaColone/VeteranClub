@@ -45,7 +45,8 @@ async function webAvatar(file: File) {
 // #endif
 
 // #ifdef MP-WEIXIN
-async function miniAvatar(path: string) {
+/** Converts a WeChat-provided image path (e.g. chooseAvatar) into the same square JPEG data URL. */
+export async function miniAvatar(path: string) {
   const info = await new Promise<UniNamespace.GetImageInfoSuccessData>((resolve, reject) =>
     uni.getImageInfo({src: path, success: resolve, fail: () => reject(new Error('无法读取图片，请换一张。'))}));
   const {x, y, w, h} = placement(info.width, info.height);

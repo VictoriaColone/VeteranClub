@@ -31,7 +31,6 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET,"/v1/auth/wechat/channels","/v1/auth/wechat/h5/callback","/v1/payments/wechat/oauth/callback").permitAll()
                 .requestMatchers(HttpMethod.GET,"/v1/payments/wechat-virtual/push").permitAll()
                 .requestMatchers(HttpMethod.POST,"/v1/payments/wechat-virtual/push").permitAll()
-                .requestMatchers(HttpMethod.POST,"/v1/payments/notify/wechat-transfer-authorization").permitAll()
                 .requestMatchers(HttpMethod.POST,"/v1/auth/wechat/mini-program","/v1/auth/wechat/h5/authorize").permitAll()
                 .requestMatchers(HttpMethod.GET,"/v1/auth/phone/channels").permitAll()
                 .requestMatchers(HttpMethod.POST,"/v1/auth/phone/wechat-mini","/v1/auth/phone/sms",

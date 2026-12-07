@@ -88,7 +88,7 @@ public class WechatLoginService {
         return login(MINI_PROVIDER, config.mini.id(), provider.miniProgram(code).openId(), true);
     }
 
-    void miniBind(Actor actor, String code, String smsCode, String phoneCode, String contact, String ip) {
+    void miniBind(Actor actor, String code, String smsCode, String phoneCode, MiniProfile profile, String ip) {
         actor.user();
         require(actor.bearer(), 403, "请在微信小程序中绑定");
         miniEnabled(ip);
@@ -101,7 +101,7 @@ public class WechatLoginService {
         }
         String openId = provider.miniProgram(code).openId();
         if (smsCode != null) auth.verifyWechatBindCode(actor, smsCode, ip);
-        bind(MINI_PROVIDER, config.mini.id(), openId, actor.id(), actor.tokenHash(), true, contact, verifiedPhone);
+        bind(MINI_PROVIDER, config.mini.id(), openId, actor.id(), actor.tokenHash(), true, profile, verifiedPhone);
     }
 
     private void miniEnabled(String ip) {
@@ -115,13 +115,6 @@ public class WechatLoginService {
 
     public String miniOpenId(Actor actor) {
         return verifyOpenId(miniBinding(actor));
-    }
-
-    /** Server-side recipient lookup shared by the mini program and H5 wallets. */
-    public String boundMiniOpenId(String userId) {
-        if (!config.mini.enabled()) return null;
-        var identity = users.wechatByUser(userId, MINI_PROVIDER, miniAppId());
-        return identity == null ? null : verifyOpenId(identity);
     }
 
     private AuthMapper.Identity verifiedMiniBinding(Actor actor) {
@@ -145,23 +138,26 @@ public class WechatLoginService {
         return openId;
     }
 
-    record Contact(String contactWechat) {}
-    public record MiniContactStatus(boolean bound, String contactWechat) {}
+    /** Nickname and avatar the user picked through WeChat's own avatar/nickname components. */
+    record MiniProfile(String nickname, byte[] avatar) {}
+    public record MiniBindingStatus(boolean bound, String nickname, String contactWechat) {}
 
-    static String contactFrom(Inputs in) {
-        String contact=in.text("contactWechat",6,20);
-        require(contact.matches("[A-Za-z][A-Za-z0-9_-]{5,19}"),400,"请填写6至20位微信号，以字母开头，可包含数字、下划线和短横线");
-        return contact;
+    static MiniProfile profileFrom(Inputs in) {
+        String nickname=in.text("nickname",1,32);
+        require(nickname.codePoints().noneMatch(Character::isISOControl),400,"微信昵称包含不支持的字符");
+        byte[] avatar=in.has("avatar")?AvatarImage.decode(in.text("avatar",1,AvatarImage.MAX_TEXT)):null;
+        return new MiniProfile(nickname,avatar);
     }
 
-    Contact contact(Actor actor) {
-        return new Contact(contactValue(verifiedMiniBinding(actor)));
+    Map<String,Object> profile(Actor actor) {
+        var binding=verifiedMiniBinding(actor);
+        return profileView(binding);
     }
 
-    Contact saveContact(Actor actor,Map<String,Object> body) {
+    Map<String,Object> saveProfile(Actor actor,Map<String,Object> body) {
         actor.user();
         require(actor.bearer(),403,"请使用微信小程序");
-        String contact=contactFrom(new Inputs(body,"contactWechat"));
+        var profile=profileFrom(new Inputs(body,"nickname","avatar"));
         return tx.execute(status->{
             var user=users.lockUser(actor.id());
             require(user!=null&&!user.disabled,403,"当前账号不可用");
@@ -169,31 +165,29 @@ public class WechatLoginService {
             var session=users.lockSession(actor.tokenHash());
             require(session!=null&&session.bearer&&"user".equals(session.audience)&&actor.id().equals(session.accountId)
                 &&session.expiresAt>clock.millis(),401,"登录已失效，请重新登录");
-            updateContact(binding,contact);
-            return new Contact(contact);
+            updateProfile(binding,profile);
+            return profileView(users.wechatByUser(actor.id(),MINI_PROVIDER,miniAppId()));
         });
     }
 
-    public String requiredOrderContact(Actor actor) {
-        String contact=contactValue(verifiedMiniBinding(actor));
-        require(contact!=null,409,"请先填写微信号后再下单");
-        return contact;
-    }
-
-    public MiniContactStatus miniContactStatus(String userId) {
+    public MiniBindingStatus miniBindingStatus(String userId) {
         var binding=users.wechatByUser(userId,MINI_PROVIDER,miniAppId());
-        return new MiniContactStatus(binding!=null,contactValue(binding));
+        if(binding==null)return new MiniBindingStatus(false,null,null);
+        return new MiniBindingStatus(true,decrypted(binding.wechatNicknameCipher),decrypted(binding.contactWechatCipher));
     }
 
-    private void updateContact(AuthMapper.Identity binding,String contact) {
-        if(!contact.equals(contactValue(binding))) {
-            require(users.updateMiniContact(binding.id,binding.userId,binding.appId,crypto.encrypt(contact))==1,
-                409,"微信绑定已变更，请重新填写");
-        }
+    private Map<String,Object> profileView(AuthMapper.Identity binding) {
+        return map("nickname",decrypted(binding.wechatNicknameCipher),"avatar",AvatarImage.view(binding.wechatAvatarJpeg));
     }
 
-    private String contactValue(AuthMapper.Identity binding) {
-        return binding==null||binding.contactWechatCipher==null?null:crypto.decrypt(binding.contactWechatCipher);
+    private void updateProfile(AuthMapper.Identity binding,MiniProfile profile) {
+        byte[] avatar=profile.avatar()!=null?profile.avatar():binding.wechatAvatarJpeg;
+        require(users.updateMiniProfile(binding.id,binding.userId,binding.appId,crypto.encrypt(profile.nickname()),avatar)==1,
+            409,"微信绑定已变更，请重新获取");
+    }
+
+    private String decrypted(String cipher) {
+        return cipher==null?null:crypto.decrypt(cipher);
     }
 
     public MiniPaymentIdentity verifyMiniPaymentCode(Actor actor, String code) {
@@ -289,7 +283,7 @@ public class WechatLoginService {
     }
 
     private void bind(String channel, String appId, String openId, String userId, String sessionHash, boolean bearer,
-            String contact, String verifiedPhone) {
+            MiniProfile profile, String verifiedPhone) {
         try {
             tx.executeWithoutResult(status -> {
                 var user = users.lockUser(userId);
@@ -306,7 +300,7 @@ public class WechatLoginService {
                 var previous = users.wechatByUser(userId, channel, appId);
                 if (previous != null) {
                     require(Crypto.equal(previous.subjectHash, hash), 409, ALREADY_BOUND);
-                    if (contact != null) updateContact(previous,contact);
+                    if (profile != null) updateProfile(previous,profile);
                     return;
                 }
                 var other = users.wechatIdentity(channel, appId, hash);
@@ -318,7 +312,8 @@ public class WechatLoginService {
                 identity.appId = appId;
                 identity.subjectHash = hash;
                 identity.subjectCipher = crypto.encrypt(openId);
-                identity.contactWechatCipher = contact == null ? null : crypto.encrypt(contact);
+                identity.wechatNicknameCipher = profile == null ? null : crypto.encrypt(profile.nickname());
+                identity.wechatAvatarJpeg = profile == null ? null : profile.avatar();
                 identity.maskedValue = "微信";
                 identity.createdAt = clock.millis();
                 users.insertIdentity(identity);

@@ -22,16 +22,16 @@ public class AdminService {
     public AdminService(AdminMapper db,AuthMapper auth,OrderMapper orders,CatalogMapper catalog,LedgerMapper ledger,OrderViews views,AuditService audit,Clock clock,SecurityMapper security,AbuseService abuse,TaskMapper tasks,Crypto crypto,WechatLoginService wechat){this.db=db;this.auth=auth;this.orders=orders;this.catalog=catalog;this.ledger=ledger;this.views=views;this.audit=audit;this.clock=clock;this.security=security;this.abuse=abuse;this.tasks=tasks;this.crypto=crypto;this.wechat=wechat;}
     public List<AdminMapper.UserView> users(Actor a){a.roles("admin","finance","customer_service");return db.users();}
     public record BankDetails(String bankName,String lastFour,String verification){}
-    public record UserDetails(String id,String phone,BankDetails bank,boolean wechatBound,String contactWechat){}
+    public record UserDetails(String id,String phone,BankDetails bank,boolean wechatBound,String wechatNickname,String contactWechat){}
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public UserDetails userDetails(Actor operator,String id){
         operator.roles("admin");
         var user=auth.lockUser(Inputs.identifier(id));
         require(user!=null&&user.closedAt==null,404,"用户不存在");
-        var phone=auth.phoneByUser(id);var bank=db.bankDetail(id);var contact=wechat.miniContactStatus(id);
+        var phone=auth.phoneByUser(id);var bank=db.bankDetail(id);var contact=wechat.miniBindingStatus(id);
         var details=new UserDetails(id,phone==null?null:crypto.decrypt(phone.subjectCipher),
             bank==null?null:new BankDetails(bank.bankName,bank.lastFour,WalletService.bankVerificationStatus(bank.verificationProvider)),
-            contact.bound(),contact.contactWechat());
+            contact.bound(),contact.nickname(),contact.contactWechat());
         audit.record(operator.name(),"查看成员详情",id,"查看注册联系及脱敏银行卡信息");
         return details;
     }

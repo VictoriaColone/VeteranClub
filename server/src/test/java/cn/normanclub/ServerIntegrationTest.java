@@ -1408,7 +1408,8 @@ class ServerIntegrationTest {
         var missingContact=data(request("GET",profile,null,adminHeaders));
         assertTrue(missingContact.path("wechatBound").asBoolean());
         assertTrue(missingContact.path("contactWechat").isNull());
-        jdbc.update("UPDATE login_identity SET contact_wechat_cipher=? WHERE id=?",crypto.encrypt(contact),bindingId);
+        assertTrue(missingContact.path("wechatNickname").isMissingNode()||missingContact.path("wechatNickname").isNull());
+        jdbc.update("UPDATE login_identity SET contact_wechat_cipher=?,wechat_nickname_cipher=? WHERE id=?",crypto.encrypt(contact),crypto.encrypt("测试昵称"),bindingId);
         var list=request("GET","/v1/admin/users",null,adminHeaders);
         assertFalse(list.body().contains(target.phone));assertFalse(list.body().contains(contact));
         var details=request("GET",profile,null,adminHeaders);
@@ -1418,6 +1419,7 @@ class ServerIntegrationTest {
         assertEquals(target.phone,found.path("phone").asText());
         assertTrue(found.path("wechatBound").asBoolean());
         assertEquals(contact,found.path("contactWechat").asText());
+        assertEquals("测试昵称",found.path("wechatNickname").asText());
         assertEquals("测试银行",found.path("bank").path("bankName").asText());
         assertEquals("1111",found.path("bank").path("lastFour").asText());
         assertEquals("verified",found.path("bank").path("verification").asText());

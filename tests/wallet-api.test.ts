@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ClubApi,createHttpTransport,createMockTransport,ApiError,type Transport} from '../packages/core/src/index';
 import {createUniHttpTransport} from '../apps/mobile/src/services/transport';
-import {requestMiniWechatWithdrawalConsent,wechatMiniProgramHandoff} from '../apps/mobile/src/services/wechat-withdrawal';
 
 const bankInput={holder:'测试姓名',bankName:'测试银行',bankNumber:'4111111111111111',password:'fixture-password',consent:true};
 
@@ -20,47 +19,6 @@ test('原生提现也透传显式请求号，服务端仍决定余额',async()=>
  const old=(globalThis as any).uni;let header:any;
  try{(globalThis as any).uni={request(options:any){header=options.header;options.success({statusCode:200,data:{code:0,data:{id:'w'}}});}};await new ClubApi(createUniHttpTransport('https://api.example.com',true)).withdraw(100,'fixture-password','wallet-native-key');assert.equal(header['Idempotency-Key'],'wallet-native-key');}
  finally{(globalThis as any).uni=old;}
-});
-
-test('微信零钱提现在 H5 和小程序提交同一申请载荷及显式请求号',async()=>{
- const savedFetch=globalThis.fetch,savedUni=(globalThis as any).uni;
- const calls:{url:string;headers:Record<string,string>;body:unknown}[]=[];
- try{
-   globalThis.fetch=async(url,options)=>{
-     calls.push({url:String(url),headers:options?.headers as Record<string,string>,body:JSON.parse(String(options?.body))});
-     return new Response(JSON.stringify({code:0,data:{id:'w',payoutChannel:'wechat',status:'pending'}}),{status:200});
-   };
-   (globalThis as any).uni={request(options:any){calls.push({url:options.url,headers:options.header,body:options.data});options.success({statusCode:200,data:{code:0,data:{id:'w',payoutChannel:'wechat',status:'pending'}}});}};
-   for(const transport of [createHttpTransport('https://api.example.com'),createUniHttpTransport('https://api.example.com',true)]){
-     const record=await new ClubApi(transport).requestWechatWithdrawal(45000,'fixture-password','wechat-wallet-key');
-     assert.equal(record.status,'pending');
-   }
-   assert.equal(calls.length,2);
-   for(const call of calls){
-     assert.equal(call.url,'https://api.example.com/v1/wallet/wechat-withdrawal/requests');
-     assert.equal(call.headers['Idempotency-Key'],'wechat-wallet-key');
-     assert.deepEqual(call.body,{amount:45000,password:'fixture-password'});
-   }
- }finally{globalThis.fetch=savedFetch;(globalThis as any).uni=savedUni;}
-});
-
-test('零钱授权须匹配小程序 AppID，H5 仅打开官方小程序链接',async()=>{
- const authorization={appId:'wx0011223344556677',mchId:'1234567890',packageInfo:'0002-fixture=='};
- let nativeCalls=0;
- const receiver={appId:authorization.appId,invoke(params:{appId:string;mchId:string;package:string;success:()=>void}){
-   nativeCalls++;
-   assert.deepEqual({appId:params.appId,mchId:params.mchId,package:params.package},
-     {appId:authorization.appId,mchId:authorization.mchId,package:authorization.packageInfo});
-   params.success();
- }};
- await assert.rejects(requestMiniWechatWithdrawalConsent(authorization,{...receiver,appId:'wx1111223344556677'}),/授权信息无效/);
- assert.equal(nativeCalls,0);
- assert.equal(await requestMiniWechatWithdrawalConsent(authorization,receiver),true);
- assert.equal(nativeCalls,1);
- for(const url of ['http://wxaurl.cn/fixture','https://wxaurl.cn.example.com/fixture','https://example.com@wxaurl.cn/fixture']){
-   assert.equal(wechatMiniProgramHandoff(url),null);
- }
- assert.equal(wechatMiniProgramHandoff('https://wxaurl.cn/fixture'),'https://wxaurl.cn/fixture');
 });
 
 test('H5银行卡核验复用浏览器会话，在提交时携带CSRF',async()=>{
