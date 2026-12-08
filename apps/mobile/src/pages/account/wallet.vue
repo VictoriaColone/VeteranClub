@@ -69,11 +69,9 @@ function canAccessWallet(){
   uni.showToast({title:memberUnavailable.value?'此功能仅供俱乐部成员使用':(!identity.session&&!loading.value?'请先登录':error.value||'钱包加载中，请稍候'),icon:'none'});
   return false;
 }
-// #ifdef MP-WEIXIN
 function openHistory(kind:'withdrawals'|'entries'){
   if(canAccessWallet())uni.navigateTo({url:'/pages/account/wallet-'+kind});
 }
-// #endif
 async function checkBankService(){
   const revision=++bankRevision, owner=identity.session?.userId;
   bankCheck.value='loading';
@@ -293,12 +291,10 @@ onHide(()=>{alive=false;clearTimeout(timer);close();});onUnmounted(()=>{alive=fa
           </button>
           <!-- #endif -->
         </view>
-        <!-- #ifdef MP-WEIXIN -->
         <view v-if="wallet" class="account-subpage-group history-links">
           <button class="wallet-link" hover-class="club-pressed" @tap="openHistory('withdrawals')">提现记录<UniIcons type="arrow-right" :size="16" color="#9299aa"/></button>
           <button class="wallet-link" hover-class="club-pressed" @tap="openHistory('entries')">收支明细<UniIcons type="arrow-right" :size="16" color="#9299aa"/></button>
         </view>
-        <!-- #endif -->
         <!-- #ifdef H5 -->
         <view v-if="loading&&!wallet" class="account-subpage-feedback" role="status">正在查询钱包资格…</view>
         <view v-else-if="memberUnavailable" class="account-subpage-feedback" role="status">我的钱包仅对已取得服务资格的成员开放。</view>

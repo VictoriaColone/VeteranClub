@@ -657,7 +657,7 @@ H5、PC 管理后台及微信小程序的中文品牌更正为「君茂竞技」
 
 - **「提现审批」与三态提现流程**：
   - 管理后台「收益管理 → 打手收益」中的「办理提现」更名为「提现审批」（[WalletOverview.vue](../../apps/admin/src/components/WalletOverview.vue)）。
-  - 提现状态精简为三种：`待付款`（`pending`）、`已付款`（`paid`）、`已拒绝`（`rejected`）（[types.ts](../../packages/core/src/types.ts)、[WithdrawalDesk.vue](../../apps/admin/src/components/WithdrawalDesk.vue)）。移除用户端「提现记录」的撤销按钮（[MiniWalletHistory.vue](../../apps/mobile/src/components/MiniWalletHistory.vue)），用户提交提现后直接进入「待付款」，由后台财务核对后一键点击「确认已付款」或「拒绝」退回余额。
+  - 提现状态精简为三种：`待付款`（`pending`）、`已付款`（`paid`）、`已拒绝`（`rejected`）（[types.ts](../../packages/core/src/types.ts)、[WithdrawalDesk.vue](../../apps/admin/src/components/WithdrawalDesk.vue)）。移除用户端「提现记录」的撤销按钮（[MiniWalletHistory.vue](../../apps/mobile/src/components/MiniWalletHistory.vue)），并将「我的钱包 → 提现记录 / 收支明细」入口与子页面路由在用户端 H5 与微信小程序两端同步开放（[wallet.vue](../../apps/mobile/src/pages/account/wallet.vue)、[pages.json](../../apps/mobile/src/pages.json)）。用户提交提现后直接进入「待付款」，由后台财务核对后一键点击「确认已付款」或「拒绝」退回余额。
 - **管理后台全操作免二次输入账密与说明**：
   - 员工登录管理后台后，查看提现银行卡/微信收款码、标记「确认已付款」或「拒绝」不再要求输入管理员登录密码、说明、转账流水号或勾选确认框；弹窗展示收款码或银行卡的同时可直接点击「确认已付款」或「拒绝」。
   - 订单工作台的派单/改派、客服发起全额退款、财务/管理员退款审批以及入驻申请不通过均去掉必填理由/说明输入框，改为直接选择目标或二次确认后提交。

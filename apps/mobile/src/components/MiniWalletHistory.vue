@@ -2,9 +2,9 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import UniIcons from '@club-ui/uni-icons/uni-icons.vue';
 import { ApiError, time, withdrawalLabels, type MemberWallet } from '@stellar/core';
-import { api, httpMode, useIdentity } from '../store';
+import { api, useIdentity } from '../store';
 import { accountHeaderStyle, accountPageStyle, getPlatformLayout } from '../services/platform';
-import { miniCashAmount } from '../services/mobile-amounts';
+import { cashAmount } from '../services/mobile-amounts';
 
 const props = defineProps<{
   kind: 'withdrawals' | 'entries';
@@ -85,7 +85,7 @@ onUnmounted(() => { revision++; clearTimeout(timer); });
           <view v-if="kind==='withdrawals'" class="account-subpage-group records">
             <view v-if="!wallet.withdrawals.length" class="account-subpage-feedback" role="status">暂无提现记录</view>
             <view v-for="w in wallet.withdrawals" :key="w.id" class="record">
-              <view class="record-head"><text>{{miniCashAmount(w.amount)}}</text><text class="badge">{{withdrawalLabels[w.status]}}</text></view>
+              <view class="record-head"><text>{{cashAmount(w.amount)}}</text><text class="badge">{{withdrawalLabels[w.status]}}</text></view>
               <view class="account-subpage-note">{{w.channel==='wechat_qr'?'提现到微信':(w.bankName+' · 尾号'+w.lastFour)}} · {{time(w.createdAt)}}</view>
               <view v-if="w.reviewNote" class="account-subpage-note">审核说明：{{w.reviewNote}}</view>
               <view v-if="w.paymentNote" class="account-subpage-note">付款说明：{{w.paymentNote}}</view>
@@ -97,7 +97,7 @@ onUnmounted(() => { revision++; clearTimeout(timer); });
             <view v-for="e in wallet.entries" :key="e.id" class="record">
               <view class="record-head">
                 <text>{{entryLabels[e.kind] || e.kind}}</text>
-                <text>{{e.amount<0?'−':''}}{{miniCashAmount(Math.abs(e.amount))}}</text>
+                <text>{{e.amount<0?'−':''}}{{cashAmount(Math.abs(e.amount))}}</text>
               </view>
               <view class="account-subpage-note">{{time(e.createdAt)}}<text v-if="e.kind==='virtual_release'"> · 转入人民币收益</text><text v-else-if="e.fundMode==='simulation'"> · 模拟</text><text v-else-if="e.fundMode==='virtual_pending'"> · 待渠道对账</text></view>
             </view>

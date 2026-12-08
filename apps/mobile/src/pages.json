@@ -71,15 +71,6 @@
         "disableScroll": true,
         "navigationBarTitleText": "微信支付"
       }
-    }
-    // #ifdef MP-WEIXIN
-    ,{
-      "path": "pages/account/coin-recharge",
-      "style": {
-        "navigationStyle": "custom",
-        "disableScroll": true,
-        "navigationBarTitleText": "金币充值"
-      }
     },
     {
       "path": "pages/account/wallet-withdrawals",
@@ -95,6 +86,15 @@
         "navigationStyle": "custom",
         "disableScroll": true,
         "navigationBarTitleText": "收支明细"
+      }
+    }
+    // #ifdef MP-WEIXIN
+    ,{
+      "path": "pages/account/coin-recharge",
+      "style": {
+        "navigationStyle": "custom",
+        "disableScroll": true,
+        "navigationBarTitleText": "金币充值"
       }
     }
     // #endif
