@@ -29,7 +29,7 @@ public class StaffService {
     @Transactional public Map<String,Object> create(Actor actor,Map<String,Object> body){actor.roles("admin");Inputs in=new Inputs(body,"username","name","role","password");return insert(in.text("username",3,64),in.text("name",2,60),in.text("role",1,24),in.secret("password",8,72),actor.name());}
     @Transactional public Map<String,Object> bootstrap(String username,String name,String password){require(db.adminCount()==0,409,"管理员已存在，请通过已有管理员创建员工");return insert(username,name,"admin",password,"本机初始化");}
     private Map<String,Object> insert(String username,String name,String role,String password,String actor){
-        require(username.matches("[A-Za-z0-9_.-]{3,64}"),400,"员工账号格式不正确");require(Set.of("admin","customer_service","finance").contains(role),400,"员工角色不正确");validatePassword(password);
+        require(username.matches("[A-Za-z0-9_.-]{3,64}"),400,"员工账号格式不正确");require(Set.of("admin","customer_service","finance","viewer").contains(role),400,"员工角色不正确");validatePassword(password);
         AuthMapper.Staff s=new AuthMapper.Staff();s.id=Crypto.id("s_");s.username=username.toLowerCase(Locale.ROOT);s.name=name;s.role=role;s.passwordHash=passwords.encode(password);s.createdAt=clock.millis();s.lastTotpStep=-1;db.insertStaff(s);audit.record(actor,"创建员工",s.id,"角色："+role+"；使用账号密码登录");return view(s);
     }
     public List<Map<String,Object>> list(Actor actor){actor.roles("admin");return db.staffList().stream().map(this::view).toList();}

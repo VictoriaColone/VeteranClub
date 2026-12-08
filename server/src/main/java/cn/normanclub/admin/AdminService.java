@@ -22,7 +22,7 @@ public class AdminService {
     private final AdminMapper db;private final AuthMapper auth;private final OrderMapper orders;private final CatalogMapper catalog;private final LedgerMapper ledger;private final OrderViews views;private final AuditService audit;private final Clock clock;private final SecurityMapper security;private final AbuseService abuse;private final TaskMapper tasks;
     private final Crypto crypto;private final WechatLoginService wechat;private final WalletMapper wallets;
     public AdminService(AdminMapper db,AuthMapper auth,OrderMapper orders,CatalogMapper catalog,LedgerMapper ledger,OrderViews views,AuditService audit,Clock clock,SecurityMapper security,AbuseService abuse,TaskMapper tasks,Crypto crypto,WechatLoginService wechat,WalletMapper wallets){this.db=db;this.auth=auth;this.orders=orders;this.catalog=catalog;this.ledger=ledger;this.views=views;this.audit=audit;this.clock=clock;this.security=security;this.abuse=abuse;this.tasks=tasks;this.crypto=crypto;this.wechat=wechat;this.wallets=wallets;}
-    public List<AdminMapper.UserView> users(Actor a){a.roles("admin","finance","customer_service");return db.users();}
+    public List<AdminMapper.UserView> users(Actor a){a.roles("admin","finance","customer_service","viewer");return db.users();}
     public record BankDetails(String bankName,String lastFour,String verification){}
     public record UserDetails(String id,String phone,BankDetails bank,boolean wechatBound,String wechatNickname,String contactWechat,
         boolean isPlayer,String wechatPayeeQr,Long wechatPayeeQrUpdatedAt){}
@@ -80,7 +80,7 @@ public class AdminService {
     private LocalDate date(long value){return Instant.ofEpochMilli(value).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();}
     private int net(Order o){return o.paidAt==null?0:o.amount-(o.refundStatus.equals("refunded")&&o.refundAmount!=null?o.refundAmount:0);}
     public Map<String,Object> dashboard(Actor a){
-        a.roles("admin","finance","customer_service");List<Profile> members=catalog.profiles().stream().filter(p->p.approved).toList();LocalDate today=date(clock.millis());Set<String> busy=new HashSet<>(orders.busyPlayers());
+        a.roles("admin","finance","customer_service","viewer");List<Profile> members=catalog.profiles().stream().filter(p->p.approved).toList();LocalDate today=date(clock.millis());Set<String> busy=new HashSet<>(orders.busyPlayers());
         long start=today.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();DashboardTotals totals=orders.dashboardTotals(start,start+86_400_000);
         List<Map<String,Object>> trend=new ArrayList<>();
         for(int i=6;i>=0;i--){LocalDate d=today.minusDays(i);long from=d.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();DayTotals day=orders.dayTotals(from,from+86_400_000);trend.add(map("label",d.toString().substring(5).replace('-','/'),"revenue",day.revenue,"orders",day.orders));}

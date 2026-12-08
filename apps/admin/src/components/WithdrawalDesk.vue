@@ -4,6 +4,7 @@ import {ElMessage,ElMessageBox} from 'element-plus';
 import {api,useStaff} from '../store';
 import {money,time,withdrawalLabels,type Withdrawal,type WithdrawalPayeeDetails} from '@stellar/core';
 
+const props=defineProps<{readonly?:boolean}>();
 const emit=defineEmits<{updated:[],pendingCount:[count:number]}>();
 const staff=useStaff(),rows=ref<Withdrawal[]>([]),loading=ref(false),busy=ref(false),error=ref(''),query=ref(''),status=ref('all'),detailsDialog=ref(false),selected=ref<Withdrawal|null>(null);
 const bank=ref<WithdrawalPayeeDetails|null>(null);
@@ -136,7 +137,7 @@ function beforeClose(done:()=>void){if(!busy.value)done();}
       <div v-if="row.paidAt" class="cell-sub">{{time(row.paidAt)}}</div>
      </template>
     </el-table-column>
-    <el-table-column label="操作" min-width="230" fixed="right">
+    <el-table-column v-if="!props.readonly" label="操作" min-width="230" fixed="right">
      <template #default="{row}">
       <el-button v-if="row.status==='pending'||row.status==='paid'" link :disabled="busy" @click="openDetails(row)">{{isWechatQr(row)?'查看收款码':'查看账户'}}</el-button>
       <template v-if="row.status==='pending'">

@@ -184,7 +184,7 @@ public class WalletService {
             "maskedHolder",w.holderCipher==null?"":ResidentIdentity.maskedName(crypto.decrypt(w.holderCipher)),
             "reviewNote",w.reviewNote,"paymentReference",w.paymentReference,"paymentNote",w.paymentNote,"createdAt",w.createdAt,"updatedAt",w.updatedAt,"paidAt",w.paidAt);
     }
-    public List<Map<String,Object>> list(Actor a){a.roles("admin","finance");return db.withdrawals(null).stream().map(this::view).toList();}
+    public List<Map<String,Object>> list(Actor a){a.roles("admin","finance","viewer");return db.withdrawals(null).stream().map(this::view).toList();}
     private WalletMapper.Withdrawal locked(String id){var snapshot=db.withdrawal(Inputs.identifier(id));require(snapshot!=null,404,"提现记录不存在");require(profiles.lockProfile(snapshot.playerId)!=null,409,"成员档案缺失");return db.withdrawal(id);}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> cancel(Actor a,String id){a.user();throw new ApiException(409,"提现提交后进入待付款，如需退回请联系后台拒绝");}
     @Transactional(isolation=Isolation.READ_COMMITTED) public Map<String,Object> details(Actor a,String id,Map<String,Object> body){
@@ -239,7 +239,7 @@ public class WalletService {
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> financeOverview(Actor a,int page){
-        a.roles("admin","finance");
+        a.roles("admin","finance","viewer");
         require(page>=1,400,"页码须大于等于 1");
         var platform=db.platformFunds(WechatGateway.CHANNELS,WechatVirtualPaymentGateway.CHANNEL);
         var members=db.memberFundTotals();
@@ -252,7 +252,7 @@ public class WalletService {
     }
 
     @Transactional(readOnly=true) public Map<String,Object> virtualSettlement(Actor a){
-        a.roles("admin","finance");
+        a.roles("admin","finance","viewer");
         return map("holdHours",VIRTUAL_HOLD.toHours(),"virtualHoldDays",VIRTUAL_HOLD_DAYS,
             "receipts",db.virtualReceipts().stream().map(WalletService::settlementReceiptView).toList(),
             "pendingOrders",db.pendingVirtualSettlementOrders());

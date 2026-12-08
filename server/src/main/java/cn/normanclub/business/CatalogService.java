@@ -87,7 +87,7 @@ public class CatalogService {
         return product;
     }
     public List<Product> adminProducts(Actor actor) {
-        actor.roles("admin");
+        actor.roles("admin","viewer");
         return db.adminProducts().stream().map(this::displayProduct).toList();
     }
     @Transactional public Product createProduct(Actor actor, Map<String,Object> body) {

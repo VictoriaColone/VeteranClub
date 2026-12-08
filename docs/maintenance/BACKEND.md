@@ -11,7 +11,7 @@
 | 产品版本 | **1.0.1**，前后端共用起始版本 |
 | 发布状态 | **未冻结正式发布快照**；公网部署已通过入口与健康检查 |
 | 核对日期 / 初始源码基线 | 2026-12-06（公网部署 `444a723`），Asia/Shanghai / `33695dc` |
-| 数据库结构 | 代码及公网均为 Flyway **V25**，迁移编号和产品版本独立 |
+| 数据库结构 | 代码及公网均为 Flyway **V26**，迁移编号和产品版本独立 |
 | 公网浏览器来源 | `https://www.veteranclub.icu`，H5 和管理后台共用同源 `/api/` |
 | 配套手册 | [前端：页面与入口](FRONTEND.md) · [数据库：表与字段](DATABASE.md) |
 
@@ -858,3 +858,10 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
   - `GET /v1/admin/dashboard` 新增返回 `pendingApplications`（待审入驻申请数）与 `pendingWithdrawals`（待付款提现数），供管理后台轮询刷新全站待办红点气泡。
 - 数据库对应 Flyway **V25**（见数据库手册），`server/openapi.json` 已同步。
 - 验证：Java 21 回归 226 项通过、2 项按条件跳过（含 V25 状态归并幂等迁移与免密免说明三态提现用例）。2026-12-08 09:57（上海时间），生产在 RDS 手工快照 `3268163499` 完成后切换至 `20261208-admin-withdrawals-323e4a6`（drop-in `99-zk-admin-withdrawals.conf`），Flyway V25 迁移登记成功（耗时 0.056s），公网健康检查与接口鉴权均正常。
+
+
+### 2026-12-08 管理后台只读访客角色 `viewer`（V26）
+
+- `StaffService` 与数据库 `ck_staff_role` 约束新增 `viewer` 角色。
+- `viewer` 仅允许调用管理后台只读查询接口（`GET /v1/admin/dashboard`、`GET /v1/orders?scope=all`、`GET /v1/admin/products`、`GET /v1/admin/users`、`GET /v1/applications`、`GET /v1/admin/wallet/overview`、`GET /v1/admin/wallet/virtual-settlement`、`GET /v1/admin/withdrawals`）；所有写操作及敏感详情接口（`GET /v1/admin/users/{id}/details`、`POST /v1/admin/withdrawals/{id}/bank`、提现付款/拒绝、派单/退款/入驻审核/商品与成员修改/员工管理等）均返回 `403`。
+- 数据库对应 Flyway **V26**。

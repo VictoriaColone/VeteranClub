@@ -7,7 +7,7 @@ export type ServiceType = 'escort' | 'hourly';
 export const serviceLabels: Record<ServiceType,string> = {escort:'护航订单',hourly:'组队订单'};
 export interface Application { id:string; userId:string; playerId:string; name:string; serviceType:ServiceType; gameIds:string[]; introduction:string; status:'pending'|'assessment'|'approved'|'rejected'; createdAt:number; score?:number; reviewNote?:string; reviewedAt?:number }
 export interface TeamMember { playerId:string; name:string; settlementId?:string; commissionBps?:number|null }
-export type Role = 'user' | 'boss' | 'player' | 'admin' | 'customer_service' | 'finance';
+export type Role = 'user' | 'boss' | 'player' | 'admin' | 'customer_service' | 'finance' | 'viewer';
 export type OrderStatus = 'unpaid' | 'waiting' | 'accepted' | 'serving' | 'confirming' | 'completed' | 'cancelled';
 export type RefundStatus = 'none' | 'pending' | 'processing' | 'refunded' | 'rejected';
 export interface Session { token: string; role: Role; userId: string; name: string; playerId?: string; expiresAt?:number }
@@ -77,11 +77,11 @@ export interface StorageAdapter { getItem(key: string): string | null; setItem(k
 export interface ApiResponse<T> { code: number; message: string; data: T; requestId: string }
 export type Transport = <T>(method: string, path: string, body?: unknown, token?: string, idempotencyKey?:string) => Promise<T>;
 export const statusLabels: Record<OrderStatus, string> = {unpaid:'待付款',waiting:'待接单',accepted:'待开始',serving:'服务中',confirming:'待确认',completed:'已完成',cancelled:'已取消'};
-export const roleLabels: Record<Role,string> = {user:'用户',boss:'用户',player:'用户',admin:'管理员',customer_service:'客服',finance:'财务'};
+export const roleLabels: Record<Role,string> = {user:'用户',boss:'用户',player:'用户',admin:'管理员',customer_service:'客服',finance:'财务',viewer:'只读访客'};
 export const money = (cents: number) => (cents / 100).toFixed(2);
 export const compactMoney = formatCompactMoney;
 export const time = clubTime;
-export const isStaff = (role: Role) => ['admin','customer_service','finance'].includes(role);
+export const isStaff = (role: Role) => ['admin','customer_service','finance','viewer'].includes(role);
 
 export const orderMembers=(o:Order):TeamMember[]=>o.team?.length?o.team:(o.playerId?[{playerId:o.playerId,name:o.playerName||''}]:[]);
 export const orderRevenue=(o:Order)=>Math.max(0,o.amount-(o.refundStatus==='refunded'?(o.refundAmount||0):0));

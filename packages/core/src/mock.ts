@@ -162,8 +162,8 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     const db=read();expire(db);if(autoSettle(db))save(db);const {route,query:q}=parseMockPath(path);let data:unknown;
     const closedAccounts=db.demoClosedAccounts??[];
     if(route==='/v1/auth/mock-login'&&method==='POST'){
-      const roles:Role[]=['user','boss','player','admin','customer_service','finance'];check(roles.includes(body.role),'请选择有效的演示身份');
-      const identities:Record<Role, Omit<Session,'token'|'role'>>={user:{userId:'u-boss',name:'林序',playerId:'p0'},boss:{userId:'u-boss',name:'林序'},player:{userId:'u-player',name:'岚',playerId:'p1'},admin:{userId:'u-admin',name:'陈安'},customer_service:{userId:'u-cs',name:'许知'},finance:{userId:'u-finance',name:'沈禾'}};
+      const roles:Role[]=['user','boss','player','admin','customer_service','finance','viewer'];check(roles.includes(body.role),'请选择有效的演示身份');
+      const identities:Record<Role, Omit<Session,'token'|'role'>>={user:{userId:'u-boss',name:'林序',playerId:'p0'},boss:{userId:'u-boss',name:'林序'},player:{userId:'u-player',name:'岚',playerId:'p1'},admin:{userId:'u-admin',name:'陈安'},customer_service:{userId:'u-cs',name:'许知'},finance:{userId:'u-finance',name:'沈禾'},viewer:{userId:'u-viewer',name:'只读访客'}};
       let identity=identities[body.role as Role];if(body.role==='user'&&body.accountId){const p=db.players.find(p=>p.userId===body.accountId);check(p,'演示账号不存在');identity={userId:p.userId,name:p.name,playerId:p.id};}
       check(!closedAccounts.includes(identity.userId),'该账号已删除',403);
       const profile=db.players.find(p=>p.userId===identity.userId);const session:Session={token:id('mock-'),role:body.role,...identity,playerId:profile?.id};db.sessions.push(session);db.sessions=db.sessions.slice(-100);save(db);return {code:0,message:'模拟登录成功',data:session,requestId:id('req-')};
@@ -431,7 +431,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     else if(route==='/v1/wallet'&&method==='GET'){check(profile,'用户资料不存在');data={total:0,balance:0,pending:0,available:0,frozen:0,settled:0,simulation:db.settlements.filter(v=>v.playerId===s.playerId).reduce((n,v)=>n+v.amount,0),holdHours:24,bank:null,withdrawals:[],entries:[]};}
     else if(route==='/v1/wallet/bank/verification'&&method==='GET'){data={enabled:false};}
     else if(route.startsWith('/v1/wallet/')&&method==='POST'){throw new ApiError(403,'交互演示不支持保存收款账户或真实提现');}
-    else if(route==='/v1/admin/withdrawals'&&method==='GET'){can(s,'admin','finance');data=[];}
+    else if(route==='/v1/admin/withdrawals'&&method==='GET'){can(s,'admin','finance','viewer');data=[];}
     else if(route==='/v1/player/wallet'&&method==='GET'){
       check(profile,'用户资料不存在');const orders=db.orders.filter(o=>orderMembers(o).some(m=>m.playerId===s.playerId)&&o.status==='completed');const batches=db.settlements.filter(v=>v.playerId===s.playerId);const settled=batches.filter(v=>v.status==='paid').reduce((n,v)=>n+v.amount,0);
       data={total:orders.reduce((n,o)=>n+participantEarnings(o,s.playerId),0),pending:orders.reduce((n,o)=>n+participantEarnings(o,s.playerId),0)-settled,settled,available:orders.filter(o=>unsettled(o)&&!orderMembers(o).find(m=>m.playerId===s.playerId)?.settlementId).reduce((n,o)=>n+participantEarnings(o,s.playerId),0),orders,settlements:batches.map(batch=>({...batch,fundMode:'simulation'}))} satisfies Wallet;
@@ -450,7 +450,7 @@ export function createMockServer(storage: StorageAdapter,clock=()=>Date.now()) {
     }
     else if(route==='/v1/admin/audit'&&method==='GET'){can(s,'admin');data=db.audit;}
     else if(route==='/v1/admin/products'&&method==='GET'){
-      can(s,'admin');
+      can(s,'admin','viewer');
       data=db.products!.filter(isClubProduct).sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id));
     }
     else if(route==='/v1/admin/products'&&method==='POST'){

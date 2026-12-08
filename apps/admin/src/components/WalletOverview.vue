@@ -6,7 +6,7 @@ import { api, useStaff } from '../store';
 import VirtualSettlementDesk from './VirtualSettlementDesk.vue';
 import WithdrawalDesk from './WithdrawalDesk.vue';
 
-const props = defineProps<{ pendingWithdrawals?: number }>();
+const props = defineProps<{ pendingWithdrawals?: number; readonly?: boolean }>();
 const emit = defineEmits<{ expired: []; pendingCount: [count: number] }>();
 const staff = useStaff();
 const sections = [
@@ -37,7 +37,7 @@ let refreshTimer: ReturnType<typeof setInterval> | undefined;
 
 async function load(page = overview.value?.members.page ?? 1) {
   const owner = staff.session;
-  if (owner?.role !== 'admin' && owner?.role !== 'finance') return;
+  if (!['admin', 'finance', 'viewer'].includes(owner?.role || '')) return;
   const request = ++version;
   const current = () => request === version && staff.session === owner;
   loading.value = true;
@@ -159,7 +159,7 @@ onUnmounted(() => {
             <el-icon><component :is="withdrawalsOpen?ArrowUp:ArrowDown"/></el-icon>
           </button>
           <div v-show="withdrawalsOpen" id="wallet-withdrawal-desk" class="wallet-disclosure-body">
-            <WithdrawalDesk v-if="withdrawalsOpen" @updated="load()" @pending-count="onPendingCount" />
+            <WithdrawalDesk v-if="withdrawalsOpen" :readonly="props.readonly" @updated="load()" @pending-count="onPendingCount" />
           </div>
         </div>
       </template>

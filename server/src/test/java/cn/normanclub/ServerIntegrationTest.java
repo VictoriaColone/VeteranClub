@@ -627,6 +627,33 @@ class ServerIntegrationTest {
         assertThrows(ApiException.class,()->staff.provisionManager("plaintext-is-not-a-hash"));
         assertDoesNotThrow(()->StaffService.validatePassword("Example_42"));assertThrows(ApiException.class,()->StaffService.validatePassword("short1"));
     }
+    @Test void viewerStaffCanBrowseAllAdminPagesButCannotMutateOrReadSensitiveDetails() throws Exception {
+        String viewerName = staffAccount("viewer");
+        var login = request("POST", "/v1/auth/staff/login", map("username", viewerName, "password", PASSWORD), Map.of());
+        assertEquals(200, login.statusCode(), login::body);
+        var headers = cookieHeaders(login, true);
+        assertEquals(200, request("GET", "/v1/admin/dashboard", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/orders?scope=all", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/admin/products", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/admin/users", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/applications", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/admin/wallet/overview", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/admin/wallet/virtual-settlement", null, headers).statusCode());
+        assertEquals(200, request("GET", "/v1/admin/withdrawals", null, headers).statusCode());
+
+        User target = qualified("escort");
+        Order order = create(user(), "escort", 10000);
+        assertEquals(403, request("GET", "/v1/admin/users/" + target.actor.id() + "/details", null, headers).statusCode());
+        assertEquals(403, request("POST", "/v1/orders/" + order.id + "/assign", map("playerId", target.actor.playerId()), headers).statusCode());
+        assertEquals(403, request("POST", "/v1/orders/" + order.id + "/refund", map("amount", 10000), headers).statusCode());
+        assertEquals(403, request("POST", "/v1/admin/products", map("gameId", "delta", "serviceType", "hourly", "title", "测试商品", "description", "d", "price", 1000, "requestId", unique()), headers).statusCode());
+        assertEquals(403, request("PATCH", "/v1/admin/players/" + target.actor.playerId(), map("available", false), headers).statusCode());
+        assertEquals(403, request("DELETE", "/v1/admin/users/" + target.actor.id(), map("confirm", true), headers).statusCode());
+        assertEquals(403, request("POST", "/v1/admin/withdrawals/WD_TEST/bank", Map.of(), headers).statusCode());
+        assertEquals(403, request("POST", "/v1/admin/withdrawals/WD_TEST/paid", Map.of(), headers).statusCode());
+        assertEquals(403, request("POST", "/v1/admin/staff", map("username", "v_" + unique().substring(0, 8), "name", "测试", "role", "viewer", "password", PASSWORD), headers).statusCode());
+    }
+
     @Test void userCannotCallAdminApisOrSwitchAudience()throws Exception{User u=user();assertEquals(403,request("GET","/v1/admin/users",null,bearer(u)).statusCode());Map<String,String> h=new HashMap<>(bearer(u));h.put("X-Session-Audience","staff");assertEquals(401,request("GET","/v1/admin/users",null,h).statusCode());}
     @Test void disablingAccountRevokesExistingSessions()throws Exception{User u=user();admin.disableUser(operator,u.actor.id(),true);assertNull(auth.authenticate(u.token,"user",true));assertEquals(401,request("GET","/v1/orders",null,bearer(u)).statusCode());}
     @Test void qualificationTypesRemainIndependentAndRegisteredUsersAreListed(){

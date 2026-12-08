@@ -4,7 +4,7 @@ import {ElMessage} from 'element-plus';
 import {money,requestKey,serviceLabels,type Game,type Product,type ProductCreate,type ProductUpdate,type ServiceType} from '@stellar/core';
 import {api,useStaff} from '../store';
 
-const props=defineProps<{products:Product[];games:Game[]}>();
+const props=defineProps<{products:Product[];games:Game[];readonly?:boolean}>();
 const emit=defineEmits<{saved:[product:Product]}>();
 const staff=useStaff();
 const filter=ref('all'), editing=ref<Product|null>(null), dialog=ref(false), saving=ref(false), error=ref('');
@@ -87,13 +87,13 @@ function beforeClose(done:()=>void){if(!saving.value)done();}
         <button v-for="item in [{id:'all',name:'全部商品'},{id:'active',name:'已上架'},{id:'inactive',name:'已下架'}]"
           :key="item.id" type="button" :class="{active:filter===item.id}" :aria-pressed="filter===item.id" @click="filter=item.id">{{item.name}}</button>
       </div>
-      <el-button type="primary" :disabled="saving||!games.length" @click="add">新增商品</el-button>
+      <el-button v-if="!props.readonly" type="primary" :disabled="saving||!games.length" @click="add">新增商品</el-button>
     </div>
     <el-table :data="visible" row-key="id" empty-text="暂无此状态的官方商品" class="clean-table">
       <el-table-column label="商品名称" min-width="190"><template #default="{row}"><div class="table-game"><strong>{{row.title}}</strong><small>{{gameName(row.gameId)}} · {{serviceLabels[row.serviceType as keyof typeof serviceLabels]}}</small></div></template></el-table-column>
       <el-table-column label="单价" width="140"><template #default="{row}"><span class="table-money">¥{{money(row.price)}} / {{row.serviceType==='hourly'?'小时':'份'}}</span></template></el-table-column>
       <el-table-column label="状态" width="90"><template #default="{row}"><span class="status-badge" :class="{serving:row.active}">{{row.active?'已上架':'已下架'}}</span></template></el-table-column>
-      <el-table-column label="操作" width="136" fixed="right"><template #default="{row}">
+      <el-table-column v-if="!props.readonly" label="操作" width="136" fixed="right"><template #default="{row}">
         <el-button link type="primary" :disabled="saving" @click="edit(row)">编辑</el-button>
         <el-popconfirm v-if="row.active" :title="'下架「'+row.title+'」？下架后用户无法再购买。'" :width="240"
           confirm-button-text="下架" cancel-button-text="取消" @confirm="update(row,{active:false})">

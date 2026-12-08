@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码及公网均为 **Flyway V25**，和产品版本独立 |
+| 结构版本 | 代码及公网均为 **Flyway V26**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -1127,3 +1127,8 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
   - 原 `approved`、`processing` 记录归并为 `pending`（其对应的 `wallet_income.frozen` 冻结分配保持不变）。
   - 原 `failed`、`cancelled` 记录归并为 `rejected`（其冻结余额已在当时状态变更时完成释放）。
 - 发布顺序：先创建生产 RDS 手工快照，再部署 V25 后端完成数据状态归并与 Flyway 登记，最后切换公网前端与小程序构建。2026-12-08 09:57（上海时间）已在生产完成：以 RDS 手工快照 `3268163499` 建立恢复点，新版应用完成 V25 历史状态归并与登记（耗时 0.056s）。
+
+
+### 2026-12-08 员工只读访客角色约束扩展 V26
+
+- **V26**（[`V26__Staff_viewer_role.java`](../../server/src/main/java/db/migration/V26__Staff_viewer_role.java) / [`staff-viewer-role-v26.sql`](../../server/src/main/resources/db/schema/staff-viewer-role-v26.sql)）将 `staff_account.ck_staff_role` 检查约束扩展为 `('admin','customer_service','finance','viewer')`，既有员工账号数据不变。
