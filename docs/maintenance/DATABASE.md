@@ -1126,4 +1126,4 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 - **V25**（[`V25__Simplify_withdrawal_states.java`](../../server/src/main/java/db/migration/V25__Simplify_withdrawal_states.java)）将 `withdrawal_request.status` 统一收敛为三种状态：`pending`（待付款）、`paid`（已付款）、`rejected`（已拒绝）：
   - 原 `approved`、`processing` 记录归并为 `pending`（其对应的 `wallet_income.frozen` 冻结分配保持不变）。
   - 原 `failed`、`cancelled` 记录归并为 `rejected`（其冻结余额已在当时状态变更时完成释放）。
-- 发布顺序：先创建生产 RDS 手工快照，再部署 V25 后端完成数据状态归并与 Flyway 登记，最后切换公网前端与小程序构建。
+- 发布顺序：先创建生产 RDS 手工快照，再部署 V25 后端完成数据状态归并与 Flyway 登记，最后切换公网前端与小程序构建。2026-12-08 09:57（上海时间）已在生产完成：以 RDS 手工快照 `3268163499` 建立恢复点，新版应用完成 V25 历史状态归并与登记（耗时 0.056s）。

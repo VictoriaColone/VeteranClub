@@ -857,3 +857,4 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - **仪表盘待办聚合**：
   - `GET /v1/admin/dashboard` 新增返回 `pendingApplications`（待审入驻申请数）与 `pendingWithdrawals`（待付款提现数），供管理后台轮询刷新全站待办红点气泡。
 - 数据库对应 Flyway **V25**（见数据库手册），`server/openapi.json` 已同步。
+- 验证：Java 21 回归 226 项通过、2 项按条件跳过（含 V25 状态归并幂等迁移与免密免说明三态提现用例）。2026-12-08 09:57（上海时间），生产在 RDS 手工快照 `3268163499` 完成后切换至 `20261208-admin-withdrawals-323e4a6`（drop-in `99-zk-admin-withdrawals.conf`），Flyway V25 迁移登记成功（耗时 0.056s），公网健康检查与接口鉴权均正常。
