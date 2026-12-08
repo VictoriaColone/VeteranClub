@@ -864,4 +864,4 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 
 - `StaffService` 与数据库 `ck_staff_role` 约束新增 `viewer` 角色。
 - `viewer` 仅允许调用管理后台只读查询接口（`GET /v1/admin/dashboard`、`GET /v1/orders?scope=all`、`GET /v1/admin/products`、`GET /v1/admin/users`、`GET /v1/applications`、`GET /v1/admin/wallet/overview`、`GET /v1/admin/wallet/virtual-settlement`、`GET /v1/admin/withdrawals`）；所有写操作及敏感详情接口（`GET /v1/admin/users/{id}/details`、`POST /v1/admin/withdrawals/{id}/bank`、提现付款/拒绝、派单/退款/入驻审核/商品与成员修改/员工管理等）均返回 `403`。
-- 数据库对应 Flyway **V26**。
+- 数据库对应 Flyway **V26**。2026-12-08 14:40（上海时间），生产在 RDS 手工快照 `3268405029` 完成后切换至 `20261208-viewer-role-1ee3acf`（drop-in `99-zl-viewer-role.conf`），Flyway V26 迁移登记成功（耗时 0.090s），Java 21 回归 227 项通过、2 项按条件跳过，线上只读账号浏览接口（200）与写操作拒绝（403）核验通过。

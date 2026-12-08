@@ -1131,4 +1131,4 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 
 ### 2026-12-08 员工只读访客角色约束扩展 V26
 
-- **V26**（[`V26__Staff_viewer_role.java`](../../server/src/main/java/db/migration/V26__Staff_viewer_role.java) / [`staff-viewer-role-v26.sql`](../../server/src/main/resources/db/schema/staff-viewer-role-v26.sql)）将 `staff_account.ck_staff_role` 检查约束扩展为 `('admin','customer_service','finance','viewer')`，既有员工账号数据不变。
+- **V26**（[`V26__Staff_viewer_role.java`](../../server/src/main/java/db/migration/V26__Staff_viewer_role.java) / [`staff-viewer-role-v26.sql`](../../server/src/main/resources/db/schema/staff-viewer-role-v26.sql)）将 `staff_account.ck_staff_role` 检查约束扩展为 `('admin','customer_service','finance','viewer')`，既有员工账号数据不变。2026-12-08 14:40（上海时间）已在生产完成（恢复点 RDS 快照 `3268405029`，耗时 0.090s）。
