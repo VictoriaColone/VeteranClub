@@ -11,7 +11,7 @@
 | 产品版本 | **1.0.1**，前后端共用起始版本 |
 | 发布状态 | **未冻结正式发布快照**；公网部署已通过入口与健康检查 |
 | 核对日期 / 初始源码基线 | 2026-12-06（公网部署 `444a723`），Asia/Shanghai / `33695dc` |
-| 数据库结构 | 代码及公网均为 Flyway **V26**，迁移编号和产品版本独立 |
+| 数据库结构 | 代码及公网均为 Flyway **V27**，迁移编号和产品版本独立 |
 | 公网浏览器来源 | `https://www.veteranclub.icu`，H5 和管理后台共用同源 `/api/` |
 | 配套手册 | [前端：页面与入口](FRONTEND.md) · [数据库：表与字段](DATABASE.md) |
 
@@ -865,3 +865,11 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
 - `StaffService` 与数据库 `ck_staff_role` 约束新增 `viewer` 角色。
 - `viewer` 仅允许调用管理后台只读查询接口（`GET /v1/admin/dashboard`、`GET /v1/orders?scope=all`、`GET /v1/admin/products`、`GET /v1/admin/users`、`GET /v1/applications`、`GET /v1/admin/wallet/overview`、`GET /v1/admin/wallet/virtual-settlement`、`GET /v1/admin/withdrawals`）；所有写操作及敏感详情接口（`GET /v1/admin/users/{id}/details`、`POST /v1/admin/withdrawals/{id}/bank`、提现付款/拒绝、派单/退款/入驻审核/商品与成员修改/员工管理等）均返回 `403`。
 - 数据库对应 Flyway **V26**。2026-12-08 14:40（上海时间），生产在 RDS 手工快照 `3268405029` 完成后切换至 `20261208-viewer-role-1ee3acf`（drop-in `99-zl-viewer-role.conf`），Flyway V26 迁移登记成功（耗时 0.090s），Java 21 回归 227 项通过、2 项按条件跳过，线上只读账号浏览接口（200）与写操作拒绝（403）核验通过。
+
+
+### 2026-12-09 微信虚拟支付结算核验通过即解冻可提现（V27）
+
+- 移除虚拟支付订单确认完成后的额外 `72 小时（T+3）` 平台冻结期：
+  - `WalletService.credit` 将虚拟支付收入的 `release_at` 直接设为 `order.finishedAt`（此前为 `finishedAt + 3 天`），收入在微信结算核验通过前仍停留在 `fund_mode='virtual_pending'`（不可提现）。
+  - `WalletMapper.releaseVirtualIncome` 在微信虚拟支付接口确认结算（`status=4, sett_state=2`）并将 `fund_mode` 切换为 `'real'` 时，同步将 `release_at` 收敛至 `LEAST(release_at, now)`，使报酬**对账通过后立即变为可提现（`available`）**。
+- 数据库对应 Flyway **V27**（[`V27__Release_verified_virtual_income.sql`](../../server/src/main/resources/db/migration/V27__Release_verified_virtual_income.sql)），同步清理既有虚拟支付记录的额外 3 天延后时间。

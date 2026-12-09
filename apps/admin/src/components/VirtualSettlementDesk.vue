@@ -10,13 +10,12 @@ const amount=(fen:number)=>`¥${money(fen)}`;
 const settlementTime=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
 });
-const virtualHoldDays=computed(()=>overview.value?.virtualHoldDays??3);
 const totalPending=computed(()=>overview.value?.pendingOrders.reduce((total,item)=>total+item.memberAmount,0)??0);
 const remaining=computed(()=>overview.value?.receipts.reduce((total,item)=>total+item.remaining,0)??0);
 let version=0,timer:ReturnType<typeof setInterval>|undefined;
 
 async function load(){
-  if(!httpMode||loading.value||(staff.session?.role!=='admin'&&staff.session?.role!=='finance'))return;
+  if(!httpMode||loading.value||!['admin','finance','viewer'].includes(staff.session?.role||''))return;
   const request=++version;
   loading.value=true;
   try{
@@ -60,7 +59,7 @@ onUnmounted(()=>{
     <p>微信结算状态只在已连接正式支付渠道的后台展示。</p>
   </section>
   <div v-else class="virtual-settlement">
-    <p class="settlement-intro">微信虚拟支付有 T+3 结算期，系统自动核验已结算金额。订单确认完成满 {{virtualHoldDays}} 天且微信结算核验通过后，成员收入可解冻。</p>
+    <p class="settlement-intro">微信虚拟支付结算由系统自动核验；只要微信接口确认已结算并对账通过，成员收入立即解冻可提现。</p>
     <div v-if="loadError" class="settlement-error settlement-feedback" role="alert">
       <span>{{loadError}}</span>
       <el-button :loading="loading" @click="load">重新加载</el-button>

@@ -146,7 +146,7 @@ public class OrderService {
         String mode=cn.normanclub.wallet.WalletService.incomeFundMode(payments.payment(order.paymentId));
         if("virtual_pending".equals(mode))tasks.enqueueVirtualSettlement(order.id,order.finishedAt);
         String note=switch(mode){
-            case "virtual_pending" -> "成员报酬已记入钱包，订单确认完成满 3 天且微信虚拟支付结算核验通过后可解冻";
+            case "virtual_pending" -> "成员报酬已记入钱包，微信虚拟支付结算核验通过后立即解冻可提现";
             case "real" -> "成员报酬已计入可提现余额";
             default -> "模拟报酬已记账，仅供验收";
         };

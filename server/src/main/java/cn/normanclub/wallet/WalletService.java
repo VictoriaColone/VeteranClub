@@ -30,8 +30,8 @@ public class WalletService {
     public static final String CHANNEL_BANK="bank";
     public static final String CHANNEL_WECHAT_QR="wechat_qr";
     private static final int MEMBER_FUNDS_PAGE_SIZE=20;
-    private static final int VIRTUAL_HOLD_DAYS=3;
-    private static final Duration VIRTUAL_HOLD=Duration.ofDays(VIRTUAL_HOLD_DAYS);
+    private static final int VIRTUAL_HOLD_DAYS=0;
+    private static final Duration VIRTUAL_HOLD=Duration.ZERO;
     private final WalletMapper db;private final CatalogMapper profiles;private final AuthMapper users;private final UserIdentityMapper identities;
     private final LedgerMapper ledger;private final Crypto crypto;private final Clock clock;private final AuditService audit;private final AbuseService abuse;private final PasswordEncoder passwords;
     private final BankVerificationProvider bankVerifier;
@@ -359,7 +359,7 @@ public class WalletService {
             db.insertVirtualAllocation(allocation);
         }
         for(var income:incomes){
-            require(db.releaseVirtualIncome(income.incomeId)==1,409,"成员收入状态已变更，请稍后重试");
+            require(db.releaseVirtualIncome(income.incomeId,now)==1,409,"成员收入状态已变更，请稍后重试");
             if(income.amount>0)entry(income.playerId,"real","virtual_release",income.incomeId,income.amount);
         }
         audit.record("系统","微信虚拟支付成员收入对账",id,"核实 "+matches.size()+" 笔到账来源，释放 "+amount+" 分");
@@ -454,7 +454,7 @@ public class WalletService {
         long releaseAt=clock.millis();
         if(!"simulation".equals(mode)){
             require(order.finishedAt!=null,409,"订单缺少确认完成时间");
-            releaseAt="virtual_pending".equals(mode)?order.finishedAt+VIRTUAL_HOLD.toMillis():order.finishedAt;
+            releaseAt=order.finishedAt;
         }
         for(var m:members){var income=ledger.income(order.id,m.playerId);if(income==null||db.income(income.id)!=null)continue;
             var i=new WalletMapper.Income();i.incomeId=income.id;i.orderId=order.id;i.playerId=m.playerId;i.fundMode=mode;i.amount=income.amount;i.releaseAt=releaseAt;db.insertIncome(i);entry(m.playerId,mode,"credit",income.id,i.amount);

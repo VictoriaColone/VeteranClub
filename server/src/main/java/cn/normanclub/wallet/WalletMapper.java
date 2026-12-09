@@ -135,9 +135,9 @@ public interface WalletMapper {
         VALUES(#{orderId},#{receiptId},#{amount},#{releasedBy},#{releasedAt})
         """) void insertVirtualAllocation(SettlementAllocation allocation);
     @Update("""
-        UPDATE wallet_income SET fund_mode='real'
+        UPDATE wallet_income SET fund_mode='real', release_at=LEAST(release_at,#{now})
         WHERE income_id=#{id} AND fund_mode='virtual_pending' AND blocked=FALSE AND frozen=0 AND paid=0
-        """) int releaseVirtualIncome(String id);
+        """) int releaseVirtualIncome(@Param("id") String id,@Param("now") long now);
     @Select("""
         SELECT v.* FROM wechat_virtual_settlement_receipt v
         WHERE v.app_id=#{appId} AND v.offer_id=#{offerId} AND v.payer_scope=#{payerScope}

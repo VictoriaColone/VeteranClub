@@ -1650,7 +1650,7 @@ class ServerIntegrationTest {
         assertFalse(wallets.reconcileVirtualIncome(order.id));
         org.mockito.Mockito.verify(settlementVerifier,org.mockito.Mockito.never()).verify(org.mockito.ArgumentMatchers.any());
         var listed=data(request("GET",base,null,headers));
-        assertEquals(72,listed.path("holdHours").asInt());
+        assertEquals(0,listed.path("holdHours").asInt());
         assertTrue(listed.path("pendingOrders").toString().contains(order.id));
 
         String firstProof="first_"+unique(),secondProof="second_"+unique(),foreignProof="foreign_"+unique();
@@ -1674,30 +1674,22 @@ class ServerIntegrationTest {
         assertFalse(data(request("GET",base,null,headers)).path("pendingOrders").toString().contains(order.id));
         for(User member:List.of(lead,assistant)){
             var summary=wallets.summary(member.actor);
-            assertEquals(0L,summary.get("virtualPending"));assertEquals(4000L,summary.get("pending"));
-            assertEquals(4000L,summary.get("balance"));assertEquals(0L,summary.get("available"));
+            assertEquals(0L,summary.get("virtualPending"));assertEquals(0L,summary.get("pending"));
+            assertEquals(4000L,summary.get("balance"));assertEquals(4000L,summary.get("available"));
             var entry=ledgerDb.income(order.id,member.actor.playerId());
             assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE kind='credit' AND reference_id=?",Integer.class,entry.id));
             assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM wallet_entry WHERE kind='virtual_release' AND reference_id=?",Integer.class,entry.id));
         }
-        clock.advance(Duration.ofDays(1).toMillis());
-        assertEquals(0,available(lead));assertEquals(0,available(assistant));
-        clock.advance(Duration.ofDays(2).toMillis()-1);
-        assertEquals(0,available(lead));assertEquals(0,available(assistant));
-        bind(lead);
-        assertEquals(409,assertThrows(ApiException.class,()->withdrawal(lead,4000,unique())).status);
-        clock.advance(1);
         assertEquals(4000,available(lead));assertEquals(4000,available(assistant));
     }
 
-    @Test void virtualPayoutSimulationCompletesAutomaticallyAfterConfirmedSettlementAndTPlusThree() throws Exception {
+    @Test void virtualPayoutSimulationCompletesAutomaticallyAfterConfirmedSettlement() throws Exception {
         enableVirtualReconciliationFixture();
         User member=qualified("escort");
         Order order=completedVirtualSettlementOrder(user(),List.of(member),500,Duration.ofMinutes(15));
         bind(member);
-        long withdrawableAt=order.finishedAt+Duration.ofDays(3).toMillis();
         assertTrue(order.finishedAt>order.paidAt);
-        assertEquals(withdrawableAt,walletDb.orderIncome(order.id).getFirst().releaseAt);
+        assertEquals(order.finishedAt,walletDb.orderIncome(order.id).getFirst().releaseAt);
 
         var memberHeaders=new HashMap<>(bearer(member));
         memberHeaders.put("Idempotency-Key",unique());
@@ -1706,16 +1698,9 @@ class ServerIntegrationTest {
         String proof="fixture-recharge-"+unique();
         String recharge=standaloneCash(order,5,"virtual-reconciliation-test-openid",proof);
         assertFalse(wallets.reconcileVirtualIncome(order.id));
-        clock.advance(withdrawableAt-clock.millis()-1);
-        var beforeDeadline=request("POST",withdrawalPath,amount,memberHeaders);
-        assertEquals(409,beforeDeadline.statusCode(),beforeDeadline::body);
-
-        clock.advance(1);
-        assertEquals(withdrawableAt,clock.millis());
-        assertFalse(wallets.reconcileVirtualIncome(order.id));
         var waitingForWechat=request("GET",walletPath,null,memberHeaders);
         assertEquals(200,waitingForWechat.statusCode(),waitingForWechat::body);
-        assertEquals(3,data(waitingForWechat).path("virtualHoldDays").asInt());
+        assertEquals(0,data(waitingForWechat).path("virtualHoldDays").asInt());
         assertEquals(400,data(waitingForWechat).path("virtualPending").asLong());
         assertEquals(0,data(waitingForWechat).path("available").asLong());
         var withoutProof=request("POST",withdrawalPath,amount,memberHeaders);
@@ -1815,7 +1800,7 @@ class ServerIntegrationTest {
             .thenReturn(Optional.of(new WechatVirtualSettlementVerifier.Receipt(reference,source,previous.appId,previous.offerId,
                 payerScope,450,cashPaidAt,previous.settledAt)));
         assertTrue(wallets.reconcileVirtualIncome(order.id));assertEquals(400,walletDb.virtualReceiptBySource(source).allocated);
-        assertEquals(400L,wallets.summary(member.actor).get("balance"));assertEquals(0,available(member));
+        assertEquals(400L,wallets.summary(member.actor).get("balance"));assertEquals(400,available(member));
     }
 
     @Test void unavailableWeChatQueryKeepsReconcilingWithoutMarkingPaymentFailed() {

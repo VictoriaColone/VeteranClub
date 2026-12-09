@@ -5,7 +5,7 @@
 | 项目 | 当前基线 |
 |---|---|
 | 对应产品版本 | **1.0.1**，前后端均未正式发布 |
-| 结构版本 | 代码及公网均为 **Flyway V26**，和产品版本独立 |
+| 结构版本 | 代码及公网均为 **Flyway V27**，和产品版本独立 |
 | 核对日期 / 初始源码基线 | 2026-12-06，Asia/Shanghai / `33695dc` |
 | 数据库 | MySQL 8.4；公网应用沿用原私有 RDS 业务库 `norman_acceptance` |
 | 覆盖范围 | V17 共 **38 张业务表**及 **1 张 Flyway 迁移历史表**，记录字段、主键、唯一约束、外键、索引和用途 |
@@ -1132,3 +1132,8 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 ### 2026-12-08 员工只读访客角色约束扩展 V26
 
 - **V26**（[`V26__Staff_viewer_role.java`](../../server/src/main/java/db/migration/V26__Staff_viewer_role.java) / [`staff-viewer-role-v26.sql`](../../server/src/main/resources/db/schema/staff-viewer-role-v26.sql)）将 `staff_account.ck_staff_role` 检查约束扩展为 `('admin','customer_service','finance','viewer')`，既有员工账号数据不变。2026-12-08 14:40（上海时间）已在生产完成（恢复点 RDS 快照 `3268405029`，耗时 0.090s）。
+
+
+### 2026-12-09 虚拟支付收入取消额外 3 天平台冻结 V27
+
+- **V27**（[`V27__Release_verified_virtual_income.sql`](../../server/src/main/resources/db/migration/V27__Release_verified_virtual_income.sql)）将既有 `virtual_pending` 记录及已完成微信虚拟支付对账分配的 `real` 记录的 `release_at` 调整回 `club_order.finished_at`，不再在微信结算通过后额外等待满 72 小时。
