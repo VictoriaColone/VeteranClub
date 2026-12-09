@@ -873,3 +873,4 @@ Java 21 回归覆盖已有历史证件摘要时同证两新账号并发成功、
   - `WalletService.credit` 将虚拟支付收入的 `release_at` 直接设为 `order.finishedAt`（此前为 `finishedAt + 3 天`），收入在微信结算核验通过前仍停留在 `fund_mode='virtual_pending'`（不可提现）。
   - `WalletMapper.releaseVirtualIncome` 在微信虚拟支付接口确认结算（`status=4, sett_state=2`）并将 `fund_mode` 切换为 `'real'` 时，同步将 `release_at` 收敛至 `LEAST(release_at, now)`，使报酬**对账通过后立即变为可提现（`available`）**。
 - 数据库对应 Flyway **V27**（[`V27__Release_verified_virtual_income.sql`](../../server/src/main/resources/db/migration/V27__Release_verified_virtual_income.sql)），同步清理既有虚拟支付记录的额外 3 天延后时间。
+- 验证与部署：Java 21 回归 227 项通过、2 项按条件跳过，前端 155 项单测与两端类型检查通过。2026-12-09 15:50（上海时间），生产在 RDS 手工快照 `3269757250` 完成后切换至 `20261209-virtual-instant-225e656`（drop-in `99-zm-virtual-instant.conf`），Flyway V27 迁移登记成功（耗时 0.068s），Nginx 静态资源同步切换并通过公网 SHA-256 与 `/api/v1/admin/wallet/virtual-settlement` 核验（返回 `holdHours=0`、`virtualHoldDays=0`）。产品版本仍为 **1.0.1，未正式发布**。

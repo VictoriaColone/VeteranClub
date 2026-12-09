@@ -1136,4 +1136,4 @@ RDS 手工快照 `3265555731` 成功后，在公网写入暂停期间执行单�
 
 ### 2026-12-09 虚拟支付收入取消额外 3 天平台冻结 V27
 
-- **V27**（[`V27__Release_verified_virtual_income.sql`](../../server/src/main/resources/db/migration/V27__Release_verified_virtual_income.sql)）将既有 `virtual_pending` 记录及已完成微信虚拟支付对账分配的 `real` 记录的 `release_at` 调整回 `club_order.finished_at`，不再在微信结算通过后额外等待满 72 小时。
+- **V27**（[`V27__Release_verified_virtual_income.sql`](../../server/src/main/resources/db/migration/V27__Release_verified_virtual_income.sql)）将既有 `virtual_pending` 记录及已完成微信虚拟支付对账分配的 `real` 记录的 `release_at` 调整回 `club_order.finished_at`，不再在微信结算通过后额外等待满 72 小时。2026-12-09 15:50（上海时间）已在生产完成（恢复点 RDS 手工快照 `3269757250`，发布目录 `20261209-virtual-instant-225e656`，耗时 0.068s）。
